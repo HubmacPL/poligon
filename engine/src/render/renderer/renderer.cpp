@@ -171,6 +171,9 @@ Renderer::~Renderer() {
                 ReleaseTrackedTexture(impl_->device, texture);
             }
         }
+        for (const ColorLutTexture& lut : impl_->color_luts) {
+            ReleaseTrackedTexture(impl_->device, lut.texture);
+        }
         impl_->ReleaseOverlay();
         impl_->ReleaseDecals();
         impl_->ReleaseAtmosphere();

@@ -254,6 +254,16 @@ struct TonemapUniforms {
     glm::vec4 white_balance;
     glm::vec4 grading;
     glm::vec4 input;
+    glm::vec4 lut_min;    // xyz: the color lookup table's DOMAIN_MIN, w: its size
+    glm::vec4 lut_scale;  // xyz: 1 / (DOMAIN_MAX - DOMAIN_MIN), w: 1 = a table is applied
+};
+
+// A color lookup table on the card (Renderer::CreateColorLut).
+struct ColorLutTexture {
+    SDL_GPUTexture* texture = nullptr;
+    int size = 0;
+    glm::vec3 domain_min{0.0f};
+    glm::vec3 domain_max{1.0f};
 };
 
 struct TaaUniforms {
@@ -923,6 +933,16 @@ struct Renderer::Impl {
 
     std::vector<Mesh> meshes;
     std::vector<SDL_GPUTexture*> textures;
+    // Color lookup tables by handle (id - 1; null when destroyed), and the one read from
+    // PostSettings::lut_file, with the name it was read for.
+    std::vector<ColorLutTexture> color_luts;
+    std::string lut_file_loaded;
+    ColorLutHandle lut_from_file;
+    ColorLutHandle AddColorLut(const ColorLut& lut);
+    // The table the tone mapping pass applies this frame (null: none).
+    const ColorLutTexture* FrameColorLut();
+    // A 1 x 1 x 1 volume bound where a 3D texture is needed but not read.
+    SDL_GPUTexture* DummyVolume();
     // Images in each texture: 0 for a plain texture, 1 or more for a texture array.
     std::vector<int> texture_layers;
     // Width and height of each texture's (first) image.

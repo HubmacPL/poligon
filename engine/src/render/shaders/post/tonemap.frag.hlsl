@@ -1,7 +1,7 @@
 // Last pass: turns the wide-range linear image into displayable colors. Also adds bloom
 // (the glow around bright areas), applies automatic exposure, and grades the colors:
 // white balance, saturation, contrast, a vignette and sharpening (which gives back the
-// fine detail temporal anti-aliasing softens).
+// fine detail temporal anti-aliasing softens), and a color lookup table from outside.
 
 [[vk::combinedImageSampler]][[vk::binding(0, 2)]]
 Texture2D<float4> scene_texture : register(t0, space2);
@@ -26,12 +26,20 @@ Texture2D<float4> debug_texture : register(t3, space2);
 [[vk::combinedImageSampler]][[vk::binding(3, 2)]]
 SamplerState debug_sampler : register(s3, space2);
 
+// A color lookup table (PostSettings::lut), on sRGB-encoded values.
+[[vk::combinedImageSampler]][[vk::binding(4, 2)]]
+Texture3D<float4> lut_texture : register(t4, space2);
+[[vk::combinedImageSampler]][[vk::binding(4, 2)]]
+SamplerState lut_sampler : register(s4, space2);
+
 cbuffer TonemapUniforms : register(b0, space3) {
     float4 parameters;     // x: exposure (brightness multiplier), y: 0 = none, 1 = ACES filmic curve, 2 = AgX, 3 = AgX punchy, z: bloom share, w: automatic exposure on
     float4 auto_exposure;  // x: brightness the average is brought to, y: lowest multiplier, z: highest multiplier, w: debug view (0 = off, 1 = show red as gray, 2 = show color, 3 = show motion)
     float4 white_balance;  // rgb: multipliers from temperature and tint (1 = neutral)
     float4 grading;        // x: saturation, y: contrast, z: vignette strength, w: sharpening
     float4 input;          // x: 1 = the scene image has the output's size, 0 = smaller, stretched
+    float4 lut_min;        // xyz: the table's lowest input, w: its size
+    float4 lut_scale;      // xyz: 1 / its input range, w: 1 = apply it
 };
 
 struct FragmentInput {
@@ -47,6 +55,15 @@ float3 AcesFilmic(float3 x) {
 }
 
 #include "agx.hlsli"
+
+// The sRGB curve and its inverse, exact (the output image's format applies the same curve).
+float3 LinearToSrgb(float3 c) {
+    return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055);
+}
+
+float3 SrgbToLinear(float3 c) {
+    return select(c <= 0.04045, c / 12.92, pow((c + 0.055) / 1.055, 2.4));
+}
 
 float Luminance(float3 c) {
     return dot(c, float3(0.2126, 0.7152, 0.0722));
@@ -114,6 +131,13 @@ float4 main(FragmentInput input_pixel) : SV_Target0 {
     float3 perceptual = sqrt(saturate(color));
     perceptual = saturate((perceptual - 0.5) * grading.y + 0.5);
     color = perceptual * perceptual;
+    // The color lookup table: its cells' centers at the table's colors, read with trilinear
+    // filtering, in sRGB-encoded values.
+    if (lut_scale.w > 0.5) {
+        float3 place = saturate((LinearToSrgb(saturate(color)) - lut_min.xyz) * lut_scale.xyz);
+        float3 graded = lut_texture.SampleLevel(lut_sampler, (place * (lut_min.w - 1.0) + 0.5) / lut_min.w, 0.0).rgb;
+        color = SrgbToLinear(saturate(graded));
+    }
     // Vignette: corners darken gently, as through a camera lens.
     if (grading.z > 0.0) {
         float2 from_center = input_pixel.uv * 2.0 - 1.0;

@@ -30,6 +30,7 @@ add_library(poligon_render STATIC
   resources/atmosphere.cpp
   resources/cloud_noise.cpp
   resources/cloud_textures.cpp
+  resources/color_luts.cpp
   resources/decals.cpp
   resources/dynamic_buffer.cpp
   resources/fonts.cpp
@@ -43,6 +44,7 @@ add_library(poligon_render STATIC
   resources/textures.cpp
   resources/gpu_memory.cpp
   resources/uploads.cpp
+  settings/color_lut.cpp
   settings/graphics_quality.cpp
   settings/render_settings.cpp
   sky/sky.cpp

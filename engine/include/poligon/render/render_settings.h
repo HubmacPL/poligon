@@ -50,6 +50,8 @@ public:
     virtual void Direction(const char* name, glm::vec3& value) = 0;
     // A choice among `count` named options, stored as the option's index.
     virtual void Choice(const char* name, int& value, const char* const* options, int count) = 0;
+    // A file name; empty is written as "none".
+    virtual void FileName(const char* name, std::string& value) = 0;
 };
 
 // Calls `visitor` once for every setting, in the order of the file, with sections between them.

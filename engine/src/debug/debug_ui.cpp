@@ -55,6 +55,19 @@ public:
             changed_ |= ImGui::Combo(ShortLabel(name), &value, options, count);
         }
     }
+    void FileName(const char* name, std::string& value) override {
+        if (section_open_) {
+            // Taken when Enter is pressed, so that the renderer does not try every half-typed name.
+            // A fixed buffer rather than imgui_stdlib, which vcpkg builds without the
+            // AddressSanitizer annotations of the asan preset.
+            char text[1024] = {};
+            value.copy(text, sizeof(text) - 1);
+            if (ImGui::InputText(ShortLabel(name), text, sizeof(text), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                value = text;
+                changed_ = true;
+            }
+        }
+    }
 
     bool Finish() {
         if (pushed_id_) {

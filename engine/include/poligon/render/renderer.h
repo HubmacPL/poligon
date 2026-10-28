@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "poligon/core/color.h"
@@ -35,6 +36,11 @@ enum class DebugView {
     Bloom,             // the blurred image that bloom mixes in
     CloudShadow,       // the cloud shadow image seen from above (north up, the camera in the middle): white = sunlit
     Motion,            // motion vectors (with TAA): gray-yellow = still, red and green = moved, blue = worked out from depth
+};
+
+// A color lookup table on the graphics card (Renderer::CreateColorLut).
+struct ColorLutHandle {
+    std::uint32_t id = 0;
 };
 
 // What happens to the picture after the scene is drawn. Starts as RendererConfig::post and
@@ -87,6 +93,16 @@ struct PostSettings {
     float saturation = 1.0f;
     float contrast = 1.0f;
     float vignette = 0.0f;
+
+    // A color lookup table (poligon/render/color_lut.h), applied after the tone curve and
+    // contrast, before the vignette: the look a color grading tool exported as a ".cube" file.
+    // It works on sRGB-encoded values, as such tools do. `lut` is one made with
+    // Renderer::CreateColorLut; when it is 0, `lut_file` names a ".cube" file the renderer
+    // reads itself the first time it sees that name (a path as given: relative to the working
+    // directory), as the settings file gives it ("post.lut FILE", "none" for no table). A file
+    // that cannot be read is reported on the error output and no table is applied.
+    ColorLutHandle lut;
+    std::string lut_file;
 };
 
 // How the window is shown (Renderer::SetWindowMode).
@@ -341,6 +357,7 @@ struct MeshHandle {
 };
 
 struct CompressedImage;  // poligon/core/texture_compression.h
+struct ColorLut;         // poligon/render/color_lut.h
 
 // A square grid of bytes laid over the ground (world x and z), as the renderer reads it for
 // trampled plants (Renderer::SetTrampleMap) and sky occlusion (Renderer::SetSkyOcclusion).
@@ -825,6 +842,11 @@ public:
     // Call outside BeginFrame/EndFrame.
     void DestroyMesh(MeshHandle mesh);
     void DestroyTexture(TextureHandle texture);
+
+    // Copies a color lookup table (poligon/render/color_lut.h) to the graphics card, for
+    // PostSettings::lut; DestroyColorLut frees it (outside BeginFrame/EndFrame).
+    ColorLutHandle CreateColorLut(const ColorLut& lut);
+    void DestroyColorLut(ColorLutHandle lut);
 
     void BeginFrame(const Camera& camera, const DirectionalLight& light,
                     const Environment& environment = Environment{});

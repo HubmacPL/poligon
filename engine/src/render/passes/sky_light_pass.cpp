@@ -20,21 +20,6 @@ void Renderer::Impl::RenderSkyLightPass(FrameContext& frame) {
         return;  // surfaces then take the two ambient colors
     }
     SDL_GPUCommandBuffer* commands = frame.commands;
-    if (dummy_volume == nullptr) {
-        // Stands in for the cloud noise volumes when there are no clouds (never read then).
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_3D;
-        info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        info.width = 1;
-        info.height = 1;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        dummy_volume = CreateTrackedTexture(device, &info);
-        if (dummy_volume == nullptr) {
-            FatalSdlError("cannot create a stand-in volume");
-        }
-    }
 
     const bool clouds = frame.clouds_on;
     const float intensity = environment.sky_light_intensity;
@@ -46,9 +31,9 @@ void Renderer::Impl::RenderSkyLightPass(FrameContext& frame) {
     capture.atmosphere = glm::vec4(atmosphere.sun_above_air * (kPi * intensity), atmosphere.on ? 1.0f : 0.0f);
     capture.to_sun = glm::vec4(-glm::normalize(light.direction), 0.0f);
     SDL_GPUTextureSamplerBinding capture_bindings[5]{};
-    capture_bindings[0].texture = clouds ? cloud_shape : dummy_volume;
+    capture_bindings[0].texture = clouds ? cloud_shape : DummyVolume();
     capture_bindings[0].sampler = repeat_sampler;
-    capture_bindings[1].texture = clouds ? cloud_detail : dummy_volume;
+    capture_bindings[1].texture = clouds ? cloud_detail : DummyVolume();
     capture_bindings[1].sampler = repeat_sampler;
     capture_bindings[2].texture = clouds ? cloud_weather : textures[white_texture.id - 1];
     capture_bindings[2].sampler = repeat_sampler;
@@ -119,20 +104,6 @@ void Renderer::Impl::RenderSkyMirrorPass(FrameContext& frame) {
     if (active_target != 0 && sky_mirror_ready) {
         return;  // render targets use the window's map, as the sky light map
     }
-    if (dummy_volume == nullptr) {
-        SDL_GPUTextureCreateInfo info{};
-        info.type = SDL_GPU_TEXTURETYPE_3D;
-        info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        info.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        info.width = 1;
-        info.height = 1;
-        info.layer_count_or_depth = 1;
-        info.num_levels = 1;
-        dummy_volume = CreateTrackedTexture(device, &info);
-        if (dummy_volume == nullptr) {
-            FatalSdlError("cannot create a stand-in volume");
-        }
-    }
     const bool clouds = frame.clouds_on;
     const DrawnSky& sky = frame.sky;
     // The clouds lit as drawn (RenderCloudPass does the same).
@@ -148,9 +119,9 @@ void Renderer::Impl::RenderSkyMirrorPass(FrameContext& frame) {
     capture.atmosphere = glm::vec4(sky.sun_above_air * kPi, atmosphere.on ? 1.0f : 0.0f);
     capture.to_sun = glm::vec4(-glm::normalize(light.direction), 0.0f);
     SDL_GPUTextureSamplerBinding bindings[5]{};
-    bindings[0].texture = clouds ? cloud_shape : dummy_volume;
+    bindings[0].texture = clouds ? cloud_shape : DummyVolume();
     bindings[0].sampler = repeat_sampler;
-    bindings[1].texture = clouds ? cloud_detail : dummy_volume;
+    bindings[1].texture = clouds ? cloud_detail : DummyVolume();
     bindings[1].sampler = repeat_sampler;
     bindings[2].texture = clouds ? cloud_weather : textures[white_texture.id - 1];
     bindings[2].sampler = repeat_sampler;

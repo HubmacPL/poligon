@@ -30,3 +30,5 @@ poligon_add_render_test(instance_brightness_test)
 poligon_add_render_test(occlusion_map_test ${CMAKE_BINARY_DIR}/test_output)
 # The sky's own brightness: the sky, clouds and their mirror image in water against the exposure.
 poligon_add_render_test(sky_brightness_test ${CMAKE_BINARY_DIR}/test_output)
+# Color lookup tables: identity, a red-blue swap, read from .cube files and the settings file.
+poligon_add_render_test(color_lut_test ${CMAKE_BINARY_DIR}/test_output)

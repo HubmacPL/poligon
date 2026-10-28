@@ -41,6 +41,7 @@ fog.volumetric 1
 - The `quality` part of the file holds the graphics preset and its values (`RenderSettings::quality`, see [rendering.md](rendering.md)). `quality.preset NAME` is applied before any other line, so a saved file (the preset name plus every value) loads back exactly, and a short file written by hand such as `quality.preset low` plus one changed value means "low, except this".
 - The `weather` part (`RenderSettings::weather`: `weather.rain`, `weather.dust`, 0 to 1) is not used by the renderer: like the quality's scales it is for the game's systems (rain and dust emitters, see [particles.md](particles.md)), kept here so that it is set in the same file and window.
 - The sky's own brightness and sun: `sky.brightness` (0 = the sky exposed with the scene) and `sky.sun` (the sky's sun, black = the scene's); what they change is in [rendering.md](rendering.md), "The sky's own brightness".
+- A color lookup table: `post.lut FILE` (a `.cube` file, `none` = no table; see [rendering.md](rendering.md), tone mapping). In the window it is a text field, taken when Enter is pressed.
 - One list of settings (`VisitRenderSettings`) drives the file and the window. A new setting is added there, once.
 
 ## Debug views

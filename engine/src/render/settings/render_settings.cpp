@@ -106,6 +106,7 @@ void VisitRenderSettings(RenderSettings& settings, RenderSettingsVisitor& visito
     visitor.Float("post.saturation", post.saturation, 0.0f, 2.0f);
     visitor.Float("post.contrast", post.contrast, 0.5f, 1.5f);
     visitor.Float("post.vignette", post.vignette, 0.0f, 1.0f);
+    visitor.FileName("post.lut", post.lut_file);
 
     visitor.Section("quality");
     static const char* const kPresets[] = {"low", "medium", "high", "ultra"};
@@ -183,6 +184,9 @@ public:
     void Choice(const char* name, int& value, const char* const* options, int count) override {
         std::fprintf(file_, "%s %s\n", name, options[value >= 0 && value < count ? value : 0]);
     }
+    void FileName(const char* name, std::string& value) override {
+        std::fprintf(file_, "%s %s\n", name, value.empty() ? "none" : value.c_str());
+    }
 
 private:
     std::FILE* file_;
@@ -229,6 +233,23 @@ public:
             }
         }
         AddError(std::string(name) + ": unknown value");
+    }
+    void FileName(const char* name, std::string& value) override {
+        const auto found = lines_.find(name);
+        if (found == lines_.end()) {
+            return;
+        }
+        // The words of the line again, joined by single spaces (a name may contain spaces).
+        std::string joined;
+        for (const std::string& word : found->second) {
+            joined += (joined.empty() ? "" : " ") + word;
+        }
+        lines_.erase(found);
+        if (joined.empty()) {
+            AddError(std::string(name) + ": expected a file name or none");
+            return;
+        }
+        value = joined == "none" ? std::string() : joined;
     }
 
     const std::string& GetError() const { return error_; }

@@ -49,7 +49,7 @@ void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
             break;
         }
 
-        SDL_GPUTextureSamplerBinding bindings[4]{};
+        SDL_GPUTextureSamplerBinding bindings[5]{};
         bindings[0].texture = scene_image;
         bindings[0].sampler = impl.linear_clamp_sampler;
         bindings[1].texture = bloom_on ? impl.bloom_levels[0].texture : white;
@@ -63,6 +63,10 @@ void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
         bindings[2].sampler = impl.clamp_sampler;
         bindings[3].texture = debug_image;
         bindings[3].sampler = impl.linear_clamp_sampler;
+        // The color lookup table (PostSettings::lut), or a stand-in that is not read.
+        const ColorLutTexture* lut = impl.FrameColorLut();
+        bindings[4].texture = lut != nullptr ? lut->texture : impl.DummyVolume();
+        bindings[4].sampler = impl.linear_clamp_sampler;
         TonemapUniforms uniforms;
         uniforms.parameters = glm::vec4(impl.post.exposure, static_cast<float>(impl.post.tone_mapping),
                                         bloom_on ? impl.post.bloom_strength : 0.0f,
@@ -82,7 +86,11 @@ void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
         // (drawn at render_scale without TAA) and is stretched.
         const bool same_size = taa_on || (impl.render_width == impl.config.width && impl.render_height == impl.config.height);
         uniforms.input = glm::vec4(same_size ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
-        impl.DrawFullscreenPass(commands, impl.output_target, false, impl.tonemap_pipeline, bindings, 4, &uniforms,
+        if (lut != nullptr) {
+            uniforms.lut_min = glm::vec4(lut->domain_min, static_cast<float>(lut->size));
+            uniforms.lut_scale = glm::vec4(1.0f / (lut->domain_max - lut->domain_min), 1.0f);
+        }
+        impl.DrawFullscreenPass(commands, impl.output_target, false, impl.tonemap_pipeline, bindings, 5, &uniforms,
                                 sizeof(uniforms));
     }
 

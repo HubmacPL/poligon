@@ -197,7 +197,7 @@ void Renderer::Impl::CreatePipelines() {
                      kFullscreenVertSpirv, sizeof(kFullscreenVertSpirv));
     SDL_GPUShader* sky_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1, kSkyFragDxil, sizeof(kSkyFragDxil),
                                                kSkyFragSpirv, sizeof(kSkyFragSpirv));
-    SDL_GPUShader* tonemap_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1, kTonemapFragDxil,
+    SDL_GPUShader* tonemap_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 5, 1, kTonemapFragDxil,
                                                    sizeof(kTonemapFragDxil), kTonemapFragSpirv,
                                                    sizeof(kTonemapFragSpirv));
 
