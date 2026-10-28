@@ -106,6 +106,7 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     SDL_GPUTexture* depth_target = impl.CreateTarget(kDepthFormat, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, size, size,
                                                      SDL_GPU_SAMPLECOUNT_1, nullptr, "impostor depth image");
 
+    impl.SendUploads();  // the meshes and textures drawn into the impostor
     SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(impl.device);
     if (commands == nullptr) {
         FatalSdlError("cannot acquire command buffer");

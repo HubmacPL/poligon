@@ -10,13 +10,9 @@ void Renderer::Impl::UploadR8(SDL_GPUTexture* texture, const std::uint8_t* value
 
 void Renderer::Impl::UploadTextureLayer(SDL_GPUTexture* texture, Uint32 layer, const void* pixels, int width, int height,
                                         int bytes_per_pixel) {
-    SDL_GPUTransferBuffer* transfer = CreateFilledTransferBuffer(
-        pixels, static_cast<Uint32>(width) * static_cast<Uint32>(height) * static_cast<Uint32>(bytes_per_pixel));
-    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
-    if (commands == nullptr) {
-        FatalSdlError("cannot acquire command buffer");
-    }
-    SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
+    const Uint32 size = static_cast<Uint32>(width) * static_cast<Uint32>(height) * static_cast<Uint32>(bytes_per_pixel);
+    SDL_GPUTransferBuffer* transfer = CreateFilledTransferBuffer(pixels, size);
+    SDL_GPUCopyPass* copy_pass = GetUploadPass();
     SDL_GPUTextureTransferInfo source{};
     source.transfer_buffer = transfer;
     source.pixels_per_row = static_cast<Uint32>(width);
@@ -28,11 +24,7 @@ void Renderer::Impl::UploadTextureLayer(SDL_GPUTexture* texture, Uint32 layer, c
     destination.h = static_cast<Uint32>(height);
     destination.d = 1;
     SDL_UploadToGPUTexture(copy_pass, &source, &destination, false);
-    SDL_EndGPUCopyPass(copy_pass);
-    if (!SDL_SubmitGPUCommandBuffer(commands)) {
-        FatalSdlError("cannot submit texture upload");
-    }
-    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    FinishUpload(transfer, size);
 }
 
 SDL_GPUTransferBuffer* Renderer::Impl::CreateFilledTransferBuffer(const void* data, Uint32 size) {
@@ -61,24 +53,49 @@ SDL_GPUBuffer* Renderer::Impl::CreateBufferWithData(SDL_GPUBufferUsageFlags usag
         FatalSdlError("cannot create buffer");
     }
     SDL_GPUTransferBuffer* transfer = CreateFilledTransferBuffer(data, size);
-
-    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
-    if (commands == nullptr) {
-        FatalSdlError("cannot acquire command buffer");
-    }
-    SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
+    SDL_GPUCopyPass* copy_pass = GetUploadPass();
     SDL_GPUTransferBufferLocation source{};
     source.transfer_buffer = transfer;
     SDL_GPUBufferRegion destination{};
     destination.buffer = buffer;
     destination.size = size;
     SDL_UploadToGPUBuffer(copy_pass, &source, &destination, false);
-    SDL_EndGPUCopyPass(copy_pass);
-    if (!SDL_SubmitGPUCommandBuffer(commands)) {
-        FatalSdlError("cannot submit upload");
-    }
-    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    FinishUpload(transfer, size);
     return buffer;
+}
+
+SDL_GPUCopyPass* Renderer::Impl::GetUploadPass() {
+    if (upload_pass == nullptr) {
+        upload_commands = SDL_AcquireGPUCommandBuffer(device);
+        if (upload_commands == nullptr) {
+            FatalSdlError("cannot acquire command buffer");
+        }
+        upload_pass = SDL_BeginGPUCopyPass(upload_commands);
+    }
+    return upload_pass;
+}
+
+void Renderer::Impl::FinishUpload(SDL_GPUTransferBuffer* transfer, Uint32 size) {
+    if (transfer != nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+    }
+    upload_bytes += size;
+    if (recording_frame || upload_bytes >= kUploadBatchBytes) {
+        SendUploads();
+    }
+}
+
+void Renderer::Impl::SendUploads() {
+    if (upload_pass == nullptr) {
+        return;
+    }
+    SDL_EndGPUCopyPass(upload_pass);
+    if (!SDL_SubmitGPUCommandBuffer(upload_commands)) {
+        FatalSdlError("cannot submit uploads");
+    }
+    upload_pass = nullptr;
+    upload_commands = nullptr;
+    upload_bytes = 0;
 }
 
 SDL_GPUTexture* Renderer::Impl::GetTexture(TextureHandle handle, TextureHandle fallback) const {

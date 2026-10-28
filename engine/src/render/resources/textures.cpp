@@ -31,12 +31,6 @@ TextureHandle Renderer::CreateTexture(const Image& image, const TextureOptions& 
 
     // Mipmap levels are computed here, on the CPU, and uploaded one by one, so their pixels are
     // the same on every backend and driver by construction (see MakeHalfSizeImage).
-    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(impl_->device);
-    if (commands == nullptr) {
-        FatalSdlError("cannot acquire command buffer");
-    }
-    SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
-    std::vector<SDL_GPUTransferBuffer*> transfers;
     // The chain of halvings is built from unscaled images; a level whose alpha is scaled for
     // coverage is a copy, so that the scaling does not compound into the next level.
     Image smaller_level;
@@ -53,10 +47,8 @@ TextureHandle Renderer::CreateTexture(const Image& image, const TextureOptions& 
                 level_image = &scaled_level;
             }
         }
-        SDL_GPUTransferBuffer* transfer = impl_->CreateFilledTransferBuffer(
-            level_image->pixels.data(), static_cast<Uint32>(level_image->pixels.size()));
-        transfers.push_back(transfer);
-
+        const Uint32 size = static_cast<Uint32>(level_image->pixels.size());
+        SDL_GPUTransferBuffer* transfer = impl_->CreateFilledTransferBuffer(level_image->pixels.data(), size);
         SDL_GPUTextureTransferInfo source{};
         source.transfer_buffer = transfer;
         source.pixels_per_row = static_cast<Uint32>(level_image->width);
@@ -67,14 +59,8 @@ TextureHandle Renderer::CreateTexture(const Image& image, const TextureOptions& 
         destination.w = static_cast<Uint32>(level_image->width);
         destination.h = static_cast<Uint32>(level_image->height);
         destination.d = 1;
-        SDL_UploadToGPUTexture(copy_pass, &source, &destination, false);
-    }
-    SDL_EndGPUCopyPass(copy_pass);
-    if (!SDL_SubmitGPUCommandBuffer(commands)) {
-        FatalSdlError("cannot submit texture upload");
-    }
-    for (SDL_GPUTransferBuffer* transfer : transfers) {
-        SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+        SDL_UploadToGPUTexture(impl_->GetUploadPass(), &source, &destination, false);
+        impl_->FinishUpload(transfer, size);
     }
 
     impl_->textures.push_back(texture);
@@ -158,20 +144,28 @@ TextureHandle Renderer::CreateTextureArray(const CompressedImage* images, int co
     if (texture == nullptr) {
         FatalSdlError("cannot create compressed texture");
     }
+    // Pixels per block side and bytes per block (a pixel and its bytes for Rgba8).
+    const int block = images[0].format == TextureFormat::Rgba8 ? 1 : 4;
+    const Uint32 block_bytes = static_cast<Uint32>(GetCompressedLevelSize(images[0].format, block, block));
     for (int layer = 0; layer < count; ++layer) {
-        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(impl_->device);
-        if (commands == nullptr) {
-            FatalSdlError("cannot acquire command buffer");
-        }
-        SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
-        // One transfer buffer holds all levels, each at an offset that Direct3D 12 can copy
-        // from without realigning (512 bytes).
+        // One transfer buffer holds all levels, laid out as Direct3D 12 copies from: each
+        // level at a multiple of 512 bytes, each row of blocks at a multiple of 256 (otherwise
+        // SDL copies every such level into a temporary buffer of its own first).
         const std::vector<std::vector<std::uint8_t>>& levels = images[layer].levels;
         std::vector<Uint32> offsets;
+        std::vector<Uint32> row_bytes;
+        std::vector<Uint32> pitches;
         Uint32 total = 0;
-        for (const std::vector<std::uint8_t>& bytes : levels) {
+        int width = images[layer].width;
+        int height = images[layer].height;
+        for (size_t level = 0; level < levels.size(); ++level) {
+            const Uint32 rows = static_cast<Uint32>((height + block - 1) / block);
+            row_bytes.push_back(static_cast<Uint32>((width + block - 1) / block) * block_bytes);
+            pitches.push_back((row_bytes.back() + 255u) & ~255u);
             offsets.push_back(total);
-            total += (static_cast<Uint32>(bytes.size()) + 511u) & ~511u;
+            total += (pitches.back() * rows + 511u) & ~511u;
+            width = glm::max(width / 2, 1);
+            height = glm::max(height / 2, 1);
         }
         SDL_GPUTransferBufferCreateInfo transfer_info{};
         transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
@@ -185,15 +179,21 @@ TextureHandle Renderer::CreateTextureArray(const CompressedImage* images, int co
             FatalSdlError("cannot map upload transfer buffer");
         }
         for (size_t level = 0; level < levels.size(); ++level) {
-            std::memcpy(mapped + offsets[level], levels[level].data(), levels[level].size());
+            const std::uint8_t* from = levels[level].data();
+            const size_t rows = levels[level].size() / row_bytes[level];
+            for (size_t row = 0; row < rows; ++row) {
+                std::memcpy(mapped + offsets[level] + row * pitches[level], from + row * row_bytes[level], row_bytes[level]);
+            }
         }
         SDL_UnmapGPUTransferBuffer(impl_->device, transfer);
-        int width = images[layer].width;
-        int height = images[layer].height;
+        SDL_GPUCopyPass* copy_pass = impl_->GetUploadPass();
+        width = images[layer].width;
+        height = images[layer].height;
         for (size_t level = 0; level < levels.size(); ++level) {
             SDL_GPUTextureTransferInfo source{};
             source.transfer_buffer = transfer;
             source.offset = offsets[level];
+            source.pixels_per_row = pitches[level] / block_bytes * static_cast<Uint32>(block);
             SDL_GPUTextureRegion destination{};
             destination.texture = texture;
             destination.mip_level = static_cast<Uint32>(level);
@@ -205,11 +205,7 @@ TextureHandle Renderer::CreateTextureArray(const CompressedImage* images, int co
             width = glm::max(width / 2, 1);
             height = glm::max(height / 2, 1);
         }
-        SDL_EndGPUCopyPass(copy_pass);
-        if (!SDL_SubmitGPUCommandBuffer(commands)) {
-            FatalSdlError("cannot submit compressed texture upload");
-        }
-        SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+        impl_->FinishUpload(transfer, total);
     }
     impl_->textures.push_back(texture);
     impl_->texture_layers.push_back(plain ? 0 : count);
@@ -248,12 +244,6 @@ TextureHandle Renderer::CreateTextureArray(const Image* images, int count, const
     }
     // One image at a time, with its mipmaps computed on the CPU as for CreateTexture.
     for (int layer = 0; layer < count; ++layer) {
-        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(impl_->device);
-        if (commands == nullptr) {
-            FatalSdlError("cannot acquire command buffer");
-        }
-        SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
-        std::vector<SDL_GPUTransferBuffer*> transfers;
         Image smaller_level;
         const Image* level_image = &images[layer];
         for (Uint32 level = 0; level < level_count; ++level) {
@@ -261,9 +251,8 @@ TextureHandle Renderer::CreateTextureArray(const Image* images, int count, const
                 smaller_level = MakeHalfSizeImage(*level_image, options.is_color);
                 level_image = &smaller_level;
             }
-            SDL_GPUTransferBuffer* transfer =
-                impl_->CreateFilledTransferBuffer(level_image->pixels.data(), static_cast<Uint32>(level_image->pixels.size()));
-            transfers.push_back(transfer);
+            const Uint32 size = static_cast<Uint32>(level_image->pixels.size());
+            SDL_GPUTransferBuffer* transfer = impl_->CreateFilledTransferBuffer(level_image->pixels.data(), size);
             SDL_GPUTextureTransferInfo source{};
             source.transfer_buffer = transfer;
             source.pixels_per_row = static_cast<Uint32>(level_image->width);
@@ -275,14 +264,8 @@ TextureHandle Renderer::CreateTextureArray(const Image* images, int count, const
             destination.w = static_cast<Uint32>(level_image->width);
             destination.h = static_cast<Uint32>(level_image->height);
             destination.d = 1;
-            SDL_UploadToGPUTexture(copy_pass, &source, &destination, false);
-        }
-        SDL_EndGPUCopyPass(copy_pass);
-        if (!SDL_SubmitGPUCommandBuffer(commands)) {
-            FatalSdlError("cannot submit texture array upload");
-        }
-        for (SDL_GPUTransferBuffer* transfer : transfers) {
-            SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+            SDL_UploadToGPUTexture(impl_->GetUploadPass(), &source, &destination, false);
+            impl_->FinishUpload(transfer, size);
         }
     }
     impl_->textures.push_back(texture);

@@ -19,9 +19,9 @@ SDL_GPUTexture* Renderer::Impl::CreateVolume(int size, const std::vector<std::ui
     if (texture == nullptr) {
         FatalSdlError("cannot create cloud noise volume");
     }
-    SDL_GPUTransferBuffer* transfer = CreateFilledTransferBuffer(bytes.data(), static_cast<Uint32>(bytes.size()));
-    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
-    SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
+    const Uint32 byte_count = static_cast<Uint32>(bytes.size());
+    SDL_GPUTransferBuffer* transfer = CreateFilledTransferBuffer(bytes.data(), byte_count);
+    SDL_GPUCopyPass* copy_pass = GetUploadPass();
     SDL_GPUTextureTransferInfo source{};
     source.transfer_buffer = transfer;
     source.pixels_per_row = static_cast<Uint32>(size);
@@ -32,11 +32,7 @@ SDL_GPUTexture* Renderer::Impl::CreateVolume(int size, const std::vector<std::ui
     destination.h = static_cast<Uint32>(size);
     destination.d = static_cast<Uint32>(size);
     SDL_UploadToGPUTexture(copy_pass, &source, &destination, false);
-    SDL_EndGPUCopyPass(copy_pass);
-    if (!SDL_SubmitGPUCommandBuffer(commands)) {
-        FatalSdlError("cannot submit cloud noise upload");
-    }
-    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    FinishUpload(transfer, byte_count);
     return texture;
 }
 
@@ -59,9 +55,9 @@ void Renderer::Impl::CreateCloudTextures() {
     if (cloud_weather == nullptr) {
         FatalSdlError("cannot create cloud weather map");
     }
-    SDL_GPUTransferBuffer* transfer = CreateFilledTransferBuffer(weather.data(), static_cast<Uint32>(weather.size()));
-    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
-    SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
+    const Uint32 byte_count = static_cast<Uint32>(weather.size());
+    SDL_GPUTransferBuffer* transfer = CreateFilledTransferBuffer(weather.data(), byte_count);
+    SDL_GPUCopyPass* copy_pass = GetUploadPass();
     SDL_GPUTextureTransferInfo source{};
     source.transfer_buffer = transfer;
     source.pixels_per_row = 256;
@@ -72,11 +68,7 @@ void Renderer::Impl::CreateCloudTextures() {
     destination.h = 256;
     destination.d = 1;
     SDL_UploadToGPUTexture(copy_pass, &source, &destination, false);
-    SDL_EndGPUCopyPass(copy_pass);
-    if (!SDL_SubmitGPUCommandBuffer(commands)) {
-        FatalSdlError("cannot submit cloud weather upload");
-    }
-    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    FinishUpload(transfer, byte_count);
 }
 
 } // namespace poligon

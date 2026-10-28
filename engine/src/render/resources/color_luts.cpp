@@ -44,10 +44,9 @@ ColorLutHandle Renderer::Impl::AddColorLut(const ColorLut& lut) {
         halves.push_back(glm::packHalf1x16(value.z));
         halves.push_back(glm::packHalf1x16(1.0f));
     }
-    SDL_GPUTransferBuffer* transfer =
-        impl.CreateFilledTransferBuffer(halves.data(), static_cast<Uint32>(halves.size() * sizeof(std::uint16_t)));
-    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(impl.device);
-    SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
+    const Uint32 size = static_cast<Uint32>(halves.size() * sizeof(std::uint16_t));
+    SDL_GPUTransferBuffer* transfer = impl.CreateFilledTransferBuffer(halves.data(), size);
+    SDL_GPUCopyPass* copy_pass = impl.GetUploadPass();
     SDL_GPUTextureTransferInfo source{};
     source.transfer_buffer = transfer;
     source.pixels_per_row = static_cast<Uint32>(lut.size);
@@ -58,11 +57,7 @@ ColorLutHandle Renderer::Impl::AddColorLut(const ColorLut& lut) {
     destination.h = static_cast<Uint32>(lut.size);
     destination.d = static_cast<Uint32>(lut.size);
     SDL_UploadToGPUTexture(copy_pass, &source, &destination, false);
-    SDL_EndGPUCopyPass(copy_pass);
-    if (!SDL_SubmitGPUCommandBuffer(commands)) {
-        FatalSdlError("cannot submit color lookup table upload");
-    }
-    SDL_ReleaseGPUTransferBuffer(impl.device, transfer);
+    impl.FinishUpload(transfer, size);
     impl.color_luts.push_back(texture);
     return ColorLutHandle{static_cast<std::uint32_t>(impl.color_luts.size())};
 }

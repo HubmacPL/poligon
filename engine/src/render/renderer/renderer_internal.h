@@ -1047,7 +1047,7 @@ struct Renderer::Impl {
     // Copies a square of single bytes into a one-channel texture of that size.
     void UploadR8(SDL_GPUTexture* texture, const std::uint8_t* values, int resolution);
     // Copies `width` x `height` pixels of `bytes_per_pixel` bytes into one layer of a texture,
-    // submitted at once in a command buffer of its own (outside the frame's).
+    // recorded into the uploads sent before the frame (GetUploadPass).
     void UploadTextureLayer(SDL_GPUTexture* texture, Uint32 layer, const void* pixels, int width, int height, int bytes_per_pixel);
     // A terrain's weight arrays for drawing with `material`: a terrain of one map copies the
     // material's weight images into its arrays when they changed.
@@ -1061,6 +1061,24 @@ struct Renderer::Impl {
 
     // Data reaches the GPU through a transfer buffer: CPU-visible memory that a copy pass reads from.
     SDL_GPUTransferBuffer* CreateFilledTransferBuffer(const void* data, Uint32 size);
+    // Uploads (new textures and meshes, changed pages) are recorded into one copy pass of one
+    // command buffer and sent together, not one command buffer each: before the frame's
+    // commands (EndFrame), before any other command buffer, and as soon as the transfer
+    // buffers recorded reach kUploadBatchBytes, which keeps the memory they hold small. While
+    // EndFrame records the frame, each upload is sent at once, ahead of the frame.
+    // The copy pass to record an upload into; opens the batch when none is open.
+    SDL_GPUCopyPass* GetUploadPass();
+    // Ends an upload recorded into GetUploadPass: lets go of its transfer buffer (SDL frees it
+    // once the copy is done; may be null) and sends the batch when it is full.
+    void FinishUpload(SDL_GPUTransferBuffer* transfer, Uint32 size);
+    // Sends the uploads recorded so far; does nothing when there are none.
+    void SendUploads();
+    static constexpr Uint64 kUploadBatchBytes = 64ull * 1024 * 1024;
+    SDL_GPUCommandBuffer* upload_commands = nullptr;
+    SDL_GPUCopyPass* upload_pass = nullptr;
+    Uint64 upload_bytes = 0;
+    // Between acquiring and submitting the frame's command buffer in EndFrame.
+    bool recording_frame = false;
 
     SDL_GPUBuffer* CreateBufferWithData(SDL_GPUBufferUsageFlags usage, const void* data, Uint32 size);
 

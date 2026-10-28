@@ -234,20 +234,13 @@ void Renderer::Impl::PrepareTerrainWeights(TerrainData& terrain, const TerrainMa
         const int width = static_cast<int>(size.x);
         const int height = static_cast<int>(size.y);
         target = CreateArrayTexture(device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, width, height, 1);
-        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
-        if (commands == nullptr) {
-            FatalSdlError("cannot acquire command buffer");
-        }
-        SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
+        SDL_GPUCopyPass* copy_pass = GetUploadPass();
         SDL_GPUTextureLocation from{};
         from.texture = textures[handle.id - 1];
         SDL_GPUTextureLocation to{};
         to.texture = target;
         SDL_CopyGPUTextureToTexture(copy_pass, &from, &to, static_cast<Uint32>(width), static_cast<Uint32>(height), 1, false);
-        SDL_EndGPUCopyPass(copy_pass);
-        if (!SDL_SubmitGPUCommandBuffer(commands)) {
-            FatalSdlError("cannot submit terrain weight copy");
-        }
+        FinishUpload(nullptr, 0);
     }
 }
 

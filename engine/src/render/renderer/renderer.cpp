@@ -136,6 +136,7 @@ Renderer::Renderer(const RendererConfig& config) : impl_(std::make_unique<Impl>(
 
 Renderer::~Renderer() {
     if (impl_->device != nullptr) {
+        impl_->SendUploads();
         SDL_WaitForGPUIdle(impl_->device);
         for (const auto& [submission, fence] : impl_->submitted) {
             SDL_ReleaseGPUFence(impl_->device, fence);
@@ -838,10 +839,12 @@ void Renderer::EndFrame() {
 
     // What the passes share (FrameContext); each pass is a function in engine/src/render/passes.
     Impl::FrameContext frame;
+    impl.SendUploads();
     frame.commands = SDL_AcquireGPUCommandBuffer(impl.device);
     if (frame.commands == nullptr) {
         FatalSdlError("cannot acquire command buffer");
     }
+    impl.recording_frame = true;
     SDL_GPUCommandBuffer* commands = frame.commands;
 
     const float aspect_ratio = static_cast<float>(impl.config.width) / static_cast<float>(impl.config.height);
@@ -1006,6 +1009,7 @@ void Renderer::EndFrame() {
     // than the processor, frames (and the resources they hold) would pile up without end, so
     // the processor waits for the oldest once more than kMaxFramesInFlight are in flight. With
     // a window the swapchain keeps it at most a few frames ahead; one more is allowed here.
+    impl.recording_frame = false;
     SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
     if (fence == nullptr) {
         FatalSdlError("cannot submit frame");
@@ -1043,6 +1047,7 @@ void Renderer::CaptureFrame(Image& image) {
         FatalSdlError("cannot create download transfer buffer");
     }
 
+    impl_->SendUploads();
     SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(impl_->device);
     if (commands == nullptr) {
         FatalSdlError("cannot acquire command buffer");
