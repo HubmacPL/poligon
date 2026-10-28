@@ -41,6 +41,20 @@ struct LoadedModel {
     ImpostorHandle impostor;
 };
 
+// How far loading requested models has got (AssetLibrary::RequestModels), for a loading bar.
+// Counts every model requested since the library was opened, each once.
+struct ModelLoadProgress {
+    int model_count = 0;
+    // Uploaded to the graphics card, or failed.
+    int models_done = 0;
+    int failed_count = 0;
+    // Sizes of the cooked files: of all requested models and of those done.
+    std::uint64_t byte_count = 0;
+    std::uint64_t bytes_done = 0;
+    bool IsDone() const { return models_done == model_count; }
+};
+
+
 class AssetLibrary {
 public:
     AssetLibrary();
@@ -58,8 +72,48 @@ public:
     const CompressedImage* LoadImage(const std::string& name, std::string& error);
     const LoadedModel* LoadModel(Renderer& renderer, const std::string& name, std::string& error);
 
-    // The raw bytes of a cooked file ("trees/pine.pmodel").
+    // The raw bytes of a cooked file ("trees/pine.pmodel"). Safe from any thread.
     bool ReadFile(const std::string& file_name, std::vector<std::uint8_t>& bytes) const;
+
+
+    // --- Loading many models in the background ---
+    //
+    // RequestModels starts reading and unpacking models on loading threads. The main thread
+    // calls UploadLoadedModels once a frame: it sends the models that are read to the graphics
+    // card, in the order they were requested, at most `max_bytes` of upload a call (a model
+    // larger than that goes alone). GetLoadProgress feeds a loading bar; FinishLoading does all
+    // of it at once, for programs without one.
+    //
+    //     library.RequestModels({"trees/pine", "trees/oak", "rocks/boulder"});
+    //     while (!library.GetLoadProgress().IsDone()) {
+    //         library.UploadLoadedModels(renderer, 32 * 1024 * 1024);
+    //         const ModelLoadProgress progress = library.GetLoadProgress();
+    //         DrawLoadingBar(float(progress.bytes_done) / float(progress.byte_count));
+    //     }
+    //     const LoadedModel* pine = library.FindModel("trees/pine");
+    //
+    // A model is loaded once, whichever way is used: LoadModel on a requested model waits for
+    // it (or reads it itself if no thread has begun it) and uploads it at once; later calls of
+    // LoadModel and FindModel give the same object. Renderer handles follow the order of the
+    // requests, whatever order the threads finish in: a program that creates nothing else on
+    // the renderer between its UploadLoadedModels calls gets the same handles every run.
+    // A model that fails does not stop the others; its error names it (GetLoadErrors).
+
+    // How many loading threads RequestModels starts (1 to 16, default 4). Takes effect for
+    // threads not started yet.
+    void SetLoadingThreadCount(int count);
+    // Adds models to load in the background; names requested before are left out.
+    void RequestModels(const std::vector<std::string>& names);
+    ModelLoadProgress GetLoadProgress() const;
+    // Uploads read models in request order, up to `max_bytes` (image levels, vertices,
+    // indices) unless the first one alone is larger. Returns the bytes uploaded.
+    std::uint64_t UploadLoadedModels(Renderer& renderer, std::uint64_t max_bytes);
+    // Waits for every requested model and uploads it. False when any failed.
+    bool FinishLoading(Renderer& renderer);
+    // Errors of the requested models that failed, in request order, each naming its model.
+    const std::vector<std::string>& GetLoadErrors() const;
+    // A model already loaded (by LoadModel or UploadLoadedModels); nullptr otherwise.
+    const LoadedModel* FindModel(const std::string& name) const;
 
 private:
     struct Impl;

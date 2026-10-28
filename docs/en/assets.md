@@ -62,6 +62,29 @@ const poligon::CompressedImage* layer = library.LoadImage("ground/litter_color",
 - `LoadedModel` holds the model data (vertices for physics and placement, skeleton, clips), its `RenderModel`, the simpler levels' meshes (skinned ones too, posed by the full model's skeleton) and the impostor. `MakeMeshLodGroup(loaded, instance, distances)` turns one mesh and its simpler levels into a `MeshLodGroup` for `Renderer::DrawMesh` or `DrawSkinnedMesh` (see rendering.md).
 - `Renderer::CreateTexture(const CompressedImage&)` and `CreateTextureArray(const CompressedImage*, count)` take cooked images as they are; `CreateImpostor` has an overload for compressed pictures.
 
+### Loading many models in the background
+
+```cpp
+library.RequestModels({"trees/pine", "trees/oak", "rocks/boulder"});  // starts the loading threads
+while (!library.GetLoadProgress().IsDone()) {                        // the loading screen's frame loop
+    library.UploadLoadedModels(renderer, 16 * 1024 * 1024);           // at most 16 MB to the card this frame
+    const poligon::ModelLoadProgress progress = library.GetLoadProgress();
+    DrawLoadingBar(float(progress.bytes_done) / float(progress.byte_count));
+    renderer.BeginFrame(camera, sun, environment); /* ... */ renderer.EndFrame();
+}
+for (const std::string& failure : library.GetLoadErrors()) { /* "trees/oak: ..." */ }
+const poligon::LoadedModel* pine = library.FindModel("trees/pine");
+```
+
+- `RequestModels(names)` adds models to a queue that loading threads (`BackgroundWorker`s, 4 by default, `SetLoadingThreadCount`) read and unpack, the earliest requested first. Nothing of the renderer is touched off the main thread.
+- `UploadLoadedModels(renderer, max_bytes)`, once a frame on the main thread, sends the models that are read to the graphics card in the order they were requested, until `max_bytes` (image levels, vertices, indices) would be passed; a single model larger than that goes alone. It returns the bytes sent. `FinishLoading(renderer)` does all of it at once (no loading bar); it returns false when a model failed.
+- `GetLoadProgress()` counts requested models and the sizes of their cooked files, done and in all; `GetLoadErrors()` lists failed models, each error naming its model. A failed model does not stop the others.
+- A model is loaded once whichever way: `LoadModel` on a model that is requested waits for it (or reads it itself when no thread has begun it) and uploads it at once, ahead of the queue; afterwards `LoadModel` and `FindModel` give the same object. Requesting a model loaded before counts it as done.
+- Determinism: renderer handles follow the request order, whatever order the threads finish in, and the data is the same (`tests/assets/model_loading_test.cpp`: 1 and 4 threads, folder and archive). How many models one call uploads depends on timing, so a program that creates other renderer resources between its `UploadLoadedModels` calls (streamed land, say) may see handles in another order from run to run; `FinishLoading` before such work keeps them fixed.
+- Threads read ahead until 512 MB of read models wait for the card, then only the next one in line, so that a long list is not held in memory at once.
+- `AssetLibrary::ReadFile` (and so loading from a folder or a `POLIPAK1` archive) is safe from several threads at once: an archive is opened anew for every read. The rest of `AssetLibrary` is for the main thread.
+- Measured on 2026-10-28 (release, GTX 980, SATA SSD) with the port's 73 plant models (229 MB, leaves 1024 x 1024): `LoadModel` one after another took 3.6 s from a folder and 1.66 s from an archive before (folder files were read byte by byte, uploads went one command buffer per mip level); now `FinishLoading` takes 0.53 to 0.59 s with the files in the system's cache and 0.76 to 0.82 s from a cold disk (4 threads; 1 thread 1.2 to 1.3 s cold, `LoadModel` in turn 1.6 to 1.8 s cold). The upload on the main thread is about 0.47 s of it, roughly 20 ms per 32 MB. `examples/assets/model_loading` measures any cooked folder: `example_model_loading OUT --assets COOKED [--archive FILE] [--threads N] [--limit MB] [--sequential]` (`--limit 0`: FinishLoading). Cold-disk numbers were taken after opening every file once with `FILE_FLAG_NO_BUFFERING`, which makes Windows drop its cached pages (no administrator rights needed; reading the 219 MB archive went from 0.10 s to 0.72 s).
+
 ## The release asset archive
 
 `tools\package_assets.ps1` makes `poligon-VERSION-assets.zip` for a release: the assets of

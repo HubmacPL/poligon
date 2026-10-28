@@ -62,6 +62,29 @@ const poligon::CompressedImage* layer = library.LoadImage("ground/litter_color",
 - `LoadedModel` trzyma dane modelu (wierzchołki dla fizyki i rozstawiania, szkielet, klipy), jego `RenderModel`, siatki prostszych poziomów (także ze szkieletem, pozowane szkieletem pełnego modelu) i impostor. `MakeMeshLodGroup(loaded, instance, distances)` zamienia jedną siatkę i jej prostsze poziomy w `MeshLodGroup` dla `Renderer::DrawMesh` lub `DrawSkinnedMesh` (patrz rendering.md).
 - `Renderer::CreateTexture(const CompressedImage&)` i `CreateTextureArray(const CompressedImage*, count)` przyjmują wypieczone obrazy tak, jak są; `CreateImpostor` ma wersję dla skompresowanych obrazów.
 
+### Wczytywanie wielu modeli w tle
+
+```cpp
+library.RequestModels({"trees/pine", "trees/oak", "rocks/boulder"});  // uruchamia wątki ładowania
+while (!library.GetLoadProgress().IsDone()) {                        // pętla klatek ekranu ładowania
+    library.UploadLoadedModels(renderer, 16 * 1024 * 1024);           // najwyżej 16 MB na kartę w tej klatce
+    const poligon::ModelLoadProgress progress = library.GetLoadProgress();
+    DrawLoadingBar(float(progress.bytes_done) / float(progress.byte_count));
+    renderer.BeginFrame(camera, sun, environment); /* ... */ renderer.EndFrame();
+}
+for (const std::string& failure : library.GetLoadErrors()) { /* "trees/oak: ..." */ }
+const poligon::LoadedModel* pine = library.FindModel("trees/pine");
+```
+
+- `RequestModels(names)` dodaje modele do kolejki, którą wątki ładowania (`BackgroundWorker`, domyślnie 4, `SetLoadingThreadCount`) czytają i rozpakowują, najwcześniej zlecone najpierw. Poza głównym wątkiem nic z renderera nie jest dotykane.
+- `UploadLoadedModels(renderer, max_bytes)`, raz na klatkę w głównym wątku, wysyła przeczytane modele na kartę w kolejności zleceń, dopóki nie przekroczyłby `max_bytes` (poziomy obrazów, wierzchołki, indeksy); pojedynczy model większy od limitu idzie sam. Zwraca wysłane bajty. `FinishLoading(renderer)` robi wszystko naraz (bez paska ładowania); zwraca false, gdy któryś model się nie wczytał.
+- `GetLoadProgress()` liczy zlecone modele i rozmiary ich wypieczonych plików, gotowe i wszystkie; `GetLoadErrors()` wymienia modele, które się nie wczytały, każdy błąd z nazwą modelu. Błąd jednego modelu nie zatrzymuje reszty.
+- Model wczytuje się raz, którąkolwiek drogą: `LoadModel` na zleconym modelu czeka na niego (albo sam go czyta, gdy żaden wątek go nie zaczął) i od razu wysyła, przed kolejką; potem `LoadModel` i `FindModel` dają ten sam obiekt. Zlecenie modelu wczytanego wcześniej liczy go jako gotowy.
+- Determinizm: uchwyty renderera idą w kolejności zleceń, niezależnie od tego, w jakiej kolejności skończą wątki, a dane są te same (`tests/assets/model_loading_test.cpp`: 1 i 4 wątki, folder i archiwum). Ile modeli wyśle jedno wywołanie, zależy od czasu, więc program, który między wywołaniami `UploadLoadedModels` tworzy inne zasoby renderera (np. strumieniowany teren), może od przebiegu do przebiegu dostać uchwyty w innej kolejności; `FinishLoading` przed taką pracą trzyma je stałe.
+- Wątki czytają naprzód, dopóki na kartę nie czeka 512 MB przeczytanych modeli, potem tylko następny w kolejce, żeby długa lista nie leżała w pamięci naraz.
+- `AssetLibrary::ReadFile` (a więc czytanie z folderu i z archiwum `POLIPAK1`) jest bezpieczne z kilku wątków naraz: archiwum jest otwierane od nowa przy każdym odczycie. Reszta `AssetLibrary` jest dla głównego wątku.
+- Zmierzone 2026-10-28 (release, GTX 980, dysk SSD SATA) na 73 modelach roślin portu (229 MB, liście 1024 x 1024): `LoadModel` po kolei trwało przedtem 3,6 s z folderu i 1,66 s z archiwum (pliki z folderu czytane bajt po bajcie, wysyłka po jednej liście poleceń na poziom mip); teraz `FinishLoading` trwa 0,53 do 0,59 s z plikami w pamięci podręcznej systemu i 0,76 do 0,82 s z zimnego dysku (4 wątki; 1 wątek 1,2 do 1,3 s na zimno, `LoadModel` po kolei 1,6 do 1,8 s na zimno). Wysyłka w głównym wątku to około 0,47 s z tego, mniej więcej 20 ms na 32 MB. `examples/assets/model_loading` mierzy dowolny folder wypieczony: `example_model_loading OUT --assets COOKED [--archive FILE] [--threads N] [--limit MB] [--sequential]` (`--limit 0`: FinishLoading). Liczby z zimnego dysku wzięte po otwarciu każdego pliku raz z `FILE_FLAG_NO_BUFFERING`, co każe Windowsowi wyrzucić jego strony z pamięci podręcznej (bez uprawnień administratora; odczyt archiwum 219 MB wzrósł z 0,10 s do 0,72 s).
+
 ## Archiwum zasobów wydania
 
 `tools\package_assets.ps1` robi `poligon-WERSJA-assets.zip` do wydania: zasoby z

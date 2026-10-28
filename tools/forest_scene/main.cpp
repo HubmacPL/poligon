@@ -101,6 +101,12 @@ constexpr float kCrateSize = 0.6f;
 // Object ids for the renderer's motion vectors: crates by physics body, foxes by number.
 constexpr std::uint64_t kCrateObjectIds = 0x100000000ull;
 constexpr std::uint64_t kAnimalObjectIds = 0x200000000ull;
+// Every cooked model the scene may use (LoadKinds, AddAnimals), requested at once at the start.
+constexpr const char* kModelNames[] = {
+    "trees/pine", "trees/spruce", "trees/birch", "trees/oak", "trees/pine_b", "trees/spruce_b", "trees/birch_b", "trees/oak_b",
+    "trees/spruce_young", "trees/pine_young", "plants/shrub", "plants/low_shrub", "plants/fern", "plants/nettle", "plants/grass",
+    "plants/grass_medium", "plants/grass_tall", "rocks/boulder", "rocks/mossy_rocks", "wood/stump", "wood/fallen_trunk",
+    "animals/fox", "animals/fox_sample"};
 // How far each kind of thing is drawn (meters). Trees have simpler meshes for the two
 // longer ranges; everything else has one mesh and simply stops being drawn.
 // How far each level of detail is used, for kinds that have simpler levels. `impostor`:
@@ -314,6 +320,15 @@ public:
         : ground_indices_(ground_indices), renderer_(renderer), sources_(assets / "source"), cooked_(assets / "cooked"), terrain_cache_(build_folder / "terrain_cache"),
           input_(input), actions_(actions), settings_(settings), settings_path_(settings_path) {
         OpenAssets(asset_list, cooked_);
+        // Every model the scene uses is read on loading threads while the land is prepared;
+        // LoadKinds waits for them and uploads them (poligon/assets/assets.h).
+        std::vector<std::string> models;
+        for (const char* name : kModelNames) {
+            if (library_.Exists(name)) {
+                models.push_back(name);
+            }
+        }
+        library_.RequestModels(models);
         if (settings.environment.clouds) {
             renderer_.PrepareClouds();
         }
@@ -894,6 +909,10 @@ private:
 
     void LoadKinds() {
         using poligon::PlantCollider;
+        const auto upload_start = std::chrono::steady_clock::now();
+        library_.FinishLoading(renderer_);
+        std::printf("forest_scene: %d models ready in %.2f s more\n", library_.GetLoadProgress().models_done,
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - upload_start).count());
         // Trees made with tools/assets/make_tree.mjs from the recipes in tools/assets/trees.
         // Wind response: bend and flutter (see Material). Trunk radii measured at the foot.
         pine_ = LoadKind("trees/pine", false, MakeSettings(true, kTreeLevels, false, {1.0f, 1.0f}, false, true, PlantCollider::Trunk, 0.4f));
