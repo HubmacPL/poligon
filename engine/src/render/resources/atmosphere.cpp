@@ -1,7 +1,8 @@
 // The sky from the atmosphere model (Environment::sky_model = SkyModel::Atmosphere): the
 // frame's sun and sky colors from the model (ApplyAtmosphere, at BeginFrame), and its tables
 // on the graphics card, made on the first frame that needs them. The sky view table is drawn
-// by passes/atmosphere_pass.cpp.
+// by passes/atmosphere_pass.cpp. Also what the drawn sky and clouds are lit by
+// (MakeDrawnSky): the scene's sun, or with Environment::sky_brightness the sky's own.
 
 #include "../renderer/renderer_internal.h"
 #include "../sky/atmosphere_tables.h"
@@ -110,6 +111,48 @@ SDL_GPUTexture* Renderer::Impl::AtmosphereSkyView() const {
 
 SDL_GPUTexture* Renderer::Impl::AtmosphereTransmittance() const {
     return atmosphere.on ? atmosphere.transmittance : textures[white_texture.id - 1];
+}
+
+DrawnSky Renderer::Impl::MakeDrawnSky(SDL_GPUTexture* white) const {
+    DrawnSky drawn;
+    drawn.luminance = white;
+    drawn.separate = environment.draw_sky && environment.sky_brightness > 0.0f;
+    drawn.zenith = ToVec4(environment.sky_zenith);
+    drawn.horizon = ToVec4(environment.sky_horizon);
+    drawn.ground = ToVec4(environment.sky_ground);
+    if (!drawn.separate) {
+        // The scene's sun and sky; the clouds take the sky's light at the sky light's strength.
+        drawn.sun_above_air = atmosphere.sun_above_air;
+        drawn.sun = ToVec4(light.color);
+        drawn.cloud_sky_light = environment.sky_light_intensity;
+        return drawn;
+    }
+    const glm::vec3 own_sun(environment.sky_sun.r, environment.sky_sun.g, environment.sky_sun.b);
+    const bool has_own_sun = own_sun.x > 0.0f || own_sun.y > 0.0f || own_sun.z > 0.0f;
+    if (atmosphere.on) {
+        // The model's sky for this sun: its colors scale with the sun above the air.
+        const glm::vec3 above = has_own_sun ? own_sun : atmosphere.sun_above_air;
+        const SkyLight& sky = atmosphere.sky;
+        drawn.sun_above_air = above;
+        drawn.sun = glm::vec4(above * sky.sun_at_ground, 1.0f);
+        drawn.zenith = glm::vec4(above * sky.zenith, 1.0f);
+        drawn.horizon = glm::vec4(above * sky.horizon, 1.0f);
+        drawn.ground = glm::vec4(above * sky.ground, 1.0f);
+    } else {
+        drawn.sun = has_own_sun ? glm::vec4(own_sun, 1.0f) : ToVec4(light.color);
+    }
+    // The tone mapping pass multiplies by the exposure; dividing by it here leaves sky_brightness.
+    drawn.exposure = glm::vec4(environment.sky_brightness / glm::max(post.exposure, 0.0001f), 0.0f, 0.0f, 0.0f);
+    if (post.auto_exposure) {
+        // The adapted brightness of the previous frame: this frame's is measured after the sky
+        // is drawn. The tone mapping pass then reads the same one (RenderOutputPass).
+        drawn.exposure = glm::vec4(drawn.exposure.x, glm::max(post.auto_exposure_target, 0.0001f), post.auto_exposure_min,
+                                   post.auto_exposure_max);
+        if (has_luminance_history) {
+            drawn.luminance = luminance_targets[luminance_index];
+        }
+    }
+    return drawn;
 }
 
 } // namespace poligon

@@ -55,6 +55,11 @@ void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
         bindings[1].texture = bloom_on ? impl.bloom_levels[0].texture : white;
         bindings[1].sampler = impl.linear_clamp_sampler;
         bindings[2].texture = impl.post.auto_exposure ? impl.luminance_targets[impl.luminance_index] : white;
+        if (impl.post.auto_exposure && frame.sky.separate) {
+            // The brightness the sky was drawn for (MakeDrawnSky): the previous frame's, so
+            // that the sky's own brightness comes out exact; the exposure follows a frame behind.
+            bindings[2].texture = frame.sky.luminance;
+        }
         bindings[2].sampler = impl.clamp_sampler;
         bindings[3].texture = debug_image;
         bindings[3].sampler = impl.linear_clamp_sampler;

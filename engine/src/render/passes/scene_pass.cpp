@@ -58,18 +58,23 @@ void Renderer::Impl::RenderScenePass(FrameContext& frame) {
             sky_uniforms.inverse_view_projection = glm::inverse(view_projection);
             sky_uniforms.camera_position = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);  // relative to the camera
             sky_uniforms.light_direction = glm::vec4(light_direction, 0.0f);
-            sky_uniforms.sun_color = ToVec4(light.color);
-            sky_uniforms.sky_zenith = ToVec4(environment.sky_zenith);
-            sky_uniforms.sky_horizon = ToVec4(environment.sky_horizon);
-            sky_uniforms.sky_ground = ToVec4(environment.sky_ground);
-            sky_uniforms.atmosphere = glm::vec4(impl.atmosphere.sun_above_air * kPi, impl.atmosphere.on ? 1.0f : 0.0f);
+            // The scene's sun and sky, or the sky's own at its own brightness (DrawnSky).
+            const DrawnSky& drawn = frame.sky;
+            sky_uniforms.sun_color = drawn.sun;
+            sky_uniforms.sky_zenith = drawn.zenith;
+            sky_uniforms.sky_horizon = drawn.horizon;
+            sky_uniforms.sky_ground = drawn.ground;
+            sky_uniforms.atmosphere = glm::vec4(drawn.sun_above_air * kPi, impl.atmosphere.on ? 1.0f : 0.0f);
+            sky_uniforms.sky_exposure = drawn.exposure;
             SDL_BindGPUGraphicsPipeline(pass, impl.sky_pipeline);
-            SDL_GPUTextureSamplerBinding sky_bindings[2]{};
+            SDL_GPUTextureSamplerBinding sky_bindings[3]{};
             sky_bindings[0].texture = impl.AtmosphereSkyView();
             sky_bindings[0].sampler = impl.linear_clamp_sampler;
             sky_bindings[1].texture = impl.AtmosphereTransmittance();
             sky_bindings[1].sampler = impl.linear_clamp_sampler;
-            SDL_BindGPUFragmentSamplers(pass, 0, sky_bindings, 2);
+            sky_bindings[2].texture = drawn.luminance;
+            sky_bindings[2].sampler = impl.clamp_sampler;
+            SDL_BindGPUFragmentSamplers(pass, 0, sky_bindings, 3);
             SDL_PushGPUFragmentUniformData(commands, 0, &sky_uniforms, sizeof(sky_uniforms));
             SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
         }

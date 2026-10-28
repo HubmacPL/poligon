@@ -194,6 +194,27 @@ struct Environment {
     bool occlusion_culling = false;
     float sky_light_intensity = 1.0f;
 
+    // The drawn sky's own brightness, apart from the scene's. 0 (the default): the sky is
+    // exposed with the scene, like everything else. Above 0: the drawn sky with the sun's
+    // disc, the clouds over it, and the sky and clouds that water mirrors reach the screen at
+    // this brightness whatever the scene's exposure (PostSettings::exposure and automatic
+    // exposure): 1 shows them as an exposure of 1 would. So a game can keep a dark scene under
+    // a bright sky. The tone curve and color grading still apply to them. It does not change
+    // the sky's light on the scene (sky_light, the sky light map: ambient light and
+    // reflections on other surfaces), fog and haze in front of the sky, or the sun's highlight
+    // on water; and sky_light_intensity then brightens only that light, not the drawn sky or
+    // the clouds. With automatic exposure the exposure then follows one frame behind (the sky
+    // is drawn before the frame is measured), and the first frame is not adapted yet.
+    float sky_brightness = 0.0f;
+    // With sky_brightness above 0: the sun that lights the drawn sky and the clouds (and their
+    // mirror image in water), in place of DirectionalLight::color, so that a game can light
+    // its scene with a sun of its own color and strength and keep the sky and clouds as the
+    // sky model gives them. With SkyModel::Atmosphere it is the sun's color above the air
+    // (the model reddens and dims it for the clouds, by the time of day); with
+    // SkyModel::Simple the color of the sun's disc and of the clouds' sunlight (the sky's
+    // colors are the given ones). Black (the default): the scene's sun.
+    Color sky_sun{0.0f, 0.0f, 0.0f, 1.0f};
+
     // The sun casts shadows up to this distance from the camera (meters). Shadows are skipped
     // when the sun's color is black.
     bool shadows = true;

@@ -156,6 +156,8 @@ void Renderer::Impl::CreateFixedTargets() {
     sky_capture = create_cube(kSkyCaptureLevels, "captured sky");
     sky_radiance = create_cube(kSkyRadianceLevels, "sky light map");
     sky_radiance_ready = false;
+    sky_mirror = create_cube(1, "sky mirror map");
+    sky_mirror_ready = false;
 }
 
 void Renderer::Impl::ReleaseSizedTargets() {

@@ -28,3 +28,5 @@ poligon_add_render_test(tone_mapping_test)
 poligon_add_render_test(instance_brightness_test)
 # Writes, cooks and loads its own glTF model with an occlusion map on the second texture coordinates.
 poligon_add_render_test(occlusion_map_test ${CMAKE_BINARY_DIR}/test_output)
+# The sky's own brightness: the sky, clouds and their mirror image in water against the exposure.
+poligon_add_render_test(sky_brightness_test ${CMAKE_BINARY_DIR}/test_output)

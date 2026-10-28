@@ -181,6 +181,26 @@ struct SkyUniforms {
     glm::vec4 sky_horizon;
     glm::vec4 sky_ground;
     glm::vec4 atmosphere;  // rgb: the sun above the air times pi, w: 1 = atmosphere model
+    glm::vec4 sky_exposure;  // see DrawnSky::exposure
+};
+
+// What the drawn sky and clouds are lit by and how bright they are on screen
+// (Renderer::Impl::MakeDrawnSky): the scene's sun and sky, or with Environment::sky_brightness
+// their own (Environment::sky_sun) at their own brightness.
+struct DrawnSky {
+    bool separate = false;            // Environment::sky_brightness is on
+    glm::vec3 sun_above_air{0.0f};    // atmosphere model: the sun above the air
+    glm::vec4 sun{0.0f};              // the sun's light (at the clouds, with the atmosphere model)
+    glm::vec4 zenith{0.0f};           // the sky's colors
+    glm::vec4 horizon{0.0f};
+    glm::vec4 ground{0.0f};
+    float cloud_sky_light = 1.0f;     // multiplies the sky's colors as light on the clouds
+    // Multiplies the drawn sky, clouds and their mirror image (SkyExposureScale in
+    // common.hlsli): x the brightness over the fixed exposure; y, z, w automatic exposure's
+    // target, lowest and highest multiplier (y 0: off), whose adapted brightness is read from
+    // `luminance`. (1, 0, 0, 0) leaves them as they are.
+    glm::vec4 exposure{1.0f, 0.0f, 0.0f, 0.0f};
+    SDL_GPUTexture* luminance = nullptr;
 };
 
 struct TerrainVertexUniforms {
@@ -197,6 +217,8 @@ struct WaterUniforms {
     glm::vec4 wind;
     glm::vec4 screen;
     glm::vec4 noise_shift;  // xyz: see NoiseShift (the waves stay in place as the camera moves)
+    glm::vec4 sky_mirror;   // x: 1 = the sky is mirrored from the sky mirror map (Environment::sky_brightness)
+    glm::vec4 sky_exposure;  // see DrawnSky::exposure
 };
 
 // One water surface to draw (Renderer::DrawWater).
@@ -784,6 +806,11 @@ struct Renderer::Impl {
     // The sky light map (RenderSkyLightPass) and the sampler that reads it.
     SDL_GPUTexture* sky_capture = nullptr;
     SDL_GPUTexture* sky_radiance = nullptr;
+    // The sky as drawn, with its clouds, for water to mirror when Environment::sky_brightness
+    // is on (RenderSkyMirrorPass): the sky light map holds the sky as light on the scene.
+    SDL_GPUTexture* sky_mirror = nullptr;
+    bool sky_mirror_ready = false;
+    std::uint64_t sky_mirror_frame = 0;
     SDL_GPUSampler* cube_sampler = nullptr;
     SDL_GPUTexture* dummy_volume = nullptr;  // a 1 x 1 x 1 volume bound for the cloud noise when there are no clouds
     bool sky_radiance_ready = false;
@@ -1117,6 +1144,8 @@ struct Renderer::Impl {
         bool scene_after_depth = false;
         bool water_on = false;
         bool bloom_on = false;
+        // What the drawn sky and clouds are lit by and their brightness.
+        DrawnSky sky{};
         // The size the scene is drawn at, and the output's.
         float width = 0.0f;
         float height = 0.0f;
@@ -1139,6 +1168,7 @@ struct Renderer::Impl {
     void RenderShadowPass(FrameContext& frame);
     void RenderCloudShadowPass(FrameContext& frame);
     void RenderSkyLightPass(FrameContext& frame);
+    void RenderSkyMirrorPass(FrameContext& frame);
     // Draws a full-screen pass into one face (0..5) and level of a cube map.
     void DrawFullscreenToCube(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* target, int face, int level,
                               SDL_GPUGraphicsPipeline* pipeline, const SDL_GPUTextureSamplerBinding* bindings, Uint32 binding_count,
@@ -1177,6 +1207,8 @@ struct Renderer::Impl {
     // With SkyModel::Atmosphere, sets the frame's sun and sky colors from the model (BeginFrame).
     void ApplyAtmosphere();
     void ReleaseAtmosphere();
+    // The frame's DrawnSky (at EndFrame, after ApplyAtmosphere).
+    DrawnSky MakeDrawnSky(SDL_GPUTexture* white) const;
     // The textures the sky shaders bind for the atmosphere (white stand-ins when it is off).
     SDL_GPUTexture* AtmosphereSkyView() const;
     SDL_GPUTexture* AtmosphereTransmittance() const;

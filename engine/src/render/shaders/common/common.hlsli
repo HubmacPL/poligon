@@ -13,6 +13,19 @@ float3 SkyColor(float3 direction, float3 zenith, float3 horizon, float3 ground) 
     return lerp(horizon, ground, saturate(-height * 5.0));
 }
 
+// What the drawn sky, its clouds and their mirror image in water are multiplied by, so that
+// they reach the screen at Environment::sky_brightness whatever the scene's exposure (the
+// tone mapping pass multiplies everything by the exposure afterwards). sky_exposure: x the
+// brightness over the fixed exposure; y, z, w automatic exposure's target, lowest and
+// highest multiplier (y 0: off). adapted: the brightness automatic exposure is adapted to,
+// as the tone mapping pass reads it. (1, 0, 0, 0) gives 1: the sky exposed with the scene.
+float SkyExposureScale(float4 sky_exposure, float adapted) {
+    if (sky_exposure.y <= 0.0) {
+        return sky_exposure.x;
+    }
+    return sky_exposure.x / clamp(sky_exposure.y / max(adapted, 0.0001), sky_exposure.z, sky_exposure.w);
+}
+
 // The world direction through a point of one face of a cube map: `face` 0..5 is +x, -x,
 // +y, -y, +z, -z, and `uv` runs from (0, 0) at the face image's top-left to (1, 1), in the
 // layout cube map sampling uses on both Direct3D 12 and Vulkan.

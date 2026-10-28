@@ -195,7 +195,7 @@ Renderer::~Renderer() {
                                         impl_->taa_targets[1], impl_->water_scene_copy, impl_->water_depth_copy,
                                         impl_->no_trample_texture, impl_->trample_texture, impl_->cloud_shape, impl_->cloud_detail,
                                         impl_->cloud_weather, impl_->cloud_target, impl_->cloud_history[0], impl_->cloud_history[1], impl_->cloud_shadow_target,
-                                        impl_->sky_capture, impl_->sky_radiance, impl_->dummy_volume,
+                                        impl_->sky_capture, impl_->sky_radiance, impl_->sky_mirror, impl_->dummy_volume,
                                         impl_->sky_occlusion_texture, impl_->luminance_blocks}) {
             ReleaseTrackedTexture(impl_->device, texture);
         }
@@ -904,6 +904,7 @@ void Renderer::EndFrame() {
     // The finished scene with one sample per pixel; the passes after the scene work on it.
     frame.scene_image = impl.msaa_samples > 1 ? impl.scene_resolved : impl.scene_color;  // replaced by TAA's result
     frame.white = impl.textures[impl.white_texture.id - 1];
+    frame.sky = impl.MakeDrawnSky(frame.white);
 
     // --- Culling: leave out meshes that lie entirely outside the camera's view, or behind
     // what an earlier frame's depth shows (with occlusion culling). ---
@@ -952,6 +953,7 @@ void Renderer::EndFrame() {
     impl.RenderCloudShadowPass(frame);
     impl.RenderAtmospherePass(frame);
     impl.RenderSkyLightPass(frame);
+    impl.RenderSkyMirrorPass(frame);
     impl.RenderDepthPass(frame);
     impl.RenderOcclusionPass(frame);
     impl.RenderScenePass(frame);

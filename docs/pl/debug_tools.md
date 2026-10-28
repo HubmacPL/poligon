@@ -40,6 +40,7 @@ fog.volumetric 1
 - Standardowa opcja `--render-settings PLIK` (w `CommandLineOptions::render_settings_path`) to droga, którą wygląd znaleziony suwakami trafia do uruchomienia bez okna: Save w oknie, potem `forest_scene --headless --render-settings PLIK --dump-frame out.png`. Obsługują ją `toy` i `forest_scene`.
 - Część `quality` pliku trzyma zestaw ustawień grafiki i jego wartości (`RenderSettings::quality`, patrz [rendering.md](rendering.md)). `quality.preset NAZWA` jest stosowane przed każdym innym wierszem, więc zapisany plik (nazwa zestawu plus wszystkie wartości) wczytuje się dokładnie, a krótki plik pisany ręcznie, np. `quality.preset low` i jedna zmieniona wartość, znaczy „low, poza tym”.
 - Część `weather` (`RenderSettings::weather`: `weather.rain`, `weather.dust`, od 0 do 1) nie jest używana przez renderer: jak skale jakości jest dla systemów gry (emitery deszczu i kurzu, patrz [particles.md](particles.md)), trzymana tu, żeby ustawiać ją w tym samym pliku i oknie.
+- Własna jasność i słońce nieba: `sky.brightness` (0 = niebo z ekspozycją sceny) i `sky.sun` (słońce nieba, czarne = słońce sceny); co zmieniają, mówi [rendering.md](rendering.md), „Własna jasność nieba”.
 - Jedna lista ustawień (`VisitRenderSettings`) steruje plikiem i oknem. Nowe ustawienie dopisuje się tam, raz.
 
 ## Podglądy diagnostyczne

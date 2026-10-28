@@ -9,7 +9,9 @@
 //    while the water's own color, lit by sky and sun, takes over with depth.
 // 3. What the water mirrors: a ray reflected off the surface is walked through the depth
 //    image (screen-space reflections); where it meets something on screen, that is
-//    mirrored; elsewhere the sky's color. With 0 steps only the sky is mirrored.
+//    mirrored; elsewhere the sky's color. With 0 steps only the sky is mirrored. With the
+//    sky's own brightness (Environment::sky_brightness) the sky comes from the sky mirror
+//    map, lit and brightened as the drawn sky.
 // 4. The share of each: Fresnel's law (little reflection looking straight down, much at a
 //    grazing angle), plus the sun's highlight, shadowed like everything else.
 // 5. At the shore, where the water is only centimeters deep, the surface fades into the
@@ -32,9 +34,9 @@
 #define LIGHTING_SPOT_SHADOW_BINDING 7
 #define LIGHTING_SPOT_SHADOW_T t7
 #define LIGHTING_SPOT_SHADOW_S s7
-// The lights' storage buffer comes after the 8 textures.
-#define LIGHTING_LIGHT_DATA_BINDING 8
-#define LIGHTING_LIGHT_DATA_T t8
+// The lights' storage buffer comes after the 10 textures.
+#define LIGHTING_LIGHT_DATA_BINDING 10
+#define LIGHTING_LIGHT_DATA_T t10
 #include "lighting.hlsli"
 
 // The scene as drawn before the water, and its depth (copied: the water writes depth).
@@ -46,6 +48,15 @@ SamplerState scene_sampler : register(s0, space2);
 Texture2D<float> scene_depth_texture : register(t1, space2);
 [[vk::combinedImageSampler]][[vk::binding(1, 2)]]
 SamplerState scene_depth_sampler : register(s1, space2);
+// The brightness automatic exposure is adapted to (white without it), and the sky as drawn.
+[[vk::combinedImageSampler]][[vk::binding(8, 2)]]
+Texture2D<float> luminance_texture : register(t8, space2);
+[[vk::combinedImageSampler]][[vk::binding(8, 2)]]
+SamplerState luminance_sampler : register(s8, space2);
+[[vk::combinedImageSampler]][[vk::binding(9, 2)]]
+TextureCube<float4> sky_mirror_texture : register(t9, space2);
+[[vk::combinedImageSampler]][[vk::binding(9, 2)]]
+SamplerState sky_mirror_sampler : register(s9, space2);
 
 cbuffer WaterUniforms : register(b1, space3) {
     float4x4 view_projection;
@@ -56,6 +67,8 @@ cbuffer WaterUniforms : register(b1, space3) {
     float4 wind;         // xy: wind direction, z: wind strength, w: water depth over which the shore fades in, meters
     float4 water_screen; // xy: size of the drawn image, z: reflection steps (0 = sky only), w: longest reflection, meters
     float4 noise_shift;  // xyz: added to camera-relative positions for world-fixed waves
+    float4 sky_mirror;   // x: 1 = the sky comes from the sky mirror map
+    float4 sky_exposure; // see SkyExposureScale
 };
 
 struct FragmentInput {
@@ -147,6 +160,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     // The sky with its clouds from the sky light map (a mirror's level); without it, the sky's colors.
     float3 reflection = sky_radiance.y > 0.5 ? SkyRadiance(reflected_direction, 0.0)
                                              : SkyColor(reflected_direction, sky_zenith.rgb, sky_horizon.rgb, sky_ground.rgb);
+    if (sky_mirror.x > 0.5) {
+        reflection = sky_mirror_texture.SampleLevel(sky_mirror_sampler, reflected_direction, 0.0).rgb *
+                     SkyExposureScale(sky_exposure, luminance_texture.Load(int3(0, 0, 0)));
+    }
     int steps = (int)water_screen.z;
     if (steps > 0) {
         float travelled = 0.0;

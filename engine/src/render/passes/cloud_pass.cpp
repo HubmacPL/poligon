@@ -78,6 +78,10 @@ void Renderer::Impl::RenderCloudPass(FrameContext& frame) {
             const float walk = static_cast<float>((impl.frame_index / 4) % 64);
             cloud_uniforms.camera_position.w = walk * 0.618034f - std::floor(walk * 0.618034f);
         }
+        // Lit as the drawn sky: the scene's sun and sky, or the sky's own (Environment::sky_sun).
+        cloud_uniforms.light_color = frame.sky.sun;
+        cloud_uniforms.sky_zenith = frame.sky.zenith * frame.sky.cloud_sky_light;
+        cloud_uniforms.sky_horizon = frame.sky.horizon * frame.sky.cloud_sky_light;
         cloud_uniforms.quality.w = static_cast<float>(width);
         cloud_uniforms.shadow_area.w = static_cast<float>(height);
         SDL_GPUTextureSamplerBinding bindings[4]{};
@@ -112,14 +116,17 @@ void Renderer::Impl::RenderCloudPass(FrameContext& frame) {
         impl.cloud_history_frame = impl.frame_index;
         impl.previous_cloud_view_projection = frame.world_view_projection;
 
-        SDL_GPUTextureSamplerBinding composite[2]{};
+        SDL_GPUTextureSamplerBinding composite[3]{};
         composite[0].texture = impl.cloud_history[write];
         composite[0].sampler = impl.linear_clamp_sampler;
         composite[1].texture = impl.prepass_depth;
         composite[1].sampler = impl.clamp_sampler;
-        const glm::vec4 no_uniforms(0.0f);
-        impl.DrawFullscreenPass(commands, scene_image, true, impl.clouds_composite_pipeline, composite, 2, &no_uniforms,
-                                sizeof(no_uniforms));
+        composite[2].texture = frame.sky.luminance;
+        composite[2].sampler = impl.clamp_sampler;
+        // The clouds' brightness on screen, as the sky's (Environment::sky_brightness).
+        const glm::vec4 sky_exposure = frame.sky.exposure;
+        impl.DrawFullscreenPass(commands, scene_image, true, impl.clouds_composite_pipeline, composite, 3, &sky_exposure,
+                                sizeof(sky_exposure));
     }
 }
 

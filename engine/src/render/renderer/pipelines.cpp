@@ -195,7 +195,7 @@ void Renderer::Impl::CreatePipelines() {
     SDL_GPUShader* fullscreen_vertex =
         CreateShader(SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, kFullscreenVertDxil, sizeof(kFullscreenVertDxil),
                      kFullscreenVertSpirv, sizeof(kFullscreenVertSpirv));
-    SDL_GPUShader* sky_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, kSkyFragDxil, sizeof(kSkyFragDxil),
+    SDL_GPUShader* sky_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 3, 1, kSkyFragDxil, sizeof(kSkyFragDxil),
                                                kSkyFragSpirv, sizeof(kSkyFragSpirv));
     SDL_GPUShader* tonemap_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1, kTonemapFragDxil,
                                                    sizeof(kTonemapFragDxil), kTonemapFragSpirv,
@@ -541,7 +541,7 @@ void Renderer::Impl::CreatePipelines() {
          FullscreenBlend::Replace},
         {&cloud_shadow_pipeline, 3, kCloudShadowFragDxil, sizeof(kCloudShadowFragDxil), kCloudShadowFragSpirv,
          sizeof(kCloudShadowFragSpirv), SDL_GPU_TEXTUREFORMAT_R8_UNORM, FullscreenBlend::Replace},
-        {&clouds_composite_pipeline, 2, kCloudsCompositeFragDxil, sizeof(kCloudsCompositeFragDxil), kCloudsCompositeFragSpirv,
+        {&clouds_composite_pipeline, 3, kCloudsCompositeFragDxil, sizeof(kCloudsCompositeFragDxil), kCloudsCompositeFragSpirv,
          sizeof(kCloudsCompositeFragSpirv), kSceneFormat, FullscreenBlend::AddAndDim},
         {&clouds_resolve_pipeline, 2, kCloudsResolveFragDxil, sizeof(kCloudsResolveFragDxil), kCloudsResolveFragSpirv,
          sizeof(kCloudsResolveFragSpirv), kSceneFormat, FullscreenBlend::Replace},
@@ -555,7 +555,7 @@ void Renderer::Impl::CreatePipelines() {
 
     // --- Water: a mesh drawn over the single-sample scene, testing and writing depth. ---
     {
-        SDL_GPUShader* water_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 8, 4, kWaterFragDxil,
+        SDL_GPUShader* water_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 10, 4, kWaterFragDxil,
                                                      sizeof(kWaterFragDxil), kWaterFragSpirv, sizeof(kWaterFragSpirv), 1);
         SDL_GPUGraphicsPipelineCreateInfo water_info = mesh_info;
         water_info.fragment_shader = water_fragment;

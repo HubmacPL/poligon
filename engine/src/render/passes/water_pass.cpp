@@ -55,7 +55,7 @@ void Renderer::Impl::RenderWaterPass(FrameContext& frame) {
         SDL_PushGPUVertexUniformData(commands, 0, &vertex_frame_uniforms, sizeof(vertex_frame_uniforms));
         SDL_PushGPUFragmentUniformData(commands, 0, &frame_uniforms, sizeof(frame_uniforms));
         impl.PushLightUniforms(commands, pass, width, height);
-        SDL_GPUTextureSamplerBinding bindings[8]{};
+        SDL_GPUTextureSamplerBinding bindings[10]{};
         bindings[0].texture = impl.water_scene_copy;
         bindings[0].sampler = impl.linear_clamp_sampler;
         bindings[1].texture = impl.water_depth_copy;
@@ -65,7 +65,12 @@ void Renderer::Impl::RenderWaterPass(FrameContext& frame) {
         bindings[3].texture = white;
         bindings[3].sampler = impl.clamp_sampler;
         impl.AddLightingBindings(&bindings[4]);
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 8);
+        // The sky as drawn, with its brightness on screen (Environment::sky_brightness).
+        bindings[8].texture = frame.sky.luminance;
+        bindings[8].sampler = impl.clamp_sampler;
+        bindings[9].texture = impl.sky_mirror;
+        bindings[9].sampler = impl.cube_sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 10);
         const glm::mat4 inverse_view_projection = glm::inverse(view_projection);
         for (const WaterCommand& command : impl.water_commands) {
             const Mesh& mesh = impl.meshes[command.mesh_id - 1];
@@ -88,6 +93,8 @@ void Renderer::Impl::RenderWaterPass(FrameContext& frame) {
                                                                                  : glm::vec2(1.0f, 0.0f);
             water_uniforms.wind = glm::vec4(wind, environment.wind_strength, look.shore_fade);
             water_uniforms.noise_shift = glm::vec4(command.noise_shift, 0.0f);
+            water_uniforms.sky_mirror = glm::vec4(frame.sky.separate && impl.sky_mirror_ready ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+            water_uniforms.sky_exposure = frame.sky.exposure;
             water_uniforms.screen = glm::vec4(width, height, static_cast<float>(glm::clamp(environment.water_reflection_steps, 0, 128)),
                                               environment.water_reflection_distance);
             SDL_PushGPUFragmentUniformData(commands, 1, &water_uniforms, sizeof(water_uniforms));
