@@ -156,9 +156,9 @@ void Renderer::Impl::RenderScenePass(FrameContext& frame) {
             const MaterialUniforms material_uniforms = Impl::MakeMaterialUniforms(material, impl.temporal_noise_offset);
             SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
 
-            SDL_GPUTextureSamplerBinding bindings[10]{};
+            SDL_GPUTextureSamplerBinding bindings[11]{};
             impl.FillMeshBindings(material, ao_on, bindings);
-            SDL_BindGPUFragmentSamplers(pass, 0, bindings, 10);
+            SDL_BindGPUFragmentSamplers(pass, 0, bindings, 11);
             impl.DrawCommandGeometry(pass, command);
         }
         impl.DrawInstanceBatches(commands, pass, scene_after_depth ? kSceneAfterDepthPass : kScenePass, 0, ao_on,

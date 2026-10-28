@@ -5,7 +5,7 @@
 // Each pixel of the card is a point in front of the model's middle; for each of the four
 // frames that point is projected onto that frame's picture plane, which gives where to read
 // it in that frame. Instance matrices are read as in mesh_instanced.vert.hlsl, including
-// the fade in their last float.
+// the fade in their last float and the brightness in the first column's last float.
 #include "impostor.hlsli"
 
 [[vk::binding(0, 0)]]
@@ -38,12 +38,13 @@ struct VertexOutput {
     float3 axis_x : TEXCOORD5;      // the instance's rotation, to turn baked normals
     float3 axis_y : TEXCOORD6;
     float3 axis_z : TEXCOORD7;
-    float3 blend_fade : TEXCOORD8;  // xy: weights between the frames, z: fade
+    float4 blend_fade : TEXCOORD8;  // xy: weights between the frames, z: fade, w: brightness
 };
 
 VertexOutput main(VertexInput input) {
     uint address = ((uint)batch.x + input.instance) * 64;
-    float3 column0 = asfloat(instance_matrices.Load3(address));
+    float4 column0_and_brightness = asfloat(instance_matrices.Load4(address));
+    float3 column0 = column0_and_brightness.xyz;
     float3 column1 = asfloat(instance_matrices.Load3(address + 16));
     float3 column2 = asfloat(instance_matrices.Load3(address + 32));
     float4 column3 = asfloat(instance_matrices.Load4(address + 48));
@@ -97,6 +98,6 @@ VertexOutput main(VertexInput input) {
     output.axis_x = axis_x;
     output.axis_y = axis_y;
     output.axis_z = axis_z;
-    output.blend_fade = float3(blend, column3.w);
+    output.blend_fade = float4(blend, column3.w, column0_and_brightness.w + 1.0);  // SetInstanceBrightness
     return output;
 }

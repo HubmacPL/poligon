@@ -56,6 +56,7 @@ std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column,
                     vertex.position = {x0 + (corner & 1 ? square_size : 0.0f), 0.0f, z0 + (corner & 2 ? square_size : 0.0f)};
                     vertex.normal = {0.0f, 1.0f, 0.0f};
                     vertex.uv = {vertex.position.x, vertex.position.z};
+                    vertex.uv1 = vertex.uv;
                     mesh.vertices.push_back(vertex);
                 }
                 // Counter-clockwise seen from above (+Y).

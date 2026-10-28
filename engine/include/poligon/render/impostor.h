@@ -12,8 +12,9 @@ namespace poligon {
 //   NAME_normal.png      the normal pictures
 // `path` is the .impostor file; the pictures are found next to it.
 //
-// The text file looks like this:
-//   poligon-impostor 1
+// The text file looks like this (version 1 files, from before occlusion was baked into the
+// normal picture's alpha, are read with no occlusion):
+//   poligon-impostor 2
 //   frames_per_side 8
 //   center 0.125 9.5 -0.25
 //   radius 11.2

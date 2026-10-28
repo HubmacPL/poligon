@@ -71,13 +71,13 @@ void Renderer::Impl::RenderBlendPass(FrameContext& frame) {
         SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
         const MaterialUniforms material_uniforms = MakeMaterialUniforms(command.material, temporal_noise_offset);
         SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
-        SDL_GPUTextureSamplerBinding bindings[12]{};
+        SDL_GPUTextureSamplerBinding bindings[13]{};
         FillMeshBindings(command.material, false, bindings);
-        bindings[10].texture = frame.fog_on ? fog_target : frame.white;
-        bindings[10].sampler = linear_clamp_sampler;
-        bindings[11].texture = prepass_depth;
-        bindings[11].sampler = clamp_sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 12);
+        bindings[11].texture = frame.fog_on ? fog_target : frame.white;
+        bindings[11].sampler = linear_clamp_sampler;
+        bindings[12].texture = prepass_depth;
+        bindings[12].sampler = clamp_sampler;
+        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 13);
         DrawCommandGeometry(pass, command);
     }
     SDL_EndGPURenderPass(pass);

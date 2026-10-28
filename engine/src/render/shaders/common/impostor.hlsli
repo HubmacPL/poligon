@@ -41,6 +41,7 @@ SamplerState normal_sampler : register(s1, space2);
 struct ImpostorTexel {
     float4 color;   // rgb: base color (linear), a: coverage
     float3 normal;  // in the model's own coordinates (zero without IMPOSTOR_NORMALS)
+    float occlusion;  // ambient occlusion from the normal picture's alpha (1 without IMPOSTOR_NORMALS)
 };
 
 // Blends one pixel from four neighboring frames. `atlas_uv` holds each frame's position in
@@ -51,6 +52,7 @@ ImpostorTexel SampleImpostor(float2 atlas_uv[4], float2 frame_uv[4], float2 blen
                         blend.x * blend.y};
     float3 color = float3(0.0, 0.0, 0.0);
     float3 normal = float3(0.0, 0.0, 0.0);
+    float occlusion = 0.0;
     float coverage = 0.0;
     [unroll] for (int i = 0; i < 4; ++i) {
         bool inside = all(frame_uv[i] >= 0.0) && all(frame_uv[i] <= 1.0);
@@ -59,12 +61,17 @@ ImpostorTexel SampleImpostor(float2 atlas_uv[4], float2 frame_uv[4], float2 blen
         color += texel.rgb * weight;
         coverage += weight;
 #ifdef IMPOSTOR_NORMALS
-        normal += (normal_atlas.Sample(normal_sampler, atlas_uv[i]).xyz * 2.0 - 1.0) * weight;
+        float4 normal_texel = normal_atlas.Sample(normal_sampler, atlas_uv[i]);
+        normal += (normal_texel.xyz * 2.0 - 1.0) * weight;
+        occlusion += normal_texel.a * weight;
+#else
+        occlusion += weight;
 #endif
     }
     ImpostorTexel result;
     result.color = float4(color / max(coverage, 0.0001), coverage);
     result.normal = normal;
+    result.occlusion = occlusion / max(coverage, 0.0001);
     return result;
 }
 #endif

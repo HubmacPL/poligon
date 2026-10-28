@@ -1,6 +1,8 @@
 // Checks the ground cover: plants exist only within the radius, follow the rules (slope,
-// height, patches), stand on the ground, come out the same when a cell is rebuilt, and are drawn.
+// height, patches), stand on the ground, come out the same when a cell is rebuilt (brightness
+// included), and are drawn.
 // Usage: ground_cover_test d3d12|vulkan
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -64,11 +66,17 @@ int main(int argc, char** argv) {
     everywhere.align_to_ground = false;
     poligon::GroundCoverLayer patchy = everywhere;
     patchy.patch_threshold = 0.7f;
+    // Plants of varied brightness (a game's grass: 200..255 of 255 per tuft).
+    poligon::GroundCoverLayer shaded = everywhere;
+    shaded.seed = 5;
+    shaded.brightness_min = 0.6f;
+    shaded.brightness_max = 1.0f;
 
     poligon::GroundCover cover(terrain, 80.0f, 16.0f);
     const int tuft_layer = cover.AddLayer(tufts);
     const int everywhere_layer = cover.AddLayer(everywhere);
     const int patchy_layer = cover.AddLayer(patchy);
+    const int shaded_layer = cover.AddLayer(shaded);
 
     cover.Update({0.0f, 10.0f, 0.0f});
     std::vector<glm::mat4> first;
@@ -103,6 +111,24 @@ int main(int argc, char** argv) {
     Expect(everywhere_plants.size() > first.size(), "the looser slope rule allows more plants");
     Expect(!patches.empty() && patches.size() < everywhere_plants.size() / 2, "a patch threshold leaves most of the ground bare");
 
+    // Brightness: 1 by default; in a layer's range otherwise, spread over it.
+    std::vector<glm::mat4> shaded_first;
+    cover.CollectInstances(shaded_layer, shaded_first);
+    float darkest = 2.0f;
+    float brightest = 0.0f;
+    for (const glm::mat4& plant : shaded_first) {
+        darkest = std::min(darkest, poligon::GetInstanceBrightness(plant));
+        brightest = std::max(brightest, poligon::GetInstanceBrightness(plant));
+    }
+    bool default_bright = true;
+    for (const glm::mat4& plant : first) {
+        default_bright = default_bright && poligon::GetInstanceBrightness(plant) == 1.0f;
+    }
+    std::printf("  shaded layer: %zu plants, brightness %.3f to %.3f\n", shaded_first.size(), darkest, brightest);
+    Expect(default_bright, "a layer without a brightness range keeps brightness 1");
+    Expect(!shaded_first.empty() && darkest >= 0.6f && brightest <= 1.0f && brightest - darkest > 0.3f,
+           "a layer's plants spread over its brightness range");
+
     // Walking away drops the cells; coming back rebuilds them identically.
     cover.Update({500.0f, 10.0f, 500.0f});
     Expect(cover.GetStats().cells_built > 0, "new cells are built where the camera arrives");
@@ -117,6 +143,9 @@ int main(int argc, char** argv) {
     std::vector<glm::mat4> again;
     cover.CollectInstances(tuft_layer, again);
     Expect(again == first, "a rebuilt cell holds exactly the same plants");
+    std::vector<glm::mat4> shaded_again;
+    cover.CollectInstances(shaded_layer, shaded_again);
+    Expect(shaded_again == shaded_first, "a rebuilt cell gives every plant the same brightness");
     cover.Update({1.0f, 10.0f, 1.0f});
     Expect(cover.GetStats().cells_built == 0, "moving within a cell builds nothing");
 

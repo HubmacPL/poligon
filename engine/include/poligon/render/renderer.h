@@ -302,6 +302,8 @@ struct MeshVertex {
     glm::vec3 normal;
     // Texture coordinates: (0, 0) is the top-left corner of the image, (1, 1) the bottom-right.
     glm::vec2 uv;
+    // A second set (glTF TEXCOORD_1), for occlusion maps; meshes without one repeat `uv`.
+    glm::vec2 uv1;
 };
 
 // Which joints of a skeleton a vertex follows, and how strongly. One per vertex of a
@@ -559,6 +561,11 @@ struct Material {
     // ambient light), used when occlusion_in_orm is true. Create it with is_color = false.
     TextureHandle orm_texture;
     bool occlusion_in_orm = false;
+    // Ambient occlusion in its own image (glTF occlusionTexture), red channel, read with the
+    // texture coordinates `occlusion_uv_set` (0 = MeshVertex::uv, scaled by uv_scale; 1 = uv1,
+    // as is). Multiplies the occlusion from orm_texture. Create it with is_color = false.
+    TextureHandle occlusion_texture;
+    int occlusion_uv_set = 0;
 
     // Light the surface gives off itself (lamps, embers, screens, eyes in a flashlight's
     // beam are not this: they reflect). Added after lighting and before fog, so it shows in
@@ -655,6 +662,11 @@ struct InstanceOptions {
     // = farthest. 0 = they cast no shadow. Lets distant cascades use simpler meshes.
     std::uint8_t shadow_cascades = 0x0F;
 };
+// Instances (DrawMeshInstances, DrawImpostorInstances, Vegetation) carry a brightness that
+// multiplies their color: 1 = as the material says. It lives in transform[0][3], unused by
+// an ordinary transform, as brightness - 1, so that a plain matrix means 1.
+inline void SetInstanceBrightness(glm::mat4& transform, float brightness) { transform[0][3] = brightness - 1.0f; }
+inline float GetInstanceBrightness(const glm::mat4& transform) { return transform[0][3] + 1.0f; }
 
 // Identifies an impostor created by Renderer::CreateImpostor. An id of 0 means "none".
 struct ImpostorHandle {
@@ -682,7 +694,9 @@ struct ImpostorPart {
 struct Impostor {
     // Base color (sRGB-encoded); alpha says where the model is.
     Image color;
-    // Direction each pixel faces, in the model's own coordinates, as 0..1 per axis; same alpha.
+    // Direction each pixel faces, in the model's own coordinates, as 0..1 per axis; alpha:
+    // ambient occlusion (Material::orm_texture and occlusion_texture, 1 = open), spread past
+    // the model's outline like the colors. The color's alpha says where the model is.
     Image normal;
     int frames_per_side = 0;
     // Middle of the model in its own coordinates, and the radius around it that each frame shows.
@@ -841,6 +855,7 @@ public:
     // between levels of detail: between 0 and 1 that share of the copy's pixels is drawn,
     // between -1 and 0 that share is left out, by a fixed pattern, so that a copy fading out
     // and one fading in at the same place fill each pixel exactly once. Vegetation sets it.
+    // [0][3] carries the copy's brightness (SetInstanceBrightness).
     // The matrices are relative to `origin` (a cell's or a region's corner): float stays
     // precise near it, and the renderer moves them to the camera with one double subtraction.
     void DrawMeshInstances(MeshHandle mesh, const Material& material, const glm::dvec3& origin, const glm::mat4* transforms,
@@ -869,8 +884,10 @@ public:
     // Copies an impostor's pictures to the graphics card.
     ImpostorHandle CreateImpostor(const Impostor& impostor);
     // The same from compressed pictures (as cooked; color with alpha, normal with alpha).
+    // `normal_alpha_is_occlusion` false: pictures from before occlusion was baked, whose
+    // normal alpha is coverage; they are drawn without occlusion.
     ImpostorHandle CreateImpostor(const CompressedImage& color, const CompressedImage& normal, int frames_per_side,
-                                  const glm::vec3& center, float radius);
+                                  const glm::vec3& center, float radius, bool normal_alpha_is_occlusion = true);
     // Call outside BeginFrame/EndFrame. The handle must not be used afterwards.
     void DestroyImpostor(ImpostorHandle impostor);
     // Draws an impostor once per transform, like DrawMeshInstances: each copy is a card the

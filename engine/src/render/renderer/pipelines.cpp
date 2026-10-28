@@ -185,7 +185,7 @@ void Renderer::Impl::DrawFullscreenToCube(SDL_GPUCommandBuffer* commands, SDL_GP
 void Renderer::Impl::CreatePipelines() {
     SDL_GPUShader* mesh_vertex = CreateShader(SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, kMeshVertDxil, sizeof(kMeshVertDxil),
                                               kMeshVertSpirv, sizeof(kMeshVertSpirv));
-    SDL_GPUShader* mesh_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 10, 4, kMeshFragDxil,
+    SDL_GPUShader* mesh_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 4, kMeshFragDxil,
                                                 sizeof(kMeshFragDxil), kMeshFragSpirv, sizeof(kMeshFragSpirv), 1);
     SDL_GPUShader* shadow_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 1, kShadowFragDxil,
                                                   sizeof(kShadowFragDxil), kShadowFragSpirv, sizeof(kShadowFragSpirv));
@@ -206,7 +206,7 @@ void Renderer::Impl::CreatePipelines() {
     vertex_buffer.pitch = sizeof(MeshVertex);
     vertex_buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
 
-    SDL_GPUVertexAttribute attributes[3]{};
+    SDL_GPUVertexAttribute attributes[4]{};
     attributes[0].location = 0;
     attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
     attributes[0].offset = offsetof(MeshVertex, position);
@@ -216,6 +216,9 @@ void Renderer::Impl::CreatePipelines() {
     attributes[2].location = 2;
     attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
     attributes[2].offset = offsetof(MeshVertex, uv);
+    attributes[3].location = 3;  // uv1; 5 for skinned meshes, whose 3 and 4 are joints and weights
+    attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+    attributes[3].offset = offsetof(MeshVertex, uv1);
 
     SDL_GPUColorTargetDescription scene_color_description{};
     scene_color_description.format = kSceneFormat;
@@ -229,7 +232,7 @@ void Renderer::Impl::CreatePipelines() {
     mesh_info.vertex_input_state.vertex_buffer_descriptions = &vertex_buffer;
     mesh_info.vertex_input_state.num_vertex_buffers = 1;
     mesh_info.vertex_input_state.vertex_attributes = attributes;
-    mesh_info.vertex_input_state.num_vertex_attributes = 3;
+    mesh_info.vertex_input_state.num_vertex_attributes = 4;
     mesh_info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     mesh_info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     mesh_info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
@@ -296,7 +299,7 @@ void Renderer::Impl::CreatePipelines() {
     skinned_buffers[1].slot = 1;
     skinned_buffers[1].pitch = sizeof(SkinVertex);
     skinned_buffers[1].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-    SDL_GPUVertexAttribute skinned_attributes[5]{};
+    SDL_GPUVertexAttribute skinned_attributes[6]{};
     skinned_attributes[0] = attributes[0];
     skinned_attributes[1] = attributes[1];
     skinned_attributes[2] = attributes[2];
@@ -308,12 +311,14 @@ void Renderer::Impl::CreatePipelines() {
     skinned_attributes[4].buffer_slot = 1;
     skinned_attributes[4].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
     skinned_attributes[4].offset = offsetof(SkinVertex, weights);
+    skinned_attributes[5] = attributes[3];
+    skinned_attributes[5].location = 5;  // uv1 (see mesh_skinned.vert.hlsl)
     const auto create_skinned = [&](SDL_GPUGraphicsPipelineCreateInfo info, SDL_GPUCullMode cull_mode) {
         info.vertex_shader = skinned_vertex;
         info.vertex_input_state.vertex_buffer_descriptions = skinned_buffers;
         info.vertex_input_state.num_vertex_buffers = 2;
         info.vertex_input_state.vertex_attributes = skinned_attributes;
-        info.vertex_input_state.num_vertex_attributes = 5;
+        info.vertex_input_state.num_vertex_attributes = 6;
         info.rasterizer_state.cull_mode = cull_mode;
         SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
         if (pipeline == nullptr) {
@@ -338,7 +343,7 @@ void Renderer::Impl::CreatePipelines() {
     // ("greater or equal" with reversed depth: the surface the depth pass kept) before
     // the shader runs, writing no depth.
     SDL_GPUShader* after_depth_fragment =
-        CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 10, 4, kMeshAfterDepthFragDxil, sizeof(kMeshAfterDepthFragDxil),
+        CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 4, kMeshAfterDepthFragDxil, sizeof(kMeshAfterDepthFragDxil),
                      kMeshAfterDepthFragSpirv, sizeof(kMeshAfterDepthFragSpirv), 1);
     after_depth_info = mesh_info;
     after_depth_info.fragment_shader = after_depth_fragment;
@@ -355,7 +360,7 @@ void Renderer::Impl::CreatePipelines() {
     // (one sample per pixel), mixed over it by their alpha. No depth target: the shader tests
     // the depth pass's image, which it also reads for fog.
     SDL_GPUShader* blend_fragment =
-        CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 12, 4, kMeshBlendFragDxil, sizeof(kMeshBlendFragDxil), kMeshBlendFragSpirv,
+        CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 13, 4, kMeshBlendFragDxil, sizeof(kMeshBlendFragDxil), kMeshBlendFragSpirv,
                      sizeof(kMeshBlendFragSpirv), 1);
     SDL_GPUColorTargetDescription blend_color_description = scene_color_description;
     blend_color_description.blend_state.enable_blend = true;
@@ -424,6 +429,7 @@ void Renderer::Impl::CreatePipelines() {
         info.vertex_shader = terrain_vertex;
         info.fragment_shader = fragment;
         info.rasterizer_state.cull_mode = cull_mode;
+        info.vertex_input_state.num_vertex_attributes = 3;
         SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
         if (pipeline == nullptr) {
             FatalSdlError("cannot create terrain pipeline");
@@ -453,6 +459,7 @@ void Renderer::Impl::CreatePipelines() {
         // The card always faces the camera; the shader cuts it to the model's outline.
         info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         info.multisample_state.enable_alpha_to_coverage = false;
+        info.vertex_input_state.num_vertex_attributes = 3;  // their shaders read no uv1
         SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
         if (pipeline == nullptr) {
             FatalSdlError("cannot create impostor pipeline");

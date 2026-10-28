@@ -50,6 +50,10 @@ RenderModel UploadModel(Renderer& renderer, const Model& model) {
         if (source.orm_texture.width > 0) {
             material.orm_texture = renderer.CreateTexture(source.orm_texture, data_options);
         }
+        if (source.occlusion_texture.width > 0) {
+            material.occlusion_texture = renderer.CreateTexture(source.occlusion_texture, data_options);
+        }
+        material.occlusion_uv_set = source.occlusion_uv_set;
         if (source.emissive_texture.width > 0) {
             material.emissive_texture = renderer.CreateTexture(source.emissive_texture);
         }
@@ -77,7 +81,7 @@ void DestroyRenderModel(Renderer& renderer, RenderModel& model) {
         renderer.DestroyMesh(mesh);
     }
     for (const Material& material : model.materials) {
-        for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture}) {
+        for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture, material.occlusion_texture}) {
             if (texture.id != 0) {
                 renderer.DestroyTexture(texture);
             }

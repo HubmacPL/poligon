@@ -192,6 +192,11 @@ struct GroundCover::Impl {
                 }
                 transform = transform * glm::rotate(glm::mat4(1.0f), turn, {0.0f, 1.0f, 0.0f}) *
                             glm::scale(glm::mat4(1.0f), glm::vec3(scale));
+                // Millimeters of the world position: a cell rebuilt later gives the same value.
+                const std::uint32_t shade = Hash(static_cast<std::int32_t>(std::floor(x * 1000.0)),
+                                                 static_cast<std::int32_t>(std::floor(z * 1000.0)), layer.seed + 7919);
+                SetInstanceBrightness(transform, layer.brightness_min + (layer.brightness_max - layer.brightness_min) *
+                                                                            static_cast<float>(shade & 0xFFFFu) / 65535.0f);
                 placed.push_back(transform);
             }
             cell.instance_count += static_cast<int>(placed.size());
@@ -206,7 +211,7 @@ struct GroundCover::Impl {
         for (const auto& [key, cell] : cells) {
             for (size_t layer_index = 0; layer_index < cell.layers.size(); ++layer_index) {
                 for (const glm::mat4& transform : cell.layers[layer_index]) {
-                    vegetation.AddInstance(species_ids[layer_index], cell.corner, transform);
+                    vegetation.AddInstance(species_ids[layer_index], cell.corner, transform, GetInstanceBrightness(transform));
                 }
             }
             stats.instances_alive += cell.instance_count;
@@ -230,7 +235,8 @@ int GroundCover::AddLayer(const GroundCoverLayer& layer) {
     if (!impl_->cells.empty()) {
         FatalError("GroundCover::AddLayer: add layers before the first Update");
     }
-    if (layer.density < 0.0f || layer.scale_min <= 0.0f || layer.scale_max < layer.scale_min) {
+    if (layer.density < 0.0f || layer.scale_min <= 0.0f || layer.scale_max < layer.scale_min || layer.brightness_min < 0.0f ||
+        layer.brightness_max < layer.brightness_min) {
         FatalError("GroundCover::AddLayer: density must not be negative and scales must be above zero, min at most max");
     }
     impl_->layers.push_back(layer);

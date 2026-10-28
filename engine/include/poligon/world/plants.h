@@ -89,6 +89,7 @@ struct PlacedPlant {
     glm::dvec3 foot{0.0};     // world position of its foot
     float turn = 0.0f;        // radians around the vertical
     float scale = 1.0f;
+    float brightness = 1.0f;  // multiplies its color (see Vegetation::AddInstance)
 };
 
 // What a game plants on one patch of land: every plant whose place lies in the rectangle

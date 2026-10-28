@@ -49,6 +49,7 @@ void WriteModelData(Writer& writer, const Model& model) {
         writer.Raw(material.metallic);
         writer.Raw(material.roughness);
         writer.Raw(static_cast<std::uint8_t>(material.occlusion_in_orm ? 1 : 0));
+        writer.Raw(static_cast<std::uint8_t>(material.occlusion_uv_set));
         writer.Raw(material.emissive);
         writer.Raw(material.emissive_strength);
     }
@@ -79,7 +80,33 @@ void WriteModelData(Writer& writer, const Model& model) {
     writer.Raw(model.bounds_max);
 }
 
-bool ReadModelData(Reader& reader, Model& model) {
+namespace {
+
+// The vertex of model files before version 3: no second set of texture coordinates.
+struct VertexVersion2 {
+    glm::vec3 position;
+    glm::vec3 normal;
+    glm::vec2 uv;
+};
+
+bool ReadVertices(Reader& reader, std::vector<MeshVertex>& vertices, int version) {
+    if (version >= 3) {
+        return reader.Array(vertices);
+    }
+    std::vector<VertexVersion2> old;
+    if (!reader.Array(old)) {
+        return false;
+    }
+    vertices.resize(old.size());
+    for (size_t i = 0; i < old.size(); ++i) {
+        vertices[i] = {old[i].position, old[i].normal, old[i].uv, old[i].uv};
+    }
+    return true;
+}
+
+} // namespace
+
+bool ReadModelData(Reader& reader, Model& model, int version) {
     std::uint32_t count = 0;
     if (!reader.Raw(count)) {
         return false;
@@ -88,13 +115,16 @@ bool ReadModelData(Reader& reader, Model& model) {
     for (ModelMaterial& material : model.materials) {
         std::uint8_t double_sided = 0;
         std::uint8_t occlusion_in_orm = 0;
+        std::uint8_t occlusion_uv_set = 0;
         if (!reader.String(material.name) || !reader.Raw(material.base_color) || !reader.Raw(material.alpha_cutoff) ||
             !reader.Raw(double_sided) || !reader.Raw(material.metallic) || !reader.Raw(material.roughness) ||
-            !reader.Raw(occlusion_in_orm) || !reader.Raw(material.emissive) || !reader.Raw(material.emissive_strength)) {
+            !reader.Raw(occlusion_in_orm) || (version >= 3 && !reader.Raw(occlusion_uv_set)) || !reader.Raw(material.emissive) ||
+            !reader.Raw(material.emissive_strength)) {
             return false;
         }
         material.double_sided = double_sided != 0;
         material.occlusion_in_orm = occlusion_in_orm != 0;
+        material.occlusion_uv_set = occlusion_uv_set;
     }
     if (!reader.Raw(count)) {
         return false;
@@ -102,8 +132,8 @@ bool ReadModelData(Reader& reader, Model& model) {
     model.meshes.resize(count);
     for (ModelMesh& mesh : model.meshes) {
         std::int32_t material_index = 0;
-        if (!reader.String(mesh.name) || !reader.Raw(material_index) || !reader.Array(mesh.vertices) || !reader.Array(mesh.indices) ||
-            !reader.Array(mesh.skin)) {
+        if (!reader.String(mesh.name) || !reader.Raw(material_index) || !ReadVertices(reader, mesh.vertices, version) ||
+            !reader.Array(mesh.indices) || !reader.Array(mesh.skin)) {
             return false;
         }
         mesh.material_index = material_index;

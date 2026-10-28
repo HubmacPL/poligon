@@ -199,8 +199,9 @@ std::unique_ptr<PatchData> PlantPatchSource::Load(PatchCoord patch) {
 void PlantPatchSource::Attach(PatchCoord, std::unique_ptr<PatchData> data) {
     for (const PlacedPlant& plant : static_cast<PlantPatchData&>(*data).plants) {
         const PlantVariant& variant = plant.kind->variants[static_cast<size_t>(plant.variant)];
-        vegetation_.AddInstance(variant.species_id, Transform(plant.foot, glm::angleAxis(plant.turn, glm::vec3(0.0f, 1.0f, 0.0f)),
-                                                              glm::vec3(plant.scale)));
+        vegetation_.AddInstance(variant.species_id,
+                                Transform(plant.foot, glm::angleAxis(plant.turn, glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(plant.scale)),
+                                plant.brightness);
     }
 }
 

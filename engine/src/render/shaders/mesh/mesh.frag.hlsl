@@ -24,13 +24,13 @@
 #define LIGHTING_SPOT_SHADOW_BINDING 8
 #define LIGHTING_SPOT_SHADOW_T t8
 #define LIGHTING_SPOT_SHADOW_S s8
-// The lights' storage buffer comes after the textures: 10, or 12 in the blend pass.
+// The lights' storage buffer comes after the textures: 11, or 13 in the blend pass.
 #ifdef BLENDED
-#define LIGHTING_LIGHT_DATA_BINDING 12
-#define LIGHTING_LIGHT_DATA_T t12
+#define LIGHTING_LIGHT_DATA_BINDING 13
+#define LIGHTING_LIGHT_DATA_T t13
 #else
-#define LIGHTING_LIGHT_DATA_BINDING 10
-#define LIGHTING_LIGHT_DATA_T t10
+#define LIGHTING_LIGHT_DATA_BINDING 11
+#define LIGHTING_LIGHT_DATA_T t11
 #endif
 #include "lighting.hlsli"
 
@@ -56,25 +56,31 @@ Texture2D<float4> emissive_texture : register(t9, space2);
 [[vk::combinedImageSampler]][[vk::binding(9, 2)]]
 SamplerState emissive_sampler : register(s9, space2);
 
+// Ambient occlusion in its own image (Material::occlusion_texture), red channel.
+[[vk::combinedImageSampler]][[vk::binding(10, 2)]]
+Texture2D<float4> occlusion_texture : register(t10, space2);
+[[vk::combinedImageSampler]][[vk::binding(10, 2)]]
+SamplerState occlusion_sampler : register(s10, space2);
+
 cbuffer MaterialUniforms : register(b1, space3) {
     float4 material_factors;  // x: metallic, y: roughness, z: alpha cutoff, w: the frame's noise offset
     float4 material_flags;    // x: has normal map, y: has ORM texture, z: ORM red is occlusion, w: thin foliage (1; 2: back faces keep the normal)
-    float4 material_shading;  // x: how far the normal turns towards straight up
+    float4 material_shading;  // x: how far the normal turns towards straight up, y: has occlusion texture, z: it reads uv1
     float4 material_emissive; // rgb: emitted light, w: 1 = multiplied by the emissive texture
 };
 
 #ifdef BLENDED
 // The blend pass: the volumetric fog image (rgb: light the fog adds in front of the scene,
 // a: the part of the scene let through) and the scene's depth (the depth pass's image).
-[[vk::combinedImageSampler]][[vk::binding(10, 2)]]
-Texture2D<float4> fog_texture : register(t10, space2);
-[[vk::combinedImageSampler]][[vk::binding(10, 2)]]
-SamplerState fog_sampler : register(s10, space2);
+[[vk::combinedImageSampler]][[vk::binding(11, 2)]]
+Texture2D<float4> fog_texture : register(t11, space2);
+[[vk::combinedImageSampler]][[vk::binding(11, 2)]]
+SamplerState fog_sampler : register(s11, space2);
 
-[[vk::combinedImageSampler]][[vk::binding(11, 2)]]
-Texture2D<float> scene_depth_texture : register(t11, space2);
-[[vk::combinedImageSampler]][[vk::binding(11, 2)]]
-SamplerState scene_depth_sampler : register(s11, space2);
+[[vk::combinedImageSampler]][[vk::binding(12, 2)]]
+Texture2D<float> scene_depth_texture : register(t12, space2);
+[[vk::combinedImageSampler]][[vk::binding(12, 2)]]
+SamplerState scene_depth_sampler : register(s12, space2);
 
 cbuffer BlendUniforms : register(b2, space3) {
     float4 blend_fog;     // x: 1 = volumetric fog, y: density at the base height, z: height falloff, w: base height relative to the camera
@@ -129,6 +135,9 @@ struct FragmentInput {
     float2 uv : TEXCOORD2;
     float3 world_position : TEXCOORD3;
     float fade : TEXCOORD4;  // see KeptByFade in common.hlsli
+    float4 motion_clip : TEXCOORD5;    // unused here; keeps the locations of mesh.vert.hlsl
+    float4 previous_clip : TEXCOORD6;
+    float2 uv1 : TEXCOORD7;
     bool is_front_face : SV_IsFrontFace;
 };
 
@@ -179,6 +188,10 @@ float4 main(FragmentInput input) : SV_Target0 {
         if (material_flags.z > 0.5) {
             surface.occlusion = orm.r;
         }
+    }
+    if (material_shading.y > 0.5) {
+        float2 occlusion_uv = material_shading.z > 0.5 ? input.uv1 : input.uv;
+        surface.occlusion *= occlusion_texture.Sample(occlusion_sampler, occlusion_uv).r;
     }
 
     // The back side of a double-sided surface is lit as if its normal pointed the other way,

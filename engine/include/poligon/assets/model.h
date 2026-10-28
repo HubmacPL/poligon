@@ -40,6 +40,11 @@ struct ModelMaterial {
     Image normal_texture;
     Image orm_texture;  // red: occlusion (if occlusion_in_orm), green: roughness, blue: metallic
     bool occlusion_in_orm = false;
+    // Occlusion in an image of its own (glTF occlusionTexture when it is not the ORM image,
+    // or is read with the second texture coordinates): red channel, read with the texture
+    // coordinates `occlusion_uv_set` (0 or 1, see Material in renderer.h).
+    Image occlusion_texture;
+    int occlusion_uv_set = 0;
     // Light the surface gives off (glTF emissiveFactor, KHR_materials_emissive_strength and
     // emissiveTexture; the emissive color of other formats). Black when the file has none.
     Color emissive{0.0f, 0.0f, 0.0f, 1.0f};

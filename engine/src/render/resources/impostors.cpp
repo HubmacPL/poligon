@@ -45,13 +45,13 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     SDL_GPUShader* vertex_shader = impl.CreateShader(SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, kMeshVertDxil, sizeof(kMeshVertDxil),
                                                      kMeshVertSpirv, sizeof(kMeshVertSpirv));
     SDL_GPUShader* fragment_shader =
-        impl.CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 2, 1, kImpostorBakeFragDxil, sizeof(kImpostorBakeFragDxil),
+        impl.CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1, kImpostorBakeFragDxil, sizeof(kImpostorBakeFragDxil),
                           kImpostorBakeFragSpirv, sizeof(kImpostorBakeFragSpirv));
     SDL_GPUVertexBufferDescription vertex_buffer{};
     vertex_buffer.slot = 0;
     vertex_buffer.pitch = sizeof(MeshVertex);
     vertex_buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-    SDL_GPUVertexAttribute attributes[3]{};
+    SDL_GPUVertexAttribute attributes[4]{};
     attributes[0].location = 0;
     attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
     attributes[0].offset = offsetof(MeshVertex, position);
@@ -61,6 +61,9 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     attributes[2].location = 2;
     attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
     attributes[2].offset = offsetof(MeshVertex, uv);
+    attributes[3].location = 3;  // uv1, as in mesh.vert.hlsl
+    attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+    attributes[3].offset = offsetof(MeshVertex, uv1);
     SDL_GPUColorTargetDescription target_descriptions[2]{};
     target_descriptions[0].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     target_descriptions[1].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -70,7 +73,7 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     info.vertex_input_state.vertex_buffer_descriptions = &vertex_buffer;
     info.vertex_input_state.num_vertex_buffers = 1;
     info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 3;
+    info.vertex_input_state.num_vertex_attributes = 4;
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
     info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
@@ -166,12 +169,16 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
                 SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
                 const MaterialUniforms material_uniforms = Impl::MakeMaterialUniforms(part.material);
                 SDL_PushGPUFragmentUniformData(commands, 0, &material_uniforms, sizeof(material_uniforms));
-                SDL_GPUTextureSamplerBinding bindings[2]{};
+                SDL_GPUTextureSamplerBinding bindings[4]{};
                 bindings[0].texture = impl.GetTexture(part.material.texture, impl.white_texture);
                 bindings[0].sampler = impl.texture_sampler;
                 bindings[1].texture = impl.GetTexture(part.material.normal_texture, impl.flat_normal_texture);
                 bindings[1].sampler = impl.texture_sampler;
-                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 2);
+                bindings[2].texture = impl.GetTexture(part.material.orm_texture, impl.white_texture);
+                bindings[2].sampler = impl.texture_sampler;
+                bindings[3].texture = impl.GetTexture(part.material.occlusion_texture, impl.white_texture);
+                bindings[3].sampler = impl.texture_sampler;
+                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 4);
 
                 const Mesh& mesh = impl.meshes[part.mesh.id - 1];
                 SDL_GPUBufferBinding vertex_binding{};
@@ -234,9 +241,25 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     SDL_ReleaseGPUGraphicsPipeline(impl.device, pipelines[1]);
 
     // Filtering reads across the model's outline and into smaller copies of the images, so
-    // empty pixels get the colors and directions of their neighbors.
+    // empty pixels get the colors, directions and occlusion of their neighbors. The occlusion
+    // in the normal picture's alpha is spread through a picture of its own, with the color's
+    // alpha saying which pixels are filled; pixels too far to be reached stay open (1).
+    Image occlusion = impostor.color;
+    const size_t pixel_count = static_cast<size_t>(size) * static_cast<size_t>(size);
+    for (size_t i = 0; i < pixel_count; ++i) {
+        const bool filled = impostor.color.pixels[i * 4 + 3] > 0;
+        const std::uint8_t value = filled ? impostor.normal.pixels[i * 4 + 3] : std::uint8_t{255};
+        occlusion.pixels[i * 4 + 0] = value;
+        occlusion.pixels[i * 4 + 1] = value;
+        occlusion.pixels[i * 4 + 2] = value;
+        impostor.normal.pixels[i * 4 + 3] = impostor.color.pixels[i * 4 + 3];
+    }
     BleedColorsIntoTransparentPixels(impostor.color, frame_size / 4);
     BleedColorsIntoTransparentPixels(impostor.normal, frame_size / 4);
+    BleedColorsIntoTransparentPixels(occlusion, frame_size / 4);
+    for (size_t i = 0; i < pixel_count; ++i) {
+        impostor.normal.pixels[i * 4 + 3] = occlusion.pixels[i * 4 + 0];
+    }
     impostor.frames_per_side = frames_per_side;
     impostor.center = center;
     impostor.radius = radius;
@@ -274,7 +297,7 @@ ImpostorHandle Renderer::CreateImpostor(const Impostor& impostor) {
 }
 
 ImpostorHandle Renderer::CreateImpostor(const CompressedImage& color, const CompressedImage& normal, int frames_per_side,
-                                        const glm::vec3& center, float radius) {
+                                        const glm::vec3& center, float radius, bool normal_alpha_is_occlusion) {
     if (frames_per_side < 2 || radius <= 0.0f || color.width < 4 || color.width != color.height || normal.width != color.width ||
         normal.height != color.height) {
         FatalError("Renderer::CreateImpostor: needs square color and normal pictures of one size, 2 or more frames and a radius");
@@ -293,6 +316,7 @@ ImpostorHandle Renderer::CreateImpostor(const CompressedImage& color, const Comp
     data.center = center;
     data.radius = radius;
     data.frames_per_side = frames_per_side;
+    data.has_occlusion = normal_alpha_is_occlusion;
     impl_->impostors.push_back(data);
     ImpostorHandle handle;
     handle.id = static_cast<std::uint32_t>(impl_->impostors.size());

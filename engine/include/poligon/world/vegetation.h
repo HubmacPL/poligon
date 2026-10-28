@@ -94,8 +94,9 @@ public:
     // Puts one plant into the world. `transform` places its foot; or `origin` (double) with
     // `local` (float, relative to it) for placements a Transform cannot say. Plants are kept
     // relative to the corner of their cell, so float stays precise anywhere in a large world.
-    void AddInstance(int species, const Transform& transform);
-    void AddInstance(int species, const glm::dvec3& origin, const glm::mat4& local);
+    // `brightness` multiplies the plant's color (1 = as its materials say; see SetInstanceBrightness).
+    void AddInstance(int species, const Transform& transform, float brightness = 1.0f);
+    void AddInstance(int species, const glm::dvec3& origin, const glm::mat4& local, float brightness = 1.0f);
     // Removes all plants; species stay.
     void ClearInstances();
     // Where the cell grid starts (world x and z of a cell corner); by default 0. Set it before

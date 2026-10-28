@@ -19,7 +19,7 @@ struct FragmentInput {
     float3 axis_x : TEXCOORD5;
     float3 axis_y : TEXCOORD6;
     float3 axis_z : TEXCOORD7;
-    float3 blend_fade : TEXCOORD8;
+    float4 blend_fade : TEXCOORD8;
 };
 
 float2 main(FragmentInput input) : SV_Target0 {

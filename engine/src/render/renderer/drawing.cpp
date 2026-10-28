@@ -30,6 +30,8 @@ void Renderer::Impl::FillMeshBindings(const Material& material, bool ao_on, SDL_
     AddLightingBindings(&bindings[5]);
     bindings[9].texture = GetTexture(material.emissive_texture, white_texture);
     bindings[9].sampler = texture_sampler;
+    bindings[10].texture = GetTexture(material.occlusion_texture, white_texture);
+    bindings[10].sampler = texture_sampler;
 }
 
 void Renderer::Impl::DrawCommandGeometry(SDL_GPURenderPass* pass, const DrawCommand& command) {
@@ -159,13 +161,13 @@ void Renderer::Impl::DrawInstanceBatches(SDL_GPUCommandBuffer* commands, SDL_GPU
 
         if (bound_material == nullptr || !SameFragmentBindings(*bound_material, material)) {
             const MaterialUniforms material_uniforms = MakeMaterialUniforms(material, temporal_noise_offset);
-            SDL_GPUTextureSamplerBinding bindings[10]{};
+            SDL_GPUTextureSamplerBinding bindings[11]{};
             bindings[0].texture = GetTexture(material.texture, white_texture);
             bindings[0].sampler = texture_sampler;
             if (IsScenePass(mesh_pass)) {
                 SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
                 FillMeshBindings(material, ao_on, bindings);
-                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 10);
+                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 11);
             } else {
                 // The depth-only passes need the material only to cut out leaves.
                 SDL_PushGPUFragmentUniformData(commands, 0, &material_uniforms, sizeof(material_uniforms));
@@ -308,7 +310,8 @@ void Renderer::Impl::DrawImpostorBatch(SDL_GPUCommandBuffer* commands, SDL_GPURe
     vertex_uniforms.batch = glm::vec4(static_cast<float>(batch.list_first[list]), 0.0f, 0.0f, 0.0f);
     SDL_PushGPUVertexUniformData(commands, 1, &vertex_uniforms, sizeof(vertex_uniforms));
     ImpostorMaterial material;
-    material.material = glm::vec4(kImpostorAlphaCutoff, kImpostorRoughness, temporal_noise_offset, 0.0f);
+    material.material =
+        glm::vec4(kImpostorAlphaCutoff, kImpostorRoughness, temporal_noise_offset, impostor.has_occlusion ? 1.0f : 0.0f);
 
     SDL_GPUTextureSamplerBinding bindings[8]{};
     bindings[0].texture = textures[impostor.color.id - 1];
@@ -371,9 +374,10 @@ void Renderer::Impl::CullInstances(const glm::mat4& view_projection, const Casca
                 continue;
             }
             const glm::vec3 center = glm::vec3(transform * local_center);
-            const float radius = local_radius * std::sqrt(glm::max(glm::dot(transform[0], transform[0]),
-                                                                   glm::max(glm::dot(transform[1], transform[1]),
-                                                                            glm::dot(transform[2], transform[2]))));
+            // xyz only: the fourth floats carry the brightness and the fade, not the size.
+            const float radius = local_radius * std::sqrt(glm::max(glm::dot(glm::vec3(transform[0]), glm::vec3(transform[0])),
+                                                                   glm::max(glm::dot(glm::vec3(transform[1]), glm::vec3(transform[1])),
+                                                                            glm::dot(glm::vec3(transform[2]), glm::vec3(transform[2])))));
             instance_spheres[i] = glm::vec4(center, radius);
         }
         for (int list = 0; list < kInstanceListCount; ++list) {
@@ -448,7 +452,8 @@ MaterialUniforms Renderer::Impl::MakeMaterialUniforms(const Material& material, 
     uniforms.flags = glm::vec4(material.normal_texture.id != 0 ? 1.0f : 0.0f, material.orm_texture.id != 0 ? 1.0f : 0.0f,
                                material.occlusion_in_orm ? 1.0f : 0.0f,
                                material.double_sided ? (material.back_faces_keep_normal ? 2.0f : 1.0f) : 0.0f);
-    uniforms.shading = glm::vec4(glm::clamp(material.normal_up, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
+    uniforms.shading = glm::vec4(glm::clamp(material.normal_up, 0.0f, 1.0f), material.occlusion_texture.id != 0 ? 1.0f : 0.0f,
+                                material.occlusion_uv_set == 1 ? 1.0f : 0.0f, 0.0f);
     const float strength = glm::max(material.emissive_strength, 0.0f);
     uniforms.emissive = glm::vec4(glm::max(glm::vec3(material.emissive.r, material.emissive.g, material.emissive.b), 0.0f) * strength,
                                   material.emissive_texture.id != 0 ? 1.0f : 0.0f);

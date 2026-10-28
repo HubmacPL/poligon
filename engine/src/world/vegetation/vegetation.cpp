@@ -143,11 +143,11 @@ int Vegetation::AddSpecies(const VegetationSpecies& species) {
     return static_cast<int>(impl_->species.size()) - 1;
 }
 
-void Vegetation::AddInstance(int species, const Transform& transform) {
-    AddInstance(species, transform.position, transform.GetLocalMatrix());
+void Vegetation::AddInstance(int species, const Transform& transform, float brightness) {
+    AddInstance(species, transform.position, transform.GetLocalMatrix(), brightness);
 }
 
-void Vegetation::AddInstance(int species, const glm::dvec3& origin, const glm::mat4& local) {
+void Vegetation::AddInstance(int species, const glm::dvec3& origin, const glm::mat4& local, float brightness) {
     if (species < 0 || species >= static_cast<int>(impl_->species.size())) {
         FatalError("Vegetation::AddInstance: no such species");
     }
@@ -158,7 +158,8 @@ void Vegetation::AddInstance(int species, const glm::dvec3& origin, const glm::m
     Cell& cell = impl_->cells[key];
     cell.corner = glm::dvec3(impl_->cell_origin.x + static_cast<double>(key.first) * cell_size, 0.0,
                              impl_->cell_origin.y + static_cast<double>(key.second) * cell_size);
-    const glm::mat4 transform = RelativeTo(origin, local, cell.corner);
+    glm::mat4 transform = RelativeTo(origin, local, cell.corner);
+    SetInstanceBrightness(transform, brightness);
     const glm::vec2 foot{transform[3].x, transform[3].z};
     cell.min = glm::min(cell.min, foot);
     cell.max = glm::max(cell.max, foot);
@@ -398,10 +399,15 @@ void Vegetation::Draw(Renderer& renderer, const Camera& camera) {
             const glm::mat4* data = transforms.data();
             if (part.local != glm::mat4(1.0f)) {
                 // The plant's matrix times the part's; the fade in [3][3] carries over, since
-                // part matrices keep 1 there.
+                // part matrices keep 1 there; the brightness in [0][3] would leak into the
+                // product, so it is taken out and put back.
                 impl.part_transforms.resize(transforms.size());
                 for (size_t i = 0; i < transforms.size(); ++i) {
-                    impl.part_transforms[i] = transforms[i] * part.local;
+                    glm::mat4 plant = transforms[i];
+                    const float brightness = GetInstanceBrightness(plant);
+                    SetInstanceBrightness(plant, 1.0f);
+                    impl.part_transforms[i] = plant * part.local;
+                    SetInstanceBrightness(impl.part_transforms[i], brightness);
                 }
                 data = impl.part_transforms.data();
             }

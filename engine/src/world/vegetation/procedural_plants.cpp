@@ -33,7 +33,7 @@ struct MeshBuilder {
     std::vector<std::uint32_t> indices;
 
     std::uint32_t Add(const glm::vec3& position, const glm::vec3& normal, const glm::vec2& uv) {
-        vertices.push_back({position, glm::normalize(normal), uv});
+        vertices.push_back({position, glm::normalize(normal), uv, uv});
         return static_cast<std::uint32_t>(vertices.size() - 1);
     }
     void Triangle(std::uint32_t a, std::uint32_t b, std::uint32_t c) {

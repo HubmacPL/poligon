@@ -14,3 +14,4 @@ poligon_add_example(render_target ${CMAKE_BINARY_DIR}/test_output/example_render
 poligon_add_example(glass ${CMAKE_BINARY_DIR}/test_output/example_glass.png)
 poligon_add_example(time_of_day ${CMAKE_BINARY_DIR}/test_output/example_time_of_day.png)
 poligon_add_example(lights ${CMAKE_BINARY_DIR}/test_output/example_lights.png)
+poligon_add_example(occlusion_map ${CMAKE_BINARY_DIR}/test_output/example_occlusion_map.png)

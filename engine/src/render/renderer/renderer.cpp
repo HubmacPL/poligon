@@ -427,7 +427,7 @@ void Renderer::DrawMeshRelative(MeshHandle mesh_handle, const glm::mat4& transfo
         impl_->meshes[mesh_handle.id - 1].vertex_buffer == nullptr) {
         FatalError("Renderer::DrawMesh: invalid or destroyed mesh handle");
     }
-    for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture}) {
+    for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture, material.occlusion_texture}) {
         if (texture.id > impl_->textures.size() || (texture.id != 0 && impl_->textures[texture.id - 1] == nullptr)) {
             FatalError("Renderer::DrawMesh: invalid or destroyed texture handle");
         }
@@ -465,7 +465,7 @@ void Renderer::DrawMeshInstances(MeshHandle mesh_handle, const Material& materia
     if (count < 0 || (count > 0 && transforms == nullptr)) {
         FatalError("Renderer::DrawMeshInstances: needs one transform per instance");
     }
-    for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture}) {
+    for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture, material.occlusion_texture}) {
         if (texture.id > impl_->textures.size() || (texture.id != 0 && impl_->textures[texture.id - 1] == nullptr)) {
             FatalError("Renderer::DrawMeshInstances: invalid or destroyed texture handle");
         }
@@ -627,7 +627,7 @@ void Renderer::DrawSkinnedMeshRelative(MeshHandle mesh_handle, const glm::mat4& 
     if (joint_matrices == nullptr || joint_count < 1 || joint_count > kMaxJoints) {
         FatalError("Renderer::DrawSkinnedMesh: needs between 1 and 256 joint matrices");
     }
-    for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture}) {
+    for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture, material.occlusion_texture}) {
         if (texture.id > impl_->textures.size() || (texture.id != 0 && impl_->textures[texture.id - 1] == nullptr)) {
             FatalError("Renderer::DrawSkinnedMesh: invalid or destroyed texture handle");
         }

@@ -28,7 +28,7 @@
 #include "impostor.hlsli"
 
 cbuffer ImpostorMaterial : register(b1, space3) {
-    float4 impostor_material;  // x: alpha cutoff, y: roughness, z: the frame's noise offset
+    float4 impostor_material;  // x: alpha cutoff, y: roughness, z: the frame's noise offset, w: 1 = the normal's alpha is occlusion
 };
 
 struct FragmentInput {
@@ -41,7 +41,7 @@ struct FragmentInput {
     float3 axis_x : TEXCOORD5;
     float3 axis_y : TEXCOORD6;
     float3 axis_z : TEXCOORD7;
-    float3 blend_fade : TEXCOORD8;
+    float4 blend_fade : TEXCOORD8;  // xy: weights between the frames, z: fade, w: brightness
 };
 
 #ifdef EARLY_DEPTH_TEST
@@ -61,10 +61,10 @@ float4 main(FragmentInput input) : SV_Target0 {
     float3 local_normal = texel.normal;
     float3 normal = normalize(input.axis_x * local_normal.x + input.axis_y * local_normal.y + input.axis_z * local_normal.z);
     Surface surface;
-    surface.base_color = texel.color.rgb;
+    surface.base_color = texel.color.rgb * input.blend_fade.w;
     surface.metallic = 0.0;
     surface.roughness = impostor_material.y;
-    surface.occlusion = 1.0;
+    surface.occlusion = impostor_material.w > 0.5 ? texel.occlusion : 1.0;
     surface.normal = normal;
     surface.surface_normal = normal;
     surface.world_position = input.world_position;

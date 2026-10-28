@@ -27,6 +27,11 @@ struct GroundCoverLayer {
     float density = 1.0f;
     float scale_min = 0.8f;
     float scale_max = 1.2f;
+    // Each plant's brightness (see Vegetation::AddInstance) lies in this range, chosen by a
+    // hash of where it stands: the same after its cell is rebuilt, and drawn apart from the
+    // placement's random numbers, so it moves no plant.
+    float brightness_min = 1.0f;
+    float brightness_max = 1.0f;
     // Nothing of this layer grows on steeper ground, or outside this range of world heights.
     float max_slope_degrees = 35.0f;
     float min_height = -1.0e30f;

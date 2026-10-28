@@ -123,15 +123,23 @@ const LoadedModel* AssetLibrary::LoadModel(Renderer& renderer, const std::string
         error = "no cooked model \"" + name + "\"";
         return nullptr;
     }
+    // Both headers have the same length.
     const std::string header = kModelFileHeader;
-    if (bytes.size() < header.size() || std::memcmp(bytes.data(), header.data(), header.size()) != 0) {
+    const std::string header_version2 = kModelFileHeaderVersion2;
+    int version = 0;
+    if (bytes.size() >= header.size() && std::memcmp(bytes.data(), header.data(), header.size()) == 0) {
+        version = 3;
+    } else if (bytes.size() >= header_version2.size() &&
+               std::memcmp(bytes.data(), header_version2.data(), header_version2.size()) == 0) {
+        version = 2;
+    } else {
         error = name + ": not a poligon model file";
         return nullptr;
     }
     auto loaded = std::make_unique<LoadedModel>();
     Reader reader(bytes.data() + header.size(), bytes.size() - header.size());
     std::vector<std::uint8_t> animation_archive;
-    if (!ReadModelData(reader, loaded->model) || !reader.Array(animation_archive)) {
+    if (!ReadModelData(reader, loaded->model, version) || !reader.Array(animation_archive)) {
         error = name + ": the model file is broken";
         return nullptr;
     }
@@ -143,7 +151,8 @@ const LoadedModel* AssetLibrary::LoadModel(Renderer& renderer, const std::string
             return nullptr;
         }
     }
-    std::vector<CompressedImage> images(loaded->model.materials.size() * kModelImageSlots);
+    const size_t slots = version >= 3 ? kModelImageSlots : 4;
+    std::vector<CompressedImage> images(loaded->model.materials.size() * slots);
     std::vector<bool> present(images.size(), false);
     for (size_t i = 0; i < images.size(); ++i) {
         std::uint8_t has = 0;
@@ -160,7 +169,7 @@ const LoadedModel* AssetLibrary::LoadModel(Renderer& renderer, const std::string
     }
     loaded->lod_models.resize(lod_count);
     for (Model& lod : loaded->lod_models) {
-        if (!ReadModelData(reader, lod)) {
+        if (!ReadModelData(reader, lod, version)) {
             error = name + ": the model file is broken";
             return nullptr;
         }
@@ -182,7 +191,7 @@ const LoadedModel* AssetLibrary::LoadModel(Renderer& renderer, const std::string
     loaded->render = UploadModel(renderer, loaded->model);
     for (size_t m = 0; m < loaded->render.materials.size(); ++m) {
         Material& material = loaded->render.materials[m];
-        const size_t first = m * kModelImageSlots;
+        const size_t first = m * slots;
         if (present[first]) {
             material.texture = renderer.CreateTexture(images[first]);
         }
@@ -194,6 +203,9 @@ const LoadedModel* AssetLibrary::LoadModel(Renderer& renderer, const std::string
         }
         if (present[first + 3]) {
             material.emissive_texture = renderer.CreateTexture(images[first + 3]);
+        }
+        if (slots > 4 && present[first + 4]) {
+            material.occlusion_texture = renderer.CreateTexture(images[first + 4]);
         }
     }
     for (Model& lod : loaded->lod_models) {
@@ -232,8 +244,9 @@ const LoadedModel* AssetLibrary::LoadModel(Renderer& renderer, const std::string
         loaded->lod_meshes.push_back(std::move(meshes));
     }
     if (has_impostor != 0) {
+        // Version 2 files hold impostors baked before occlusion went into the normal's alpha.
         loaded->impostor = renderer.CreateImpostor(impostor_color, impostor_normal, impostor_shape.frames_per_side,
-                                                   impostor_shape.center, impostor_shape.radius);
+                                                   impostor_shape.center, impostor_shape.radius, version >= 3);
     }
     const LoadedModel* result = loaded.get();
     impl_->models[name] = std::move(loaded);

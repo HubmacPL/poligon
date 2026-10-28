@@ -29,6 +29,9 @@ struct VertexInput {
     float3 position : TEXCOORD0;
     float3 normal : TEXCOORD1;
     float2 uv : TEXCOORD2;
+    // Location 3 (5 in mesh_skinned.vert.hlsl): Vulkan numbers inputs in the order they are
+    // declared, Direct3D by the semantic, so both must agree with the pipeline.
+    float2 uv1 : TEXCOORD3;  // the second set of texture coordinates (MeshVertex::uv1)
 };
 
 struct VertexOutput {
@@ -40,6 +43,7 @@ struct VertexOutput {
     float fade : TEXCOORD4;  // see KeptByFade in common.hlsli
     float4 motion_clip : TEXCOORD5;    // without the camera's shift (motion vectors, depth pass only)
     float4 previous_clip : TEXCOORD6;  // where the vertex was in the previous frame
+    float2 uv1 : TEXCOORD7;            // the second set, not scaled by uv_scale
 };
 
 VertexOutput main(VertexInput input) {
@@ -50,6 +54,7 @@ VertexOutput main(VertexInput input) {
     output.world_normal = mul((float3x3)normal_matrix, input.normal);
     output.color = object_color;
     output.uv = input.uv * uv_scale.xy;
+    output.uv1 = input.uv1;
     output.world_position = world_position.xyz;
     output.fade = wind_response.z;
     output.motion_clip = 0.0;

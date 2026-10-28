@@ -168,10 +168,29 @@ ModelMaterial ConvertMaterial(const aiScene& scene, const aiMaterial& source,
         load_textures ? LoadMaterialTexture(scene, source, model_directory, orm_kinds, 3, material.name,
                                             material.orm_texture, warnings)
                       : std::string();
+    // Occlusion: glTF's occlusionTexture, which Assimp gives as a lightmap (other formats as
+    // ambient occlusion), with the texture coordinates it is read with. In the ORM image and
+    // read with the first set, it is that image's red channel; otherwise an image of its own.
+    aiTextureType occlusion_kind = aiTextureType_LIGHTMAP;
     aiString occlusion_path;
-    if (!orm_path.empty() && (source.GetTexture(aiTextureType_LIGHTMAP, 0, &occlusion_path) == aiReturn_SUCCESS ||
-                              source.GetTexture(aiTextureType_AMBIENT_OCCLUSION, 0, &occlusion_path) == aiReturn_SUCCESS)) {
-        material.occlusion_in_orm = orm_path == occlusion_path.C_Str();
+    if (source.GetTexture(occlusion_kind, 0, &occlusion_path) != aiReturn_SUCCESS) {
+        occlusion_kind = aiTextureType_AMBIENT_OCCLUSION;
+        if (source.GetTexture(occlusion_kind, 0, &occlusion_path) != aiReturn_SUCCESS) {
+            return material;
+        }
+    }
+    int uv_set = 0;
+    source.Get(AI_MATKEY_UVWSRC(occlusion_kind, 0), uv_set);
+    if (uv_set > 1) {
+        warnings.push_back("material \"" + material.name + "\": occlusion reads texture coordinates " + std::to_string(uv_set) +
+                           ", only 0 and 1 are kept; occlusion left out");
+    } else if (uv_set == 0 && !orm_path.empty() && orm_path == occlusion_path.C_Str()) {
+        material.occlusion_in_orm = true;
+    } else if (load_textures) {
+        const aiTextureType occlusion_kinds[] = {occlusion_kind};
+        LoadMaterialTexture(scene, source, model_directory, occlusion_kinds, 1, material.name, material.occlusion_texture,
+                            warnings);
+        material.occlusion_uv_set = uv_set;
     }
     return material;
 }
@@ -310,6 +329,10 @@ ModelMesh ConvertMesh(const aiMesh& source) {
         if (source.HasTextureCoords(0)) {
             vertex.uv = {source.mTextureCoords[0][i].x, source.mTextureCoords[0][i].y};
         }
+        // The second set (glTF TEXCOORD_1), for occlusion maps; meshes without one repeat the first.
+        vertex.uv1 = source.HasTextureCoords(1)
+                         ? glm::vec2(source.mTextureCoords[1][i].x, source.mTextureCoords[1][i].y)
+                         : vertex.uv;
     }
 
     mesh.indices.reserve(static_cast<size_t>(source.mNumFaces) * 3);

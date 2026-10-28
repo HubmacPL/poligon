@@ -65,6 +65,9 @@ struct VertexInput {
     float3 position : TEXCOORD0;
     float3 normal : TEXCOORD1;
     float2 uv : TEXCOORD2;
+    // Location 3 (5 in mesh_skinned.vert.hlsl): Vulkan numbers inputs in the order they are
+    // declared, Direct3D by the semantic, so both must agree with the pipeline.
+    float2 uv1 : TEXCOORD3;  // the second set of texture coordinates (MeshVertex::uv1)
     uint instance : SV_InstanceID;
 };
 
@@ -77,27 +80,30 @@ struct VertexOutput {
     float fade : TEXCOORD4;  // see KeptByFade in common.hlsli
     float4 motion_clip : TEXCOORD5;    // without the camera's shift (motion vectors, depth pass only)
     float4 previous_clip : TEXCOORD6;  // where the vertex was in the previous frame
+    float2 uv1 : TEXCOORD7;            // the second set, not scaled by uv_scale
 };
 
 VertexOutput main(VertexInput input) {
     uint address = ((uint)uv_scale.z + input.instance) * 64;
-    float3 column0 = asfloat(instance_matrices.Load3(address));
+    float4 column0 = asfloat(instance_matrices.Load4(address));
     float3 column1 = asfloat(instance_matrices.Load3(address + 16));
     float3 column2 = asfloat(instance_matrices.Load3(address + 32));
     float4 column3 = asfloat(instance_matrices.Load4(address + 48));
+    float brightness = column0.w + 1.0;  // SetInstanceBrightness: stored as brightness - 1
 
     VertexOutput output;
-    float3 still_position = column0 * input.position.x + column1 * input.position.y + column2 * input.position.z + column3.xyz;
+    float3 still_position = column0.xyz * input.position.x + column1 * input.position.y + column2 * input.position.z + column3.xyz;
     still_position = ApplyTrample(still_position, column3.xyz, wind_response.x);
     float3 world_position = ApplyWind(still_position, column3.xyz, input.position, wind, wind_response.xy, noise_shift.xyz);
     output.clip_position = mul(view_projection, float4(world_position, 1.0));
     // The cofactor matrix (columns: cross products of the other two columns) is the inverse
     // transpose times the determinant, so after normalizing it gives normals square to the
     // surface under any scale, without storing a second matrix per instance.
-    output.world_normal = cross(column1, column2) * input.normal.x + cross(column2, column0) * input.normal.y +
-                          cross(column0, column1) * input.normal.z;
-    output.color = object_color;
+    output.world_normal = cross(column1, column2) * input.normal.x + cross(column2, column0.xyz) * input.normal.y +
+                          cross(column0.xyz, column1) * input.normal.z;
+    output.color = float4(object_color.rgb * brightness, object_color.a);
     output.uv = input.uv * uv_scale.xy;
+    output.uv1 = input.uv1;
     output.world_position = world_position;
     output.fade = column3.w;
     output.motion_clip = 0.0;

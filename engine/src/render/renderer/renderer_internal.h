@@ -149,7 +149,7 @@ struct CloudUniforms {
 struct MaterialUniforms {
     glm::vec4 factors;
     glm::vec4 flags;
-    glm::vec4 shading;  // x: Material::normal_up
+    glm::vec4 shading;  // x: Material::normal_up, y: has occlusion texture, z: occlusion reads uv1.
     glm::vec4 emissive;  // rgb: emitted light (Material::emissive times its strength), w: 1 = has an emissive texture
 };
 
@@ -300,7 +300,7 @@ static_assert(sizeof(glm::vec2) == 2 * sizeof(float), "glm::vec2 must be two flo
 static_assert(sizeof(glm::vec3) == 3 * sizeof(float), "glm::vec3 must be three floats");
 static_assert(sizeof(glm::vec4) == 4 * sizeof(float), "glm::vec4 must be four floats");
 static_assert(sizeof(glm::mat4) == 16 * sizeof(float), "glm::mat4 must be sixteen floats");
-static_assert(sizeof(MeshVertex) == 8 * sizeof(float), "MeshVertex must have no padding");
+static_assert(sizeof(MeshVertex) == 10 * sizeof(float), "MeshVertex must have no padding");
 static_assert(sizeof(SkinVertex) == 20 && offsetof(SkinVertex, weights) == 4, "SkinVertex must have no padding");
 
 // A vertex stores a joint number in one byte.
@@ -527,6 +527,8 @@ struct ImpostorData {
     glm::vec3 center{0.0f};
     float radius = 0.0f;
     int frames_per_side = 0;
+    // The normal picture's alpha is ambient occlusion (false: old pictures, alpha is coverage).
+    bool has_occlusion = true;
 };
 
 // Impostor pixels below this coverage are not drawn.
@@ -578,7 +580,8 @@ inline bool SameFragmentBindings(const Material& a, const Material& b) {
            a.alpha_cutoff == b.alpha_cutoff && a.double_sided == b.double_sided && a.occlusion_in_orm == b.occlusion_in_orm &&
            a.back_faces_keep_normal == b.back_faces_keep_normal && a.normal_up == b.normal_up &&
            a.emissive_texture.id == b.emissive_texture.id && a.emissive.r == b.emissive.r && a.emissive.g == b.emissive.g &&
-           a.emissive.b == b.emissive.b && a.emissive_strength == b.emissive_strength;
+           a.emissive.b == b.emissive.b && a.emissive_strength == b.emissive_strength &&
+           a.occlusion_texture.id == b.occlusion_texture.id && a.occlusion_uv_set == b.occlusion_uv_set;
 }
 
 // A plane as (normal, distance): points with dot(normal, p) + distance >= 0 are inside.

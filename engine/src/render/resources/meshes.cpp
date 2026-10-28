@@ -66,10 +66,10 @@ MeshHandle Renderer::CreateCubeMesh() {
         const glm::vec3 half_up = face.up * 0.5f;
         // Seen from outside: bottom-left, bottom-right, top-right, top-left.
         MeshVertex* corner = &vertices[face_index * 4];
-        corner[0] = {center - half_right - half_up, face.normal, {0.0f, 1.0f}};
-        corner[1] = {center + half_right - half_up, face.normal, {1.0f, 1.0f}};
-        corner[2] = {center + half_right + half_up, face.normal, {1.0f, 0.0f}};
-        corner[3] = {center - half_right + half_up, face.normal, {0.0f, 0.0f}};
+        corner[0] = {center - half_right - half_up, face.normal, {0.0f, 1.0f}, {0.0f, 1.0f}};
+        corner[1] = {center + half_right - half_up, face.normal, {1.0f, 1.0f}, {1.0f, 1.0f}};
+        corner[2] = {center + half_right + half_up, face.normal, {1.0f, 0.0f}, {1.0f, 0.0f}};
+        corner[3] = {center - half_right + half_up, face.normal, {0.0f, 0.0f}, {0.0f, 0.0f}};
 
         const std::uint32_t base = static_cast<std::uint32_t>(face_index * 4);
         std::uint32_t* triangle = &indices[face_index * 6];
@@ -86,10 +86,10 @@ MeshHandle Renderer::CreateCubeMesh() {
 MeshHandle Renderer::CreatePlaneMesh() {
     const glm::vec3 up{0, 1, 0};
     const MeshVertex vertices[4] = {
-        {{-0.5f, 0, 0.5f}, up, {0.0f, 1.0f}},
-        {{0.5f, 0, 0.5f}, up, {1.0f, 1.0f}},
-        {{0.5f, 0, -0.5f}, up, {1.0f, 0.0f}},
-        {{-0.5f, 0, -0.5f}, up, {0.0f, 0.0f}},
+        {{-0.5f, 0, 0.5f}, up, {0.0f, 1.0f}, {0.0f, 1.0f}},
+        {{0.5f, 0, 0.5f}, up, {1.0f, 1.0f}, {1.0f, 1.0f}},
+        {{0.5f, 0, -0.5f}, up, {1.0f, 0.0f}, {1.0f, 0.0f}},
+        {{-0.5f, 0, -0.5f}, up, {0.0f, 0.0f}, {0.0f, 0.0f}},
     };
     const std::uint32_t indices[6] = {0, 1, 2, 0, 2, 3};
     return CreateMesh(vertices, 4, indices, 6);

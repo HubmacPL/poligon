@@ -76,13 +76,13 @@ void AddGrassBlade(std::vector<MeshVertex>& vertices, std::vector<std::uint32_t>
         const glm::vec2 uv_left(u - 0.045f, 1.0f - t);
         const glm::vec2 uv_right(u + 0.045f, 1.0f - t);
         if (i == segments) {
-            vertices.push_back({center, normal, {u, 0.0f}});
+            vertices.push_back({center, normal, {u, 0.0f}, {u, 0.0f}});
             const std::uint32_t tip = static_cast<std::uint32_t>(vertices.size() - 1);
             indices.insert(indices.end(), {previous[0], previous[1], tip});
             break;
         }
-        vertices.push_back({center - side * half, normal, uv_left});
-        vertices.push_back({center + side * half, normal, uv_right});
+        vertices.push_back({center - side * half, normal, uv_left, uv_left});
+        vertices.push_back({center + side * half, normal, uv_right, uv_right});
         const std::uint32_t left = static_cast<std::uint32_t>(vertices.size() - 2);
         const std::uint32_t right = left + 1;
         if (i > 0) {

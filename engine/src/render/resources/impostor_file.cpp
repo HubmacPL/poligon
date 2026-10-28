@@ -26,7 +26,7 @@ bool SaveImpostor(const char* path, const Impostor& impostor) {
         return false;
     }
     file.precision(9);
-    file << "poligon-impostor 1\nframes_per_side " << impostor.frames_per_side << "\ncenter " << impostor.center.x << ' '
+    file << "poligon-impostor 2\nframes_per_side " << impostor.frames_per_side << "\ncenter " << impostor.center.x << ' '
          << impostor.center.y << ' ' << impostor.center.z << "\nradius " << impostor.radius << '\n';
     file.close();
     return !file.fail() && SaveImageToPng(PicturePath(path, "_color.png").c_str(), impostor.color) &&
@@ -42,8 +42,8 @@ bool LoadImpostor(const char* path, Impostor& impostor, std::string& error) {
     std::string word;
     int version = 0;
     Impostor loaded;
-    if (!(file >> word >> version) || word != "poligon-impostor" || version != 1) {
-        error = std::string(path) + " is not a version 1 impostor file";
+    if (!(file >> word >> version) || word != "poligon-impostor" || version < 1 || version > 2) {
+        error = std::string(path) + " is not a version 1 or 2 impostor file";
         return false;
     }
     if (!(file >> word >> loaded.frames_per_side) || word != "frames_per_side" ||
@@ -64,6 +64,12 @@ bool LoadImpostor(const char* path, Impostor& impostor, std::string& error) {
         loaded.color.width != loaded.color.height) {
         error = std::string(path) + ": the color and normal pictures must be square and of the same size";
         return false;
+    }
+    if (version == 1) {
+        // The normal picture's alpha was coverage: no occlusion (1) everywhere.
+        for (size_t i = 3; i < loaded.normal.pixels.size(); i += 4) {
+            loaded.normal.pixels[i] = 255;
+        }
     }
     impostor = std::move(loaded);
     return true;
