@@ -13,6 +13,7 @@ add_library(poligon_core STATIC
   input/input.cpp
   platform/crash_handler.cpp
   platform/fatal_error.cpp
+  platform/files.cpp
   platform/platform.cpp
 )
 target_include_directories(poligon_core PUBLIC ${POLIGON_INCLUDE_DIR})

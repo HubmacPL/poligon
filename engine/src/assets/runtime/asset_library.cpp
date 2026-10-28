@@ -70,7 +70,7 @@ bool AssetLibrary::ReadFile(const std::string& file_name, std::vector<std::uint8
         file.seekg(static_cast<std::streamoff>(found->second.first));
         return static_cast<bool>(file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())));
     }
-    return !impl_->folder.empty() && ReadWholeFile(impl_->folder / file_name, bytes);
+    return !impl_->folder.empty() && ReadFileBytes(impl_->folder / file_name, bytes);
 }
 
 bool AssetLibrary::Exists(const std::string& name) const {

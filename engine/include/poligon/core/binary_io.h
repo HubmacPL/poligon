@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,12 @@ public:
     }
     std::vector<std::uint8_t> data;
 };
+
+// Reads a whole file in one go (its size, then one read), from any thread. False when it
+// cannot be opened or read; `bytes` is then empty.
+bool ReadFileBytes(const std::filesystem::path& path, std::vector<std::uint8_t>& bytes);
+// The same for a text file, as it is (no line-ending changes).
+bool ReadFileText(const std::filesystem::path& path, std::string& text);
 
 // Reads what a BinaryWriter wrote. Every call returns false (and IsOk() turns false) when the
 // data ends too early.

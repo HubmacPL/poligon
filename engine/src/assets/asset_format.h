@@ -54,7 +54,5 @@ bool ReadModelData(Reader& reader, Model& model, int version);
 
 std::uint64_t HashName(const std::string& name);
 
-bool ReadWholeFile(const fs::path& path, std::vector<std::uint8_t>& bytes);
-
 } // namespace asset_format
 } // namespace poligon

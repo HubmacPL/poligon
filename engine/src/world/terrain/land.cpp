@@ -565,10 +565,7 @@ bool CookLevelWorld(const Level& level, const std::vector<GroundLayer>& layers, 
     }
     const std::filesystem::path description = std::filesystem::path(cooked_folder) / (level.world + ".pworld");
     std::vector<std::uint8_t> bytes;
-    {
-        std::ifstream file(description, std::ios::binary);
-        bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    }
+    ReadFileBytes(description, bytes);
     LandInfo existing;
     std::uint64_t existing_hash = 0;
     if (!bytes.empty() && ReadInfo(bytes, existing, existing_hash) && existing_hash == hash) {

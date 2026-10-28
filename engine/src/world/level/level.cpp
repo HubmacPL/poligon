@@ -7,6 +7,8 @@
 #include <fstream>
 #include <sstream>
 
+#include "poligon/core/binary_io.h"
+
 namespace poligon {
 
 namespace {
@@ -117,12 +119,11 @@ bool ParseLevel(const std::string& text, Level& level, std::string& error, const
 }
 
 bool LoadLevel(const char* path, Level& level, std::string& error, const std::vector<std::string>& other_line_prefixes) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    std::string text;
+    if (!ReadFileText(path, text)) {
         error = std::string("cannot open ") + path;
         return false;
     }
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     if (!ParseLevel(text, level, error, other_line_prefixes)) {
         error = std::string(path) + ": " + error;
         return false;

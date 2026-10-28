@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 
+#include "poligon/core/binary_io.h"
 #include "poligon/core/fatal_error.h"
 
 namespace poligon {
@@ -124,12 +125,11 @@ HeightMap MakeNoiseHeightMap(int width, int depth, float spacing, std::uint32_t 
 bool LoadHeightMapFromTiff(const char* path, float spacing, HeightMap& map, int& missing_count, std::string& error) {
     map = HeightMap{};
     missing_count = 0;
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    std::vector<std::uint8_t> bytes;
+    if (!ReadFileBytes(path, bytes)) {
         error = std::string("cannot open ") + path;
         return false;
     }
-    const std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     const auto fail = [&error, path](const char* what) {
         error = std::string(path) + ": " + what;
         return false;

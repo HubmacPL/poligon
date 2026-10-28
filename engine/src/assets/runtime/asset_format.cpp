@@ -177,14 +177,5 @@ std::uint64_t HashName(const std::string& name) {
     return hash;
 }
 
-bool ReadWholeFile(const fs::path& path, std::vector<std::uint8_t>& bytes) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        return false;
-    }
-    bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-    return true;
-}
-
 } // namespace asset_format
 } // namespace poligon

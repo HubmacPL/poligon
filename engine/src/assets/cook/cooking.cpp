@@ -246,12 +246,11 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
 }
 
 bool LoadAssetList(const char* path, AssetList& list, std::string& error) {
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    std::string text;
+    if (!ReadFileText(path, text)) {
         error = std::string("cannot open ") + path;
         return false;
     }
-    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     if (!ParseAssetList(text, list, error)) {
         error = std::string(path) + ": " + error;
         return false;
@@ -350,7 +349,7 @@ bool PackAssets(const char* cooked_folder, const char* archive_path, std::string
     }
     std::vector<std::uint8_t> content;
     for (const auto& [name, path] : files) {
-        if (!ReadWholeFile(path, content)) {
+        if (!ReadFileBytes(path, content)) {
             error = "cannot read " + path.string();
             return false;
         }
