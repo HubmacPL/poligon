@@ -28,6 +28,9 @@ void VisitRenderSettings(RenderSettings& settings, RenderSettingsVisitor& visito
     visitor.Float("sky.time_of_day", environment.time_of_day, -1.0f, 24.0f);
     visitor.Float("sky.day_of_year", environment.day_of_year, 1.0f, 365.0f);
     visitor.Float("sky.latitude", environment.latitude, -90.0f, 90.0f);
+    visitor.Float("sky.rayleigh", environment.rayleigh_scale, 0.0f, 4.0f);
+    visitor.Float("sky.aerosols", environment.aerosol_density, 0.0f, 10.0f);
+    visitor.Float("sky.aerosol_height", environment.aerosol_height, 100.0f, 10000.0f);
     visitor.ColorValue("sky.zenith", environment.sky_zenith);
     visitor.ColorValue("sky.horizon", environment.sky_horizon);
     visitor.ColorValue("sky.ground", environment.sky_ground);

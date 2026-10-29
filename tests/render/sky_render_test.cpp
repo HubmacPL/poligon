@@ -2,7 +2,8 @@
 // sun's place for a time, day and latitude; a sun 5 degrees above the horizon gives a redder
 // sky towards it than one 60 degrees up (red over blue, in the model and on screen); the
 // zenith gets brighter as the sun climbs, at five heights; the sun's light is redder and
-// weaker low down and gone below the horizon.
+// weaker low down and gone below the horizon; fewer aerosols make the sky over the horizon
+// bluer, and the default air gives the same sky again.
 // Usage: sky_render_test d3d12|vulkan
 #include <cmath>
 #include <cstdio>
@@ -131,5 +132,43 @@ int main(int argc, char** argv) {
         previous = zenith;
     }
     Expect(rising, "the zenith gets brighter at each of five sun heights");
+
+    // The air (Environment::aerosol_density, rayleigh_scale): fewer aerosols, a bluer sky just
+    // over the horizon, a little around it (the model's air is clean already: Hillaire's Mie
+    // extinction is 0.0044 per km) and more towards the sun, on screen half a degree to 5.5
+    // degrees up below a sun 40 degrees up, dimmed so nothing clips. Less Rayleigh scattering
+    // keeps the long path along the horizon from turning white. Back to the default air, the
+    // picture is as before: the tables are rebuilt for the new air and again for the old one.
+    const poligon::SkyLight hazy = poligon::ComputeSkyLight(-ToSun(40.0f));
+    poligon::AtmosphereSettings clean_air;
+    clean_air.aerosol_density = 0.2f;
+    const poligon::SkyLight clean = poligon::ComputeSkyLight(-ToSun(40.0f), clean_air);
+    std::printf("  horizon red / blue in the model: aerosols 1 %.3f, 0.2 %.3f\n", hazy.horizon.x / hazy.horizon.z,
+                clean.horizon.x / clean.horizon.z);
+    Expect(clean.horizon.x / clean.horizon.z < hazy.horizon.x / hazy.horizon.z, "with fewer aerosols the model's horizon is bluer");
+    poligon::AtmosphereSettings thin_air;
+    thin_air.rayleigh_scale = 0.5f;
+    const poligon::SkyLight thin = poligon::ComputeSkyLight(-ToSun(40.0f), thin_air);
+    std::printf("  horizon red / blue in the model with half the Rayleigh scattering: %.3f\n", thin.horizon.x / thin.horizon.z);
+    Expect(thin.horizon.x / thin.horizon.z < 0.8f * (hazy.horizon.x / hazy.horizon.z),
+           "with half the Rayleigh scattering the model's horizon is much bluer");
+    poligon::Camera horizon;
+    horizon.position = {0.0, 0.0, 0.0};
+    horizon.target = {0.0, std::tan(glm::radians(3.0)), 1.0};
+    horizon.vertical_fov_degrees = 10.0f;
+    light.color = {0.3f, 0.3f, 0.3f, 1.0f};
+    float default_ratio = 0.0f;
+    float default_brightness = 0.0f;
+    float clean_ratio = 0.0f;
+    float again_ratio = 0.0f;
+    float again_brightness = 0.0f;
+    render(horizon, 40.0f, default_ratio, default_brightness);
+    environment.aerosol_density = 0.2f;
+    render(horizon, 40.0f, clean_ratio, ignored);
+    environment.aerosol_density = 1.0f;
+    render(horizon, 40.0f, again_ratio, again_brightness);
+    std::printf("  over the horizon, red / blue: aerosols 1 %.3f, 0.2 %.3f, 1 again %.3f\n", default_ratio, clean_ratio, again_ratio);
+    Expect(clean_ratio < 0.95f * default_ratio, "on screen, fewer aerosols make the sky over the horizon bluer");
+    Expect(again_ratio == default_ratio && again_brightness == default_brightness, "back to the default air the sky is as before");
     return test::ExitCode();
 }

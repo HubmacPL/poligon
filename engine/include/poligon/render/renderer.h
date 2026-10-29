@@ -198,6 +198,13 @@ struct Environment {
     float time_of_day = -1.0f;
     float day_of_year = 172.0f;
     float latitude = 50.86f;
+    // The air of the atmosphere model (SkyModel::Atmosphere; see AtmosphereSettings in
+    // sky.h): Rayleigh scattering's amount, the aerosols' amount (Mie scattering; clean air
+    // over the sea below 1, haze above) and the height over which they thin out, meters.
+    // The defaults give Hillaire's Earth. Changing them rebuilds the model's tables once.
+    float rayleigh_scale = 1.0f;
+    float aerosol_density = 1.0f;
+    float aerosol_height = 1200.0f;
 
     // Light surfaces from the sky colors (upward-facing ones from the zenith, downward-facing
     // ones from the ground) instead of DirectionalLight::ambient, and let smooth surfaces

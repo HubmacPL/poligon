@@ -11,6 +11,7 @@
 
 cbuffer SkyViewUniforms : register(b0, space3) {
     float4 to_sun;  // xyz: the way to the sun (world, y up)
+    float4 air;     // x: Rayleigh amount, y: Mie amount, z: Mie scale height in kilometers
 };
 
 struct FragmentInput {
@@ -29,5 +30,5 @@ float4 main(FragmentInput input) : SV_Target0 {
     float3 sun = normalize(float3(sqrt(saturate(1.0 - sun_cos_zenith * sun_cos_zenith)), sun_cos_zenith, 0.0));
     float sin_zenith = sqrt(saturate(1.0 - cos_zenith * cos_zenith));
     float3 direction = float3(sin_zenith * cos_light_view, cos_zenith, sin_zenith * sqrt(saturate(1.0 - cos_light_view * cos_light_view)));
-    return float4(IntegrateSky(float3(0.0, kViewRadius, 0.0), direction, sun), 1.0);
+    return float4(IntegrateSky(float3(0.0, kViewRadius, 0.0), direction, sun, air.xyz), 1.0);
 }

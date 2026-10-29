@@ -1,6 +1,7 @@
 // The sky from the atmosphere model (Environment::sky_model = SkyModel::Atmosphere): the
 // frame's sun and sky colors from the model (ApplyAtmosphere, at BeginFrame), and its tables
-// on the graphics card, made on the first frame that needs them. The sky view table is drawn
+// on the graphics card, made on the first frame that needs them and again when the air
+// (Environment::rayleigh_scale, aerosol_density, aerosol_height) changes, never per frame. The sky view table is drawn
 // by passes/atmosphere_pass.cpp. Also what the drawn sky and clouds are lit by
 // (MakeDrawnSky): the scene's sun, or with Environment::sky_brightness the sky's own.
 
@@ -39,9 +40,14 @@ void Renderer::Impl::ApplyAtmosphere() {
     if (environment.time_of_day >= 0.0f) {
         light.direction = ComputeSunDirection(environment.time_of_day, environment.day_of_year, environment.latitude);
     }
-    // The model's light changes only with the sun; recomputed when the sun moves.
-    if (!atmosphere.sky_valid || light.direction != atmosphere.sky_direction) {
-        atmosphere.sky = ComputeSkyLight(light.direction);
+    AtmosphereSettings air;
+    air.rayleigh_scale = environment.rayleigh_scale;
+    air.aerosol_density = environment.aerosol_density;
+    air.aerosol_height = environment.aerosol_height;
+    const bool new_air = !atmosphere.sky_valid || !(air == atmosphere.air);
+    // The model's light changes only with the sun and the air; recomputed when either changes.
+    if (new_air || light.direction != atmosphere.sky_direction) {
+        atmosphere.sky = ComputeSkyLight(light.direction, air);
         atmosphere.sky_direction = light.direction;
         atmosphere.sky_valid = true;
     }
@@ -54,11 +60,25 @@ void Renderer::Impl::ApplyAtmosphere() {
     environment.sky_horizon = to_color(above * sky.horizon);
     environment.sky_ground = to_color(above * sky.ground);
 
+    using namespace render_internal;
     if (atmosphere.transmittance != nullptr) {
+        if (new_air) {
+            // New tables into the same textures; the sky light map and the sky mirror map are
+            // then captured whole on the next frame instead of a face at a time.
+            const std::shared_ptr<const AtmosphereTables> tables = GetAtmosphereTables(air);
+            const std::vector<std::uint16_t> transmittance = ToHalfFloats(tables->transmittance);
+            UploadTextureLayer(atmosphere.transmittance, 0, transmittance.data(), kTransmittanceWidth, kTransmittanceHeight, 8);
+            const std::vector<std::uint16_t> multiple = ToHalfFloats(tables->multiple_scattering);
+            UploadTextureLayer(atmosphere.multiple_scattering, 0, multiple.data(), kMultipleScatteringSize, kMultipleScatteringSize, 8);
+            atmosphere.air = air;
+            sky_radiance_ready = false;
+            sky_mirror_ready = false;
+        }
         return;
     }
-    using namespace render_internal;
-    const AtmosphereTables& tables = GetAtmosphereTables();
+    atmosphere.air = air;
+    const std::shared_ptr<const AtmosphereTables> built = GetAtmosphereTables(air);
+    const AtmosphereTables& tables = *built;
     const auto create_table = [this](int width, int height, SDL_GPUTextureUsageFlags usage) {
         SDL_GPUTextureCreateInfo info{};
         info.type = SDL_GPU_TEXTURETYPE_2D;

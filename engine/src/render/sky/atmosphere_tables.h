@@ -5,9 +5,11 @@
 // The layouts follow Hillaire's "A Scalable and Production Ready Sky and Atmosphere Rendering
 // Technique" (2020) and its MIT-licensed code (github.com/sebh/UnrealEngineSkyAtmosphere).
 
+#include <memory>
 #include <vector>
 
 #include "poligon/core/math.h"
+#include "poligon/render/sky.h"
 
 namespace poligon {
 namespace render_internal {
@@ -28,8 +30,8 @@ struct AtmosphereTables {
     std::vector<glm::vec3> multiple_scattering;  // kMultipleScatteringSize squared
 };
 
-// Built on the first call (thread-safe), then shared.
-const AtmosphereTables& GetAtmosphereTables();
+// Built on the first call for an air (thread-safe), then shared; the last four airs are kept.
+std::shared_ptr<const AtmosphereTables> GetAtmosphereTables(const AtmosphereSettings& air);
 
 } // namespace render_internal
 } // namespace poligon

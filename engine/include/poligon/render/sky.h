@@ -31,8 +31,22 @@ struct SkyLight {
     glm::vec3 ground{0.0f};
 };
 
-// Seen from sea level. The first call builds the model's tables (a few tens of
-// milliseconds); later calls take well under a millisecond.
-SkyLight ComputeSkyLight(const glm::vec3& sun_direction);
+// The air of the model (Environment::rayleigh_scale, aerosol_density, aerosol_height). The
+// defaults are Hillaire's Earth.
+struct AtmosphereSettings {
+    // Multiplies Rayleigh scattering, the air's own, which makes the sky blue.
+    float rayleigh_scale = 1.0f;
+    // Multiplies Mie scattering and absorption by aerosols (haze, dust, sea salt, smoke),
+    // which whiten the sky towards the horizon and around the sun. Clean air over the sea
+    // is below 1, haze above.
+    float aerosol_density = 1.0f;
+    // Height over which aerosols thin out to 1/e, meters (1200 in Hillaire's model).
+    float aerosol_height = 1200.0f;
+    bool operator==(const AtmosphereSettings&) const = default;
+};
+
+// Seen from sea level. The first call for a given air builds the model's tables (a few tens
+// of milliseconds; the last few airs are kept); later calls take well under a millisecond.
+SkyLight ComputeSkyLight(const glm::vec3& sun_direction, const AtmosphereSettings& air = AtmosphereSettings{});
 
 } // namespace poligon

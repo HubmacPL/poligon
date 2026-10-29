@@ -5,7 +5,8 @@
 // Atmosphere Rendering Technique", 2020), ported from his MIT-licensed code,
 // github.com/sebh/UnrealEngineSkyAtmosphere, Copyright (c) 2020 Epic Games, Inc. (the license
 // text is in shaders/sky/atmosphere.hlsli). Earth of radius 6360 km, air up to 100 km;
-// Rayleigh scattering thinning out over 8 km, Mie over 1.2 km, an ozone layer around 25 km.
+// Rayleigh scattering thinning out over 8 km, Mie over 1.2 km, an ozone layer around 25 km;
+// the Rayleigh and Mie amounts and the Mie height can be changed (AtmosphereSettings).
 // Lengths are in kilometers, the planet's center at 0, y up. Differences from that code: y
 // is up instead of z; the ground under the multiple scattering has albedo 0.3 instead of 0.
 
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 #include "atmosphere_tables.h"
 
@@ -24,7 +26,6 @@ constexpr float kPi = 3.14159265f;
 constexpr float kBottomRadius = 6360.0f;
 constexpr float kTopRadius = 6460.0f;
 constexpr float kRayleighScaleHeight = 8.0f;
-constexpr float kMieScaleHeight = 1.2f;
 constexpr float kMiePhaseG = 0.8f;
 constexpr float kGroundAlbedo = 0.3f;
 constexpr float kPlanetRadiusOffset = 0.01f;
@@ -42,10 +43,22 @@ struct Medium {
     glm::vec3 rayleigh_scattering;
 };
 
-Medium SampleMedium(const glm::vec3& position) {
+// The air's amounts in the units of the medium: Mie height in kilometers, amounts clamped.
+struct Air {
+    float rayleigh = 1.0f;
+    float mie = 1.0f;
+    float mie_height = 1.2f;
+};
+
+Air ToAir(const AtmosphereSettings& settings) {
+    return Air{std::max(settings.rayleigh_scale, 0.0f), std::max(settings.aerosol_density, 0.0f),
+               std::max(settings.aerosol_height, 100.0f) * 0.001f};
+}
+
+Medium SampleMedium(const glm::vec3& position, const Air& air) {
     const float height = glm::length(position) - kBottomRadius;
-    const float mie = std::exp(-height / kMieScaleHeight);
-    const float rayleigh = std::exp(-height / kRayleighScaleHeight);
+    const float mie = air.mie * std::exp(-height / air.mie_height);
+    const float rayleigh = air.rayleigh * std::exp(-height / kRayleighScaleHeight);
     const float ozone =
         glm::clamp(height < 25.0f ? height / 15.0f - 2.0f / 3.0f : -height / 15.0f + 8.0f / 3.0f, 0.0f, 1.0f);
     Medium medium;
@@ -164,7 +177,7 @@ struct Scattering {
 // IntegrateScatteredLuminance with a fixed number of steps, for a sun of illuminance 1.
 // `with_phase`: Rayleigh and Mie phase functions (else even scattering); `multiple`: add the
 // multiple scattering table; `ground`: add light bounced off the ground where the ray ends.
-Scattering IntegrateScattering(const AtmosphereTables& tables, const glm::vec3& origin, const glm::vec3& direction,
+Scattering IntegrateScattering(const AtmosphereTables& tables, const Air& air, const glm::vec3& origin, const glm::vec3& direction,
                                const glm::vec3& to_sun, int steps, bool with_phase, bool multiple, bool ground) {
     Scattering result;
     float bottom = 0.0f;
@@ -183,7 +196,7 @@ Scattering IntegrateScattering(const AtmosphereTables& tables, const glm::vec3& 
         const float dt = next_t - t;
         t = next_t;
         const glm::vec3 point = origin + direction * t;
-        const Medium medium = SampleMedium(point);
+        const Medium medium = SampleMedium(point, air);
         const glm::vec3 step_transmittance = glm::exp(-medium.extinction * dt);
         const float radius = glm::length(point);
         const glm::vec3 up = point / radius;
@@ -211,7 +224,7 @@ Scattering IntegrateScattering(const AtmosphereTables& tables, const glm::vec3& 
     return result;
 }
 
-AtmosphereTables BuildTables() {
+AtmosphereTables BuildTables(const Air& air) {
     AtmosphereTables tables;
     tables.transmittance.resize(static_cast<size_t>(kTransmittanceWidth * kTransmittanceHeight));
     for (int y = 0; y < kTransmittanceHeight; ++y) {
@@ -232,7 +245,7 @@ AtmosphereTables BuildTables() {
                 const float next_t = length * (static_cast<float>(step) + 0.3f) / kSteps;
                 const float dt = next_t - t;
                 t = next_t;
-                optical_depth += SampleMedium(origin + direction * t).extinction * dt;
+                optical_depth += SampleMedium(origin + direction * t, air).extinction * dt;
             }
             tables.transmittance[static_cast<size_t>(y * kTransmittanceWidth + x)] = glm::exp(-optical_depth);
         }
@@ -259,7 +272,7 @@ AtmosphereTables BuildTables() {
                 const float theta = 2.0f * kPi * a;
                 const float phi = std::acos(1.0f - 2.0f * b);
                 const glm::vec3 direction(std::cos(theta) * std::sin(phi), std::cos(phi), std::sin(theta) * std::sin(phi));
-                const Scattering scattering = IntegrateScattering(tables, origin, direction, to_sun, 20, false, false, true);
+                const Scattering scattering = IntegrateScattering(tables, air, origin, direction, to_sun, 20, false, false, true);
                 luminance += scattering.luminance;
                 multiple_as_one += scattering.multiple_as_one;
             }
@@ -276,9 +289,27 @@ AtmosphereTables BuildTables() {
 
 } // namespace
 
-const AtmosphereTables& GetAtmosphereTables() {
-    static const AtmosphereTables tables = BuildTables();
-    return tables;
+std::shared_ptr<const AtmosphereTables> GetAtmosphereTables(const AtmosphereSettings& air) {
+    struct Built {
+        AtmosphereSettings air;
+        std::shared_ptr<const AtmosphereTables> tables;
+    };
+    static std::mutex mutex;
+    static std::vector<Built> cache;  // most recently used last
+    const std::lock_guard<std::mutex> lock(mutex);
+    for (size_t i = 0; i < cache.size(); ++i) {
+        if (cache[i].air == air) {
+            Built found = cache[i];
+            cache.erase(cache.begin() + static_cast<std::ptrdiff_t>(i));
+            cache.push_back(found);
+            return found.tables;
+        }
+    }
+    if (cache.size() >= 4) {
+        cache.erase(cache.begin());
+    }
+    cache.push_back(Built{air, std::make_shared<const AtmosphereTables>(BuildTables(ToAir(air)))});
+    return cache.back().tables;
 }
 
 } // namespace render_internal
@@ -294,9 +325,11 @@ glm::vec3 ComputeSunDirection(float time_of_day, float day_of_year, float latitu
     return -glm::normalize(glm::vec3(east, up, -north));
 }
 
-SkyLight ComputeSkyLight(const glm::vec3& sun_direction) {
+SkyLight ComputeSkyLight(const glm::vec3& sun_direction, const AtmosphereSettings& settings) {
     using namespace render_internal;
-    const AtmosphereTables& tables = GetAtmosphereTables();
+    const std::shared_ptr<const AtmosphereTables> built = GetAtmosphereTables(settings);
+    const AtmosphereTables& tables = *built;
+    const Air air = ToAir(settings);
     const glm::vec3 to_sun = -glm::normalize(sun_direction);
     const float radius = kBottomRadius + kViewHeight;
     const glm::vec3 origin(0.0f, radius, 0.0f);
@@ -308,13 +341,13 @@ SkyLight ComputeSkyLight(const glm::vec3& sun_direction) {
     // Radiance to the renderer's units: a white matte surface under an even sky of radiance
     // L shows pi L when one under a sun of illuminance 1 shows 1.
     constexpr int kSteps = 32;
-    light.zenith = kPi * IntegrateScattering(tables, origin, glm::vec3(0.0f, 1.0f, 0.0f), to_sun, kSteps, true, true, false).luminance;
+    light.zenith = kPi * IntegrateScattering(tables, air, origin, glm::vec3(0.0f, 1.0f, 0.0f), to_sun, kSteps, true, true, false).luminance;
     const float elevation = glm::radians(1.5f);
     glm::vec3 horizon(0.0f);
     for (int i = 0; i < 8; ++i) {
         const float azimuth = 2.0f * kPi * static_cast<float>(i) / 8.0f;
         const glm::vec3 direction(std::cos(azimuth) * std::cos(elevation), std::sin(elevation), std::sin(azimuth) * std::cos(elevation));
-        horizon += IntegrateScattering(tables, origin, direction, to_sun, kSteps, true, true, false).luminance;
+        horizon += IntegrateScattering(tables, air, origin, direction, to_sun, kSteps, true, true, false).luminance;
     }
     light.horizon = kPi * horizon / 8.0f;
     light.ground = kGroundAlbedo * (light.sun_at_ground * std::max(to_sun.y, 0.0f) + (light.zenith + light.horizon) * 0.5f);

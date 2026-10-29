@@ -23,15 +23,18 @@ struct AtmosphereState {
     // as the game gave it; the frame's light is that times what the air lets through).
     bool on = false;
     glm::vec3 sun_above_air{0.0f};
-    // ComputeSkyLight for sky_direction, kept while the sun stays.
+    // ComputeSkyLight for sky_direction and `air`, kept while the sun and the air stay. The
+    // tables on the graphics card are for `air` too.
     SkyLight sky;
     glm::vec3 sky_direction{0.0f};
     bool sky_valid = false;
+    AtmosphereSettings air;
 };
 
 // Must match atmosphere_sky_view.frag.hlsl.
 struct SkyViewUniforms {
     glm::vec4 to_sun;
+    glm::vec4 air;  // x: Rayleigh amount, y: Mie amount, z: Mie scale height in kilometers
 };
 
 } // namespace render_internal

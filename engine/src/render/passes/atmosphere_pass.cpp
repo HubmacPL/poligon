@@ -12,6 +12,8 @@ void Renderer::Impl::RenderAtmospherePass(FrameContext& frame) {
     }
     SkyViewUniforms uniforms;
     uniforms.to_sun = glm::vec4(-glm::normalize(light.direction), 0.0f);
+    uniforms.air = glm::vec4(glm::max(atmosphere.air.rayleigh_scale, 0.0f), glm::max(atmosphere.air.aerosol_density, 0.0f),
+                             glm::max(atmosphere.air.aerosol_height, 100.0f) * 0.001f, 0.0f);
     SDL_GPUTextureSamplerBinding bindings[2]{};
     bindings[0].texture = atmosphere.transmittance;
     bindings[0].sampler = linear_clamp_sampler;

@@ -195,8 +195,9 @@ float3 MultipleScatteringAt(float radius, float cos_sun_zenith) {
 
 // Light scattered towards `origin` along `direction` (IntegrateScatteredLuminance with a
 // varying number of steps, 4 to 14, spread more densely near the viewer), for a sun of
-// illuminance 1 along `to_sun`.
-float3 IntegrateSky(float3 origin, float3 direction, float3 to_sun) {
+// illuminance 1 along `to_sun`. `air`: x multiplies Rayleigh scattering, y Mie scattering
+// and extinction, z is the Mie scale height in kilometers (AtmosphereSettings, as in sky.cpp).
+float3 IntegrateSky(float3 origin, float3 direction, float3 to_sun, float3 air) {
     float bottom = RaySphereNearest(origin, direction, float3(0.0, 0.0, 0.0), kBottomRadius);
     float top = RaySphereNearest(origin, direction, float3(0.0, 0.0, 0.0), kTopRadius);
     float length_through = 0.0;
@@ -226,8 +227,8 @@ float3 IntegrateSky(float3 origin, float3 direction, float3 to_sun) {
         float3 position = origin + direction * t;
         float radius = length(position);
         float height = radius - kBottomRadius;
-        float mie = exp(-height / 1.2);
-        float rayleigh = exp(-height / 8.0);
+        float mie = air.y * exp(-height / air.z);
+        float rayleigh = air.x * exp(-height / 8.0);
         float ozone = saturate(height < 25.0 ? height / 15.0 - 2.0 / 3.0 : -height / 15.0 + 8.0 / 3.0);
         float3 mie_scattering = mie * kMieScattering;
         float3 rayleigh_scattering = rayleigh * kRayleighScattering;
