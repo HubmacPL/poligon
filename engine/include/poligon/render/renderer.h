@@ -237,6 +237,10 @@ struct Environment {
     // SkyModel::Simple the color of the sun's disc and of the clouds' sunlight (the sky's
     // colors are the given ones). Black (the default): the scene's sun.
     Color sky_sun{0.0f, 0.0f, 0.0f, 1.0f};
+    // Multiplies the light of the drawn clouds and of their mirror image in water, on top of
+    // sky_brightness and sky_sun: above 1 clouds brighter than the sky around them, below 1
+    // darker. Not their shadows, nor the sky light the scene gets from them.
+    float cloud_brightness = 1.0f;
 
     // The sun casts shadows up to this distance from the camera (meters). Shadows are skipped
     // when the sun's color is black.

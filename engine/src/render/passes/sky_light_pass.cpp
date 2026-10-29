@@ -108,9 +108,10 @@ void Renderer::Impl::RenderSkyMirrorPass(FrameContext& frame) {
     const DrawnSky& sky = frame.sky;
     // The clouds lit as drawn (RenderCloudPass does the same).
     CloudUniforms cloud_uniforms = frame.cloud_uniforms;
-    cloud_uniforms.light_color = sky.sun;
-    cloud_uniforms.sky_zenith = sky.zenith * sky.cloud_sky_light;
-    cloud_uniforms.sky_horizon = sky.horizon * sky.cloud_sky_light;
+    const float cloud_brightness = glm::max(environment.cloud_brightness, 0.0f);
+    cloud_uniforms.light_color = sky.sun * cloud_brightness;
+    cloud_uniforms.sky_zenith = sky.zenith * sky.cloud_sky_light * cloud_brightness;
+    cloud_uniforms.sky_horizon = sky.horizon * sky.cloud_sky_light * cloud_brightness;
     SkyCaptureUniforms capture;
     capture.zenith = sky.zenith;
     capture.horizon = sky.horizon;

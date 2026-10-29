@@ -78,10 +78,12 @@ void Renderer::Impl::RenderCloudPass(FrameContext& frame) {
             const float walk = static_cast<float>((impl.frame_index / 4) % 64);
             cloud_uniforms.camera_position.w = walk * 0.618034f - std::floor(walk * 0.618034f);
         }
-        // Lit as the drawn sky: the scene's sun and sky, or the sky's own (Environment::sky_sun).
-        cloud_uniforms.light_color = frame.sky.sun;
-        cloud_uniforms.sky_zenith = frame.sky.zenith * frame.sky.cloud_sky_light;
-        cloud_uniforms.sky_horizon = frame.sky.horizon * frame.sky.cloud_sky_light;
+        // Lit as the drawn sky: the scene's sun and sky, or the sky's own (Environment::sky_sun),
+        // times the clouds' own brightness.
+        const float cloud_brightness = glm::max(impl.environment.cloud_brightness, 0.0f);
+        cloud_uniforms.light_color = frame.sky.sun * cloud_brightness;
+        cloud_uniforms.sky_zenith = frame.sky.zenith * frame.sky.cloud_sky_light * cloud_brightness;
+        cloud_uniforms.sky_horizon = frame.sky.horizon * frame.sky.cloud_sky_light * cloud_brightness;
         cloud_uniforms.quality.w = static_cast<float>(width);
         cloud_uniforms.shadow_area.w = static_cast<float>(height);
         SDL_GPUTextureSamplerBinding bindings[4]{};

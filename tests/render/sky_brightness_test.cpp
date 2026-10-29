@@ -6,7 +6,9 @@
 // - the sky the water mirrors matches the drawn sky (Fresnel's share of it, per row);
 // - Environment::sky_sun changes the sky and clouds but not the lit box;
 // - water towards a low sun shows no area of flat white under AgX, where with no tone curve at
-//   the same exposure it does.
+//   the same exposure it does;
+// - Environment::cloud_brightness darkens the clouds and their mirror image, not the clear
+//   sky between them nor the lit box.
 // Usage: sky_brightness_test d3d12|vulkan [OUTPUT_FOLDER]: the folder gets the pictures.
 #include <cmath>
 #include <cstdio>
@@ -273,6 +275,48 @@ int main(int argc, char** argv) {
                 white_without_curve, white_agx);
     Expect(white_without_curve > 0, "with no tone curve the glare burns to flat white (the frame shows the problem)");
     Expect(white_agx == 0, "under AgX no area of the water burns to flat white");
+
+    // 5. The clouds' own brightness: at 0.5 cloud pixels darken, clear sky between them and the
+    // lit box stay as they were. Pixels are compared one by one in linear light.
+    Scene clouded = MakeScene();
+    clouded.environment.clouds = true;
+    clouded.environment.cloud_coverage = 0.6f;
+    clouded.environment.sky_brightness = 0.8f;
+    post.exposure = 1.0f;
+    post.tone_mapping = poligon::ToneMapping::None;
+    const poligon::Image clouds_full = Render(backend, clouded, post, kFrames);
+    clouded.environment.cloud_brightness = 0.5f;
+    const poligon::Image clouds_half = Render(backend, clouded, post, kFrames);
+    save("cloud_brightness_1", clouds_full);
+    save("cloud_brightness_05", clouds_half);
+    const auto shares = [&](int y0, int y1, double& unchanged, double& darker) {
+        int count = 0;
+        int same = 0;
+        int dark = 0;
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = 0; x <= open_x1; ++x) {
+                const double before = Brightness(PixelAt(clouds_full, x, y));
+                const double after = Brightness(PixelAt(clouds_half, x, y));
+                ++count;
+                same += std::abs(after - before) <= 0.01 * before + 0.002 ? 1 : 0;
+                dark += after < 0.8 * before ? 1 : 0;
+            }
+        }
+        unchanged = static_cast<double>(same) / count;
+        darker = static_cast<double>(dark) / count;
+    };
+    double sky_same = 0.0;
+    double sky_darker = 0.0;
+    double water_same = 0.0;
+    double water_darker = 0.0;
+    shares(0, horizon - 6, sky_same, sky_darker);
+    shares(horizon + 3, kHeight - 1, water_same, water_darker);
+    const int cloud_box_difference = LargestDifference(clouds_full, clouds_half, box_x0, box_y0, box_x1, box_y1);
+    std::printf("  cloud brightness 0.5: sky pixels unchanged %.2f, darker by a fifth or more %.2f; water %.2f and %.2f; box differs by %d\n",
+                sky_same, sky_darker, water_same, water_darker, cloud_box_difference);
+    Expect(sky_darker > 0.1 && sky_same > 0.05, "cloud_brightness darkens the clouds and leaves the clear sky between them");
+    Expect(water_darker > 0.05, "and darkens the clouds' mirror image in the water");
+    Expect(cloud_box_difference <= 1, "while the lit box stays as it was");
 
     std::printf("sky_brightness_test finished\n");
     return test::ExitCode();

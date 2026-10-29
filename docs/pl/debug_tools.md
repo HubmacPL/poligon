@@ -41,6 +41,7 @@ fog.volumetric 1
 - Część `quality` pliku trzyma zestaw ustawień grafiki i jego wartości (`RenderSettings::quality`, patrz [rendering.md](rendering.md)). `quality.preset NAZWA` jest stosowane przed każdym innym wierszem, więc zapisany plik (nazwa zestawu plus wszystkie wartości) wczytuje się dokładnie, a krótki plik pisany ręcznie, np. `quality.preset low` i jedna zmieniona wartość, znaczy „low, poza tym”.
 - Część `weather` (`RenderSettings::weather`: `weather.rain`, `weather.dust`, od 0 do 1) nie jest używana przez renderer: jak skale jakości jest dla systemów gry (emitery deszczu i kurzu, patrz [particles.md](particles.md)), trzymana tu, żeby ustawiać ją w tym samym pliku i oknie.
 - Własna jasność i słońce nieba: `sky.brightness` (0 = niebo z ekspozycją sceny) i `sky.sun` (słońce nieba, czarne = słońce sceny); co zmieniają, mówi [rendering.md](rendering.md), „Własna jasność nieba”.
+- Własna jasność chmur: `sky.cloud_brightness` (1 = jak niebo; zob. [rendering.md](rendering.md), „Własna jasność nieba”).
 - Powietrze modelu atmosfery: `sky.rayleigh`, `sky.aerosols`, `sky.aerosol_height` (metry); zob. [rendering.md](rendering.md), „Niebo z atmosfery”.
 - Tablica przejścia kolorów: `post.lut PLIK` (plik `.cube`, `none` = bez tablicy; patrz [rendering.md](rendering.md), mapowanie tonów). W oknie to pole tekstowe, przyjmowane po Enterze.
 - Jedna lista ustawień (`VisitRenderSettings`) steruje plikiem i oknem. Nowe ustawienie dopisuje się tam, raz.

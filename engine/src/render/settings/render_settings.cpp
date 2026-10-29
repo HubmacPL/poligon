@@ -38,6 +38,7 @@ void VisitRenderSettings(RenderSettings& settings, RenderSettingsVisitor& visito
     visitor.Float("sky.light_intensity", environment.sky_light_intensity, 0.0f, 4.0f);
     visitor.Float("sky.brightness", environment.sky_brightness, 0.0f, 8.0f);
     visitor.ColorValue("sky.sun", environment.sky_sun);
+    visitor.Float("sky.cloud_brightness", environment.cloud_brightness, 0.0f, 8.0f);
 
     visitor.Section("culling");
     visitor.Bool("culling.occlusion", environment.occlusion_culling);
