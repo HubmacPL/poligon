@@ -16,3 +16,4 @@ poligon_add_example(time_of_day ${CMAKE_BINARY_DIR}/test_output/example_time_of_
 poligon_add_example(lights ${CMAKE_BINARY_DIR}/test_output/example_lights.png)
 poligon_add_example(occlusion_map ${CMAKE_BINARY_DIR}/test_output/example_occlusion_map.png)
 poligon_add_example(sky_brightness ${CMAKE_BINARY_DIR}/test_output/example_sky_brightness.png)
+poligon_add_example(sea_horizon ${CMAKE_BINARY_DIR}/test_output/example_sea_horizon.png)

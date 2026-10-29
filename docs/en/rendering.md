@@ -118,7 +118,7 @@ A sea seen at a grazing angle mirrored the bright sky just above the horizon alm
 - The sky mirror map now has its chain of smaller levels, made every frame it is renewed (64 x 64 down to 1 x 1).
 - Settings file: none; water's settings are `WaterMaterial`'s, given by the game's code with each `DrawWater` (the render settings file has no water lines).
 - Measured on the theHunter Classic port's sea at Whitehart Island (1600 x 900, medium; its waves 6 m, strength 0.4, roughness 0.2, under `sky.brightness 0.5`): with `far_waves_as_roughness` the water 4% under the horizon 141 -> 130 of 255 in luminance (color 128 143 158 -> 120 131 142), the sky over it unchanged at 191; the far sea a smooth grey-blue in place of sparkling noise.
-- Test: `tests/world/water_far_test.cpp`, both backends (a sea 2 m below the camera under a sky bright at the horizon and dark overhead, waves of strength 0.4: the water 2 to 6 rows under the horizon is 0.27 of the sky as far above it with the switch on, 0.56 with it off, 0.81 still; with `reflection` 0 a red sky leaves the water's pixels as they are; `far_color` turns the far water green).
+- Test: `tests/world/water_far_test.cpp`, both backends (a sea 2 m below the camera under a sky bright at the horizon and dark overhead, waves of strength 0.4: the water 2 to 6 rows under the horizon is 0.27 of the sky as far above it with the switch on, 0.56 with it off, 0.81 still; with `reflection` 0 a red sky leaves the water's pixels as they are; `far_color` turns the far water green). Example: `examples/render/sea_horizon` (a sea under the atmosphere's sky with these settings, with less Rayleigh scattering, fewer aerosols and brighter clouds).
 
 ## Light from the sky, leaves and distance
 

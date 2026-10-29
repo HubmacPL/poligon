@@ -120,7 +120,7 @@ Morze widziane pod kątem stycznym odbijało prawie w całości jasne niebo tuż
 - Mapa odbicia nieba ma teraz łańcuch mniejszych poziomów, robiony w każdej klatce, w której jest odnawiana (od 64 x 64 do 1 x 1).
 - Plik ustawień: brak; ustawienia wody to `WaterMaterial`, podawany przez kod gry przy każdym `DrawWater` (plik ustawień renderowania nie ma linii wody).
 - Zmierzone na morzu portu theHunter Classic przy Whitehart Island (1600 x 900, medium; jego fale 6 m, siła 0,4, chropowatość 0,2, przy `sky.brightness 0.5`): z `far_waves_as_roughness` woda 4% pod horyzontem 141 -> 130 z 255 jasności (kolor 128 143 158 -> 120 131 142), niebo nad nią bez zmian, 191; dalekie morze gładkie, szaroniebieskie zamiast migoczącego szumu.
-- Test: `tests/world/water_far_test.cpp`, oba backendy (morze 2 m pod kamerą, niebo jasne przy horyzoncie i ciemne w górze, fale o sile 0,4: woda 2 do 6 wierszy pod horyzontem ma 0,27 jasności nieba tak samo wysoko nad nim przy włączonym przełączniku, 0,56 przy wyłączonym, 0,81 przy spokojnej; przy `reflection` 0 czerwone niebo nie zmienia pikseli wody; `far_color` zmienia daleką wodę na zieloną).
+- Test: `tests/world/water_far_test.cpp`, oba backendy (morze 2 m pod kamerą, niebo jasne przy horyzoncie i ciemne w górze, fale o sile 0,4: woda 2 do 6 wierszy pod horyzontem ma 0,27 jasności nieba tak samo wysoko nad nim przy włączonym przełączniku, 0,56 przy wyłączonym, 0,81 przy spokojnej; przy `reflection` 0 czerwone niebo nie zmienia pikseli wody; `far_color` zmienia daleką wodę na zieloną). Przykład: `examples/render/sea_horizon` (morze pod niebem z atmosfery z tymi ustawieniami, z mniejszym rozpraszaniem Rayleigha, mniej aerozoli i jaśniejszymi chmurami).
 
 ## Światło nieba, liści i oddalenia
 
