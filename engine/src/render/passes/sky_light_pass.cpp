@@ -95,8 +95,8 @@ void Renderer::Impl::RenderSkyLightPass(FrameContext& frame) {
 // The sky mirror map: with Environment::sky_brightness the drawn sky has a sun and a
 // brightness of its own, so the sky light map (the sky as light on the scene) no longer
 // matches it. Water mirrors this map instead: the sky and its clouds lit as drawn (DrawnSky),
-// one face renewed per frame, all six on the first frame or after a frame without it. Only
-// level 0 is made: water mirrors the sky sharp.
+// one face renewed per frame, all six on the first frame or after a frame without it, then
+// its smaller levels, which far water reads as its waves blur the mirror image.
 void Renderer::Impl::RenderSkyMirrorPass(FrameContext& frame) {
     if (!frame.sky.separate || !frame.water_on) {
         return;
@@ -142,6 +142,7 @@ void Renderer::Impl::RenderSkyMirrorPass(FrameContext& frame) {
         }
         sky_mirror_ready = true;
     }
+    SDL_GenerateMipmapsForGPUTexture(frame.commands, sky_mirror);
     sky_mirror_frame = frame_index;
 }
 

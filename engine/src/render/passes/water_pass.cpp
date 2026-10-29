@@ -95,6 +95,9 @@ void Renderer::Impl::RenderWaterPass(FrameContext& frame) {
             water_uniforms.noise_shift = glm::vec4(command.noise_shift, 0.0f);
             water_uniforms.sky_mirror = glm::vec4(frame.sky.separate && impl.sky_mirror_ready ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
             water_uniforms.sky_exposure = frame.sky.exposure;
+            water_uniforms.far_color = glm::vec4(look.far_color.r, look.far_color.g, look.far_color.b, glm::clamp(look.far_color.a, 0.0f, 1.0f));
+            water_uniforms.reflection = glm::vec4(glm::clamp(look.reflection, 0.0f, 1.0f), glm::max(look.far_distance, 1.0f),
+                                                  static_cast<float>(kSkyCaptureLevels - 1), look.far_waves_as_roughness ? 1.0f : 0.0f);
             water_uniforms.screen = glm::vec4(width, height, static_cast<float>(glm::clamp(environment.water_reflection_steps, 0, 128)),
                                               environment.water_reflection_distance);
             SDL_PushGPUFragmentUniformData(commands, 1, &water_uniforms, sizeof(water_uniforms));

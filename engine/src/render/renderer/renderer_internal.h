@@ -220,6 +220,8 @@ struct WaterUniforms {
     glm::vec4 noise_shift;  // xyz: see NoiseShift (the waves stay in place as the camera moves)
     glm::vec4 sky_mirror;   // x: 1 = the sky is mirrored from the sky mirror map (Environment::sky_brightness)
     glm::vec4 sky_exposure;  // see DrawnSky::exposure
+    glm::vec4 far_color;     // rgb: WaterMaterial::far_color, a: how much it takes over in full
+    glm::vec4 reflection;    // x: WaterMaterial::reflection, y: far_distance, z: the sky mirror map's last level, w: 1 = far_waves_as_roughness
 };
 
 // One water surface to draw (Renderer::DrawWater).

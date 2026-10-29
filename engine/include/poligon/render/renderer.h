@@ -530,6 +530,19 @@ struct WaterMaterial {
     float refraction = 0.03f;
     // Water depth in meters over which the surface fades in at the shore.
     float shore_fade = 0.15f;
+    // Waves smaller than a pixel become roughness (Toksvig- or LEAN-style): far water at a
+    // grazing angle then reflects a blurred, higher and darker sky and less of it, as a real
+    // sea does, instead of mirroring the bright sky just over the horizon. Off by default:
+    // a calm lake then keeps mirroring its far shore sharply.
+    bool far_waves_as_roughness = false;
+    // Multiplies everything the water reflects (the sky, what the screen shows, the sun's
+    // highlight): 1 = as Fresnel's law gives it, 0 = no reflection at all.
+    float reflection = 1.0f;
+    // The color of deep water far away, lit as `color` is, taking over from what lies under
+    // the water and its own color from far_distance meters out, in full at twice that.
+    // far_color.a is how much it takes over in full: 0 = off.
+    Color far_color{0.0f, 0.0f, 0.0f, 0.0f};
+    float far_distance = 500.0f;
 };
 
 // A square piece of a terrain to draw: (x, z) is its corner with the smallest

@@ -2,7 +2,11 @@
 //
 // For each pixel of the surface:
 // 1. Small waves: the surface's direction is tilted by moving noise (three sizes, drifting
-//    downwind), so it ripples without any geometry.
+//    downwind), so it ripples without any geometry. With WaterMaterial::
+//    far_waves_as_roughness, waves smaller than a pixel are taken out of the direction and
+//    become roughness instead (in the way of Toksvig's and LEAN
+//    mapping): the spread of their slopes is known, so far water, whose waves no pixel can
+//    show, still reflects as a rough surface and not as a flat mirror of the horizon.
 // 2. What lies under the water: the scene image as drawn before the water, read a little
 //    off to the side where waves bend the view (refraction), and dimmed by how far light
 //    travels through the water (each color lost at its own rate per meter, red fastest),
@@ -13,7 +17,9 @@
 //    sky's own brightness (Environment::sky_brightness) the sky comes from the sky mirror
 //    map, lit and brightened as the drawn sky.
 // 4. The share of each: Fresnel's law (little reflection looking straight down, much at a
-//    grazing angle), plus the sun's highlight, shadowed like everything else.
+//    grazing angle) for the rough surface, plus the sun's highlight, shadowed like
+//    everything else. WaterMaterial::reflection scales all that is reflected, and far
+//    away the water's own color can give way to WaterMaterial::far_color.
 // 5. At the shore, where the water is only centimeters deep, the surface fades into the
 //    ground under it, so the edge is soft.
 #define LIGHTING_SHADOW_BINDING 2
@@ -69,6 +75,8 @@ cbuffer WaterUniforms : register(b1, space3) {
     float4 noise_shift;  // xyz: added to camera-relative positions for world-fixed waves
     float4 sky_mirror;   // x: 1 = the sky comes from the sky mirror map
     float4 sky_exposure; // see SkyExposureScale
+    float4 far_color;    // rgb: color of deep water far away (lit as water_color), a: how much it takes over in full
+    float4 reflect_settings;  // x: share of reflection kept, y: distance at which far_color starts, z: the sky mirror map's last level, w: 1 = small waves become roughness
 };
 
 struct FragmentInput {
@@ -107,20 +115,32 @@ float3 NoiseWithSlope(float2 p) {
     return float3(value, slope);
 }
 
-// The slope of the water surface at a place: three sizes of noise drifting downwind.
-float2 WaveSlope(float2 place) {
+// The variance of NoiseWithSlope's slope along one axis, for values spread evenly over 0..1
+// (computed numerically: 0.1487).
+static const float kNoiseSlopeVariance = 0.1487;
+
+// The slope of the water surface at a place: three sizes of noise drifting downwind, each
+// `size` / 2.3^octave wide. `footprint` is the width of water one pixel covers there: a size
+// of waves narrower than about a pixel is faded out of the slope, and the variance of its
+// slopes (per axis) is returned in `hidden_variance` instead.
+float2 WaveSlope(float2 place, float footprint, out float hidden_variance) {
     float size = max(waves.x, 0.05);
     float2 drift = wind.xy * (0.4 + wind.z) * waves.z;
     float2 slope = float2(0.0, 0.0);
     float amplitude = 1.0;
     float scale = 1.0 / size;
+    hidden_variance = 0.0;
     [unroll] for (int octave = 0; octave < 3; ++octave) {
         float2 offset = drift * (1.0 + octave * 0.6) + float2(octave * 17.0, octave * 31.0);
-        slope += NoiseWithSlope(place * scale + offset * scale).yz * amplitude * scale;
+        // Seen whole while a pixel is under a quarter of the waves' width, gone at a whole width.
+        float hidden = smoothstep(0.25, 1.0, footprint * scale);
+        float weight = amplitude * scale * size;
+        slope += NoiseWithSlope(place * scale + offset * scale).yz * weight * (1.0 - hidden);
+        hidden_variance += kNoiseSlopeVariance * weight * weight * hidden;
         amplitude *= 0.45;
         scale *= 2.3;
     }
-    return slope * size;
+    return slope;
 }
 
 float4 main(FragmentInput input) : SV_Target0 {
@@ -129,8 +149,14 @@ float4 main(FragmentInput input) : SV_Target0 {
     float2 uv = input.clip_position.xy / water_screen.xy;
 
     // 1. Waves.
-    // Waves are fixed in the world: positions here are relative to the camera.
-    float2 slope = WaveSlope(position.xz + noise_shift.xz) * waves.y * (0.5 + 0.5 * wind.z);
+    // Waves are fixed in the world: positions here are relative to the camera. A pixel's
+    // footprint is its longer side on the water (stretched along the view at a grazing angle).
+    float footprint = max(length(ddx(position.xz)), length(ddy(position.xz))) * reflect_settings.w;
+    float hidden_variance;
+    float wave_scale = waves.y * (0.5 + 0.5 * wind.z);
+    float2 slope = WaveSlope(position.xz + noise_shift.xz, footprint, hidden_variance) * wave_scale;
+    // The variance per axis of the slopes the pixel averages over (sigma squared).
+    float slope_variance = hidden_variance * wave_scale * wave_scale;
     float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
 
     // 2. Under the water. Depth 0 is the sky: treat it as very deep water.
@@ -153,15 +179,32 @@ float4 main(FragmentInput input) : SV_Target0 {
     float3 light_in_water = ambient_sky.rgb + light_color.rgb * saturate(to_light.y) * sun_visibility * 0.35;
     float scattered = 1.0 - exp(-absorption.a * path);
     float3 refracted = under * transmitted + water_color.rgb * light_in_water * scattered;
+    float distance_to_camera = length(camera_position.xyz - position);
+    float far = far_color.a * smoothstep(reflect_settings.y, 2.0 * reflect_settings.y, distance_to_camera);
+    refracted = lerp(refracted, far_color.rgb * light_in_water, far);
 
     // 3. Reflection: the sky, or what the reflected ray meets on screen.
     float3 reflected_direction = reflect(-to_camera, normal);
     reflected_direction.y = abs(reflected_direction.y);  // waves never mirror the ground under the water
-    // The sky with its clouds from the sky light map (a mirror's level); without it, the sky's colors.
-    float3 reflection = sky_radiance.y > 0.5 ? SkyRadiance(reflected_direction, 0.0)
+    // Waves too small to see: the facets that face the viewer tilt the reflection upwards,
+    // on average by twice their mean slope (0.8 sigma), and blur it like a surface of GGX
+    // roughness alpha = sqrt(2) sigma (Beckmann's slope variance is alpha^2 / 2 per axis).
+    float sigma = sqrt(slope_variance);
+    float wave_alpha = sqrt(2.0 * slope_variance);
+    if (sigma > 0.0) {
+        reflected_direction.y = max(reflected_direction.y, 1.6 * sigma);
+        reflected_direction = normalize(reflected_direction);
+    }
+    // The sky with its clouds from the sky light map (its level for that roughness, perceptual
+    // roughness being sqrt(alpha)); without it, the sky's colors.
+    float3 reflection = sky_radiance.y > 0.5 ? SkyRadiance(reflected_direction, sqrt(wave_alpha))
                                              : SkyColor(reflected_direction, sky_zenith.rgb, sky_horizon.rgb, sky_ground.rgb);
     if (sky_mirror.x > 0.5) {
-        reflection = sky_mirror_texture.SampleLevel(sky_mirror_sampler, reflected_direction, 0.0).rgb *
+        // The mirror map's smaller levels are plain averages: the level whose pixels are as
+        // wide as the reflection's spread (about 1.3 alpha, the lobe's width at half height);
+        // a pixel of level 0 spans 90 degrees / 64.
+        float mirror_level = clamp(log2(max(1.3 * wave_alpha / (1.5708 / 64.0), 1.0)), 0.0, reflect_settings.z);
+        reflection = sky_mirror_texture.SampleLevel(sky_mirror_sampler, reflected_direction, mirror_level).rgb *
                      SkyExposureScale(sky_exposure, luminance_texture.Load(int3(0, 0, 0)));
     }
     int steps = (int)water_screen.z;
@@ -197,22 +240,25 @@ float4 main(FragmentInput input) : SV_Target0 {
         }
     }
 
-    // 4. Fresnel and the sun's highlight.
+    // 4. Fresnel and the sun's highlight. Over a rough surface the facets facing the viewer
+    // see it less grazing: the cosine is taken as sqrt(n.v^2 + sigma^2).
     float n_dot_v = saturate(dot(normal, to_camera));
-    float fresnel = 0.02 + 0.98 * pow(1.0 - n_dot_v, 5.0);
-    float3 color = lerp(refracted, reflection, fresnel);
-    float roughness = max(water_color.a, 0.02);
+    float facet_n_dot_v = saturate(sqrt(n_dot_v * n_dot_v + slope_variance));
+    float fresnel = 0.02 + 0.98 * pow(1.0 - facet_n_dot_v, 5.0);
+    float3 color = refracted * (1.0 - fresnel) + reflection * fresnel * reflect_settings.x;
+    // The highlight's roughness with the hidden waves': alpha^2 = alpha_water^2 + 2 sigma^2.
+    float base_alpha = max(water_color.a, 0.02) * max(water_color.a, 0.02);
+    float roughness = sqrt(sqrt(base_alpha * base_alpha + 2.0 * slope_variance));
     float3 half_vector = normalize(to_light + to_camera);
     float n_dot_h = saturate(dot(normal, half_vector));
     float n_dot_l = saturate(dot(normal, to_light));
     float a2 = roughness * roughness * roughness * roughness;
     float denominator = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
     float distribution = a2 / (kPi * denominator * denominator);
-    color += light_color.rgb * sun_visibility * distribution * fresnel * n_dot_l * 0.25;
+    color += light_color.rgb * sun_visibility * distribution * fresnel * reflect_settings.x * n_dot_l * 0.25;
 
     // Distance fog, as on every other surface (volumetric fog is laid over later).
     if (fog.a > 0.0) {
-        float distance_to_camera = length(camera_position.xyz - position);
         color = lerp(color, fog.rgb, 1.0 - exp(-distance_to_camera * fog.a));
     }
 

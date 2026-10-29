@@ -16,6 +16,8 @@ poligon_add_render_test(vegetation_render_test)
 poligon_add_render_test(terrain_render_test)
 poligon_add_render_test(ground_cover_test)
 poligon_add_render_test(water_render_test)
+# Far water at a grazing angle: waves turned roughness, WaterMaterial::reflection and far_color.
+poligon_add_render_test(water_far_test)
 poligon_add_render_test(terrain_streaming_test)
 poligon_add_render_test(height_map_land_test ${CMAKE_BINARY_DIR}/test_output)
 
