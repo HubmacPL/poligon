@@ -305,6 +305,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     surface.metallic = 0.0;
     surface.roughness = steep_color.a;
     surface.occlusion = 1.0;
+    surface.direct_occlusion = 1.0;
     surface.normal = normal;
     surface.surface_normal = ground_normal;
     surface.world_position = input.world_position;

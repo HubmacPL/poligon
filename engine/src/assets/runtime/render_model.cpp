@@ -54,6 +54,7 @@ RenderModel UploadModel(Renderer& renderer, const Model& model) {
             material.occlusion_texture = renderer.CreateTexture(source.occlusion_texture, data_options);
         }
         material.occlusion_uv_set = source.occlusion_uv_set;
+        material.occlusion_direct = source.occlusion_direct;
         if (source.emissive_texture.width > 0) {
             material.emissive_texture = renderer.CreateTexture(source.emissive_texture);
         }

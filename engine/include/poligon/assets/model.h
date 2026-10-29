@@ -45,6 +45,10 @@ struct ModelMaterial {
     // coordinates `occlusion_uv_set` (0 or 1, see Material in renderer.h).
     Image occlusion_texture;
     int occlusion_uv_set = 0;
+    // How much of the occlusion also darkens direct light (see Material::occlusion_direct).
+    // Not read from model files (Assimp leaves glTF material extras out); set by the asset
+    // list's `occlusion_direct` or by code.
+    float occlusion_direct = 0.0f;
     // Light the surface gives off (glTF emissiveFactor, KHR_materials_emissive_strength and
     // emissiveTexture; the emissive color of other formats). Black when the file has none.
     Color emissive{0.0f, 0.0f, 0.0f, 1.0f};

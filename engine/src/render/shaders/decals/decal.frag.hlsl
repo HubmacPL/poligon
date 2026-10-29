@@ -108,6 +108,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     surface.metallic = decal_surface.x;
     surface.roughness = decal_surface.y;
     surface.occlusion = 1.0;
+    surface.direct_occlusion = 1.0;
     surface.surface_normal = normal;
     surface.normal = normal;
     if (decal_screen.z > 0.5) {

@@ -2,6 +2,9 @@
 // mesh in different brightness. A wall's checker texture repeats four times (uv, scaled by
 // uv_scale); its occlusion map, darker towards a corner, covers it once (uv1, never scaled),
 // the way game models bake shadows of a whole tree crown or building into a second set.
+// The wall is drawn twice: on the left the map darkens ambient light only (glTF), on the
+// right also the sun (Material::occlusion_direct = 1, as games that multiply a leaf's color
+// by its occlusion map).
 // In front, a row of cubes drawn in one call, each instance a little brighter.
 // Usage: example_occlusion_map OUTPUT.png
 #include <cstdio>
@@ -82,7 +85,11 @@ int main(int argc, char** argv) {
     const glm::mat4 identity(1.0f);
     renderer.DrawMesh(cube, glm::dvec3(0.0), glm::translate(identity, {0.0f, -0.5f, 0.0f}) * glm::scale(identity, {10.0f, 1.0f, 10.0f}),
                       poligon::Color{0.4f, 0.4f, 0.4f, 1.0f});
-    renderer.DrawMesh(wall, glm::dvec3(0.0), identity, plaster);
+    const glm::mat4 half_width = glm::scale(identity, {0.5f, 1.0f, 1.0f});
+    renderer.DrawMesh(wall, glm::dvec3(0.0), glm::translate(identity, {-1.1f, 0.0f, 0.0f}) * half_width, plaster);
+    poligon::Material plaster_in_sun = plaster;
+    plaster_in_sun.occlusion_direct = 1.0f;
+    renderer.DrawMesh(wall, glm::dvec3(0.0), glm::translate(identity, {1.1f, 0.0f, 0.0f}) * half_width, plaster_in_sun);
     renderer.DrawMeshInstances(cube, moss, glm::dvec3(0.0), cubes, 6);
     renderer.EndFrame();
 

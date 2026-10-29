@@ -26,11 +26,13 @@ namespace fs = std::filesystem;
 // 2: animation clips stored built, as an ozz-animation archive, instead of as keys.
 // 3: materials carry emission (a color, a strength and a fourth image).
 // 4: vertices carry a second set of texture coordinates, materials an occlusion image.
-constexpr int kCookVersion = 4;
+// 5: materials carry occlusion_direct.
+constexpr int kCookVersion = 5;
 
-// The first bytes of a cooked model file (.pmodel). Version 2 (no uv1, no occlusion image)
-// is still read: its vertices get uv1 = uv.
-inline constexpr const char* kModelFileHeader = "poligon-model 3\n";
+// The first bytes of a cooked model file (.pmodel). Older versions are still read: version
+// 3 (no occlusion_direct: 0) and version 2 (also no uv1, no occlusion image: uv1 = uv).
+inline constexpr const char* kModelFileHeader = "poligon-model 4\n";
+inline constexpr const char* kModelFileHeaderVersion3 = "poligon-model 3\n";
 inline constexpr const char* kModelFileHeaderVersion2 = "poligon-model 2\n";
 
 // Images per material in a cooked model, in this order: base color, normal map,
@@ -49,7 +51,7 @@ bool ReadImage(Reader& reader, CompressedImage& image);
 // Mesh data of a model (no textures): meshes, instances, material names and values.
 void WriteModelData(Writer& writer, const Model& model);
 
-// `version`: the model file's (2 or 3).
+// `version`: the model file's (2 to 4).
 bool ReadModelData(Reader& reader, Model& model, int version);
 
 std::uint64_t HashName(const std::string& name);

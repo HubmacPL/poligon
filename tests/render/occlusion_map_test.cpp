@@ -187,7 +187,7 @@ int main(int argc, char** argv) {
     Expect(uv1_spans, "the second texture coordinates are imported apart from the first");
 
     // --- Cooking keeps uv1, the map and its uv set ---
-    WriteText(root / "assets.txt", "poligon-assets 1\n\nmodel test/occluded\nsource occluded.gltf\n");
+    WriteText(root / "assets.txt", "poligon-assets 1\n\nmodel test/occluded\nsource occluded.gltf\nocclusion_direct 0.5\n");
     poligon::AssetList list;
     Expect(poligon::LoadAssetList((root / "assets.txt").string().c_str(), list, error), "the asset list loads");
     const poligon::CookReport report =
@@ -214,6 +214,8 @@ int main(int argc, char** argv) {
     Expect(square->render.materials[static_cast<size_t>(square->render.mesh_material_index[0])].occlusion_texture.id != 0 &&
                square->render.materials[static_cast<size_t>(square->render.mesh_material_index[0])].occlusion_uv_set == 1,
            "the cooked material keeps the occlusion map and its uv set");
+    Expect(square->render.materials[static_cast<size_t>(square->render.mesh_material_index[0])].occlusion_direct == 0.5f,
+           "the cooked material keeps the asset list's occlusion_direct");
     bool same_sets = square->model.meshes[0].vertices.size() == model.meshes[0].vertices.size();
     for (size_t i = 0; same_sets && i < model.meshes[0].vertices.size(); ++i) {
         same_sets = square->model.meshes[0].vertices[i].uv == model.meshes[0].vertices[i].uv &&

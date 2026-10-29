@@ -43,6 +43,9 @@ bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs:
     if (!LoadModelFromFile((source_folder / entry.source).string().c_str(), model, error)) {
         return false;
     }
+    for (ModelMaterial& material : model.materials) {
+        material.occlusion_direct = entry.occlusion_direct;
+    }
     Writer writer;
     const std::string header = kModelFileHeader;
     writer.data.insert(writer.data.end(), header.begin(), header.end());
@@ -227,6 +230,11 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
             entry.lods.push_back(value);
         } else if (key == "impostor" && !is_texture) {
             entry.impostor = value;
+        } else if (key == "occlusion_direct" && !is_texture) {
+            entry.occlusion_direct = std::strtof(value.c_str(), &end);
+            if (*end != '\0' || entry.occlusion_direct < 0.0f || entry.occlusion_direct > 1.0f) {
+                return fail("\"occlusion_direct\" needs a number from 0 to 1");
+            }
         } else {
             return fail("unknown setting \"" + key + "\" for a " + (is_texture ? "texture" : "model"));
         }

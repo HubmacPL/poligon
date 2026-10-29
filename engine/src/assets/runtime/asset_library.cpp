@@ -50,11 +50,15 @@ std::uint64_t CountMeshBytes(const Model& model) {
 
 // Unpacks one cooked model file's bytes; touches nothing shared, so it runs on loading threads.
 bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes, ParsedModel& parsed, std::string& error) {
-    // Both headers have the same length.
+    // All headers have the same length.
     const std::string header = kModelFileHeader;
+    const std::string header_version3 = kModelFileHeaderVersion3;
     const std::string header_version2 = kModelFileHeaderVersion2;
     int version = 0;
     if (bytes.size() >= header.size() && std::memcmp(bytes.data(), header.data(), header.size()) == 0) {
+        version = 4;
+    } else if (bytes.size() >= header_version3.size() &&
+               std::memcmp(bytes.data(), header_version3.data(), header_version3.size()) == 0) {
         version = 3;
     } else if (bytes.size() >= header_version2.size() &&
                std::memcmp(bytes.data(), header_version2.data(), header_version2.size()) == 0) {

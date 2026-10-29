@@ -65,7 +65,7 @@ SamplerState occlusion_sampler : register(s10, space2);
 cbuffer MaterialUniforms : register(b1, space3) {
     float4 material_factors;  // x: metallic, y: roughness, z: alpha cutoff, w: the frame's noise offset
     float4 material_flags;    // x: has normal map, y: has ORM texture, z: ORM red is occlusion, w: thin foliage (1; 2: back faces keep the normal)
-    float4 material_shading;  // x: how far the normal turns towards straight up, y: has occlusion texture, z: it reads uv1
+    float4 material_shading;  // x: how far the normal turns towards straight up, y: has occlusion texture, z: it reads uv1, w: share of the occlusion on direct light
     float4 material_emissive; // rgb: emitted light, w: 1 = multiplied by the emissive texture
 };
 
@@ -193,6 +193,7 @@ float4 main(FragmentInput input) : SV_Target0 {
         float2 occlusion_uv = material_shading.z > 0.5 ? input.uv1 : input.uv;
         surface.occlusion *= occlusion_texture.Sample(occlusion_sampler, occlusion_uv).r;
     }
+    surface.direct_occlusion = lerp(1.0, surface.occlusion, material_shading.w);
 
     // The back side of a double-sided surface is lit as if its normal pointed the other way,
     // unless the material keeps it (grass blades with normals pointing up).

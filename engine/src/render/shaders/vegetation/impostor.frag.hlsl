@@ -29,6 +29,7 @@
 
 cbuffer ImpostorMaterial : register(b1, space3) {
     float4 impostor_material;  // x: alpha cutoff, y: roughness, z: the frame's noise offset, w: 1 = the normal's alpha is occlusion
+    float4 impostor_shading;   // x: share of the occlusion on direct light (InstanceOptions::occlusion_direct)
 };
 
 struct FragmentInput {
@@ -65,6 +66,7 @@ float4 main(FragmentInput input) : SV_Target0 {
     surface.metallic = 0.0;
     surface.roughness = impostor_material.y;
     surface.occlusion = impostor_material.w > 0.5 ? texel.occlusion : 1.0;
+    surface.direct_occlusion = lerp(1.0, surface.occlusion, impostor_shading.x);
     surface.normal = normal;
     surface.surface_normal = normal;
     surface.world_position = input.world_position;

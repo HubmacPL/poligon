@@ -604,6 +604,12 @@ struct Material {
     // as is). Multiplies the occlusion from orm_texture. Create it with is_color = false.
     TextureHandle occlusion_texture;
     int occlusion_uv_set = 0;
+    // How much of that occlusion (orm_texture red and occlusion_texture together) also darkens
+    // direct light, the sun's and point and spot lights', not only ambient light: 0 = none
+    // (glTF), 1 = all, as games that multiply the base color by an occlusion map before all
+    // lighting (the inside of a tree crown stays dark where the sun reaches it). Screen-space
+    // ambient occlusion never touches direct light.
+    float occlusion_direct = 0.0f;
 
     // Light the surface gives off itself (lamps, embers, screens, eyes in a flashlight's
     // beam are not this: they reflect). Added after lighting and before fog, so it shows in
@@ -699,6 +705,9 @@ struct InstanceOptions {
     // Which shadow cascades the instances are drawn into: bit 0 = nearest cascade ... bit 3
     // = farthest. 0 = they cast no shadow. Lets distant cascades use simpler meshes.
     std::uint8_t shadow_cascades = 0x0F;
+    // DrawImpostorInstances only: Material::occlusion_direct for the occlusion baked into the
+    // impostor (meshes take it from their material).
+    float occlusion_direct = 0.0f;
 };
 // Instances (DrawMeshInstances, DrawImpostorInstances, Vegetation) carry a brightness that
 // multiplies their color: 1 = as the material says. It lives in transform[0][3], unused by

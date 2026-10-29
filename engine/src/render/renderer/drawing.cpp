@@ -312,6 +312,7 @@ void Renderer::Impl::DrawImpostorBatch(SDL_GPUCommandBuffer* commands, SDL_GPURe
     ImpostorMaterial material;
     material.material =
         glm::vec4(kImpostorAlphaCutoff, kImpostorRoughness, temporal_noise_offset, impostor.has_occlusion ? 1.0f : 0.0f);
+    material.shading = glm::vec4(glm::clamp(batch.options.occlusion_direct, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
 
     SDL_GPUTextureSamplerBinding bindings[8]{};
     bindings[0].texture = textures[impostor.color.id - 1];
@@ -453,7 +454,7 @@ MaterialUniforms Renderer::Impl::MakeMaterialUniforms(const Material& material, 
                                material.occlusion_in_orm ? 1.0f : 0.0f,
                                material.double_sided ? (material.back_faces_keep_normal ? 2.0f : 1.0f) : 0.0f);
     uniforms.shading = glm::vec4(glm::clamp(material.normal_up, 0.0f, 1.0f), material.occlusion_texture.id != 0 ? 1.0f : 0.0f,
-                                material.occlusion_uv_set == 1 ? 1.0f : 0.0f, 0.0f);
+                                material.occlusion_uv_set == 1 ? 1.0f : 0.0f, glm::clamp(material.occlusion_direct, 0.0f, 1.0f));
     const float strength = glm::max(material.emissive_strength, 0.0f);
     uniforms.emissive = glm::vec4(glm::max(glm::vec3(material.emissive.r, material.emissive.g, material.emissive.b), 0.0f) * strength,
                                   material.emissive_texture.id != 0 ? 1.0f : 0.0f);

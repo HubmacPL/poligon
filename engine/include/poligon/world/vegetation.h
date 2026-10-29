@@ -44,6 +44,9 @@ struct VegetationLevel {
     // shadows; a species whose shadow level would be an impostor uses its last mesh level
     // for shadows instead.
     ImpostorHandle impostor;
+    // For an impostor level: how much of the occlusion baked into it also darkens direct
+    // light (Material::occlusion_direct; MakePlantKind gives the largest of the model's).
+    float occlusion_direct = 0.0f;
     // This level is used up to this distance from the camera (meters). Levels are listed
     // nearest first; beyond the last level's distance the plant is not drawn at all.
     float max_distance = 0.0f;

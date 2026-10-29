@@ -52,6 +52,10 @@ struct PlantSettings {
     // them far too dark).
     float normal_up = 0.0f;
     bool casts_ambient_occlusion = true;
+    // Given to all the model's materials when larger than theirs: see
+    // Material::occlusion_direct (1 for leaves whose occlusion map darkens the inside of the
+    // crown in sunlight too). Impostors take the largest of the materials'.
+    float occlusion_direct = 0.0f;
     PlantCollider collider = PlantCollider::None;
     // For PlantCollider::Trunk: the trunk's radius before scaling, meters.
     float trunk_radius = 0.3f;

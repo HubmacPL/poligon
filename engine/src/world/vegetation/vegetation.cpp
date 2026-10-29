@@ -391,7 +391,10 @@ void Vegetation::Draw(Renderer& renderer, const Camera& camera) {
             return;
         }
         if (level.impostor.id != 0) {
-            renderer.DrawImpostorInstances(level.impostor, origin, transforms.data(), static_cast<int>(transforms.size()), options);
+            InstanceOptions impostor_options = options;
+            impostor_options.occlusion_direct = level.occlusion_direct;
+            renderer.DrawImpostorInstances(level.impostor, origin, transforms.data(), static_cast<int>(transforms.size()),
+                                           impostor_options);
             ++impl.stats.batches;
             return;
         }

@@ -164,6 +164,9 @@ struct Surface {
     float roughness;
     // Ambient occlusion from the material: 1 = open, 0 = fully shielded from ambient light.
     float occlusion;
+    // What multiplies direct light (sun, point and spot lights): 1, or part of the material's
+    // occlusion (Material::occlusion_direct).
+    float direct_occlusion;
     // Direction the surface faces for lighting (with the normal map applied) ...
     float3 normal;
     // ... and without it, for placing shadow lookups.
@@ -434,7 +437,7 @@ float3 ShadeSurface(Surface surface) {
     // --- Sun ---
     if (dot(light_color.rgb, light_color.rgb) > 0.0) {
         float visibility = SunVisibility(surface.world_position, surface.surface_normal) * CloudShadow(surface.world_position);
-        float3 sun = light_color.rgb * visibility;
+        float3 sun = light_color.rgb * visibility * surface.direct_occlusion;
 
         color += SurfaceReflection(normal, to_camera, to_light, diffuse_color, specular_color, roughness, n_dot_v) * sun;
 
@@ -451,7 +454,8 @@ float3 ShadeSurface(Surface surface) {
 
     // --- Point and spot lights listed for this pixel's tile ---
     color += LocalLightsOnSurface(surface.pixel, surface.world_position, surface.surface_normal, normal, to_camera, diffuse_color,
-                                  specular_color, roughness, n_dot_v);
+                                  specular_color, roughness, n_dot_v) *
+             surface.direct_occlusion;
 
     // --- Ambient light: from the sky above and the ground below ---
     // Hills and tree crowns around a place hide part of the sky (large-scale occlusion): the

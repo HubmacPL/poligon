@@ -52,6 +52,7 @@ void WriteModelData(Writer& writer, const Model& model) {
         writer.Raw(static_cast<std::uint8_t>(material.occlusion_uv_set));
         writer.Raw(material.emissive);
         writer.Raw(material.emissive_strength);
+        writer.Raw(material.occlusion_direct);
     }
     writer.Raw(static_cast<std::uint32_t>(model.meshes.size()));
     for (const ModelMesh& mesh : model.meshes) {
@@ -119,7 +120,7 @@ bool ReadModelData(Reader& reader, Model& model, int version) {
         if (!reader.String(material.name) || !reader.Raw(material.base_color) || !reader.Raw(material.alpha_cutoff) ||
             !reader.Raw(double_sided) || !reader.Raw(material.metallic) || !reader.Raw(material.roughness) ||
             !reader.Raw(occlusion_in_orm) || (version >= 3 && !reader.Raw(occlusion_uv_set)) || !reader.Raw(material.emissive) ||
-            !reader.Raw(material.emissive_strength)) {
+            !reader.Raw(material.emissive_strength) || (version >= 4 && !reader.Raw(material.occlusion_direct))) {
             return false;
         }
         material.double_sided = double_sided != 0;

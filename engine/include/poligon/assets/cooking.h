@@ -49,6 +49,8 @@ struct AssetEntry {
     std::string impostor;
     // Largest size of the model's textures (0 = keep).
     int texture_max_size = 0;
+    // Given to all the model's materials (ModelMaterial::occlusion_direct), 0 to 1.
+    float occlusion_direct = 0.0f;
     // The line in the list file where the asset starts, for error messages.
     int line = 0;
 };

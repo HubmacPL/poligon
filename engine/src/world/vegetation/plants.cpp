@@ -21,6 +21,7 @@ std::vector<Material> WindyMaterials(const LoadedModel& model, const PlantSettin
         material.wind_flutter = material.alpha_cutoff > 0.0f ? settings.wind_flutter : 0.0f;
         material.normal_up = std::max(material.normal_up, settings.normal_up);
         material.casts_ambient_occlusion = material.casts_ambient_occlusion && settings.casts_ambient_occlusion;
+        material.occlusion_direct = std::max(material.occlusion_direct, settings.occlusion_direct);
     }
     return materials;
 }
@@ -137,6 +138,9 @@ PlantKind MakePlantKind(const LoadedModel& loaded, const PlantSettings& settings
         if (loaded.impostor.id != 0 && distances.size() > wanted_mesh_levels) {
             VegetationLevel far;
             far.impostor = loaded.impostor;
+            for (const Material& material : materials) {
+                far.occlusion_direct = std::max(far.occlusion_direct, material.occlusion_direct);
+            }
             far.max_distance = distance_at(wanted_mesh_levels);
             levels.push_back(far);
         } else if (settings.distance_without_impostor > 0.0f) {

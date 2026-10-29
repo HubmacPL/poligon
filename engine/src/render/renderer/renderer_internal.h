@@ -149,7 +149,7 @@ struct CloudUniforms {
 struct MaterialUniforms {
     glm::vec4 factors;
     glm::vec4 flags;
-    glm::vec4 shading;  // x: Material::normal_up, y: has occlusion texture, z: occlusion reads uv1.
+    glm::vec4 shading;  // x: Material::normal_up, y: has occlusion texture, z: occlusion reads uv1, w: Material::occlusion_direct.
     glm::vec4 emissive;  // rgb: emitted light (Material::emissive times its strength), w: 1 = has an emissive texture
 };
 
@@ -170,6 +170,7 @@ struct ImpostorUniforms {
 
 struct ImpostorMaterial {
     glm::vec4 material;
+    glm::vec4 shading;  // x: InstanceOptions::occlusion_direct
 };
 
 struct SkyUniforms {
@@ -613,7 +614,8 @@ inline bool SameFragmentBindings(const Material& a, const Material& b) {
            a.back_faces_keep_normal == b.back_faces_keep_normal && a.normal_up == b.normal_up &&
            a.emissive_texture.id == b.emissive_texture.id && a.emissive.r == b.emissive.r && a.emissive.g == b.emissive.g &&
            a.emissive.b == b.emissive.b && a.emissive_strength == b.emissive_strength &&
-           a.occlusion_texture.id == b.occlusion_texture.id && a.occlusion_uv_set == b.occlusion_uv_set;
+           a.occlusion_texture.id == b.occlusion_texture.id && a.occlusion_uv_set == b.occlusion_uv_set &&
+           a.occlusion_direct == b.occlusion_direct;
 }
 
 // A plane as (normal, distance): points with dot(normal, p) + distance >= 0 are inside.
