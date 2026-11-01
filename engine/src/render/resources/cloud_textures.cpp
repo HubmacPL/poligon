@@ -40,9 +40,13 @@ void Renderer::Impl::CreateCloudTextures() {
     if (cloud_shape != nullptr) {
         return;
     }
-    cloud_shape = CreateVolume(64, MakeCloudShapeNoise(64, 1u));
-    cloud_detail = CreateVolume(32, MakeCloudDetailNoise(32, 2u));
-    const std::vector<std::uint8_t> weather = MakeCloudWeatherMap(256, 3u);
+    // Always the same bytes, and seconds of work in a debug build: made once per process however
+    // many renderers it creates.
+    static const std::vector<std::uint8_t> shape = MakeCloudShapeNoise(64, 1u);
+    static const std::vector<std::uint8_t> detail = MakeCloudDetailNoise(32, 2u);
+    static const std::vector<std::uint8_t> weather = MakeCloudWeatherMap(256, 3u);
+    cloud_shape = CreateVolume(64, shape);
+    cloud_detail = CreateVolume(32, detail);
     SDL_GPUTextureCreateInfo info{};
     info.type = SDL_GPU_TEXTURETYPE_2D;
     info.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;

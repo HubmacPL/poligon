@@ -1,9 +1,12 @@
 // Checks that drawing frame after frame does not make the program's memory grow: a headless
-// renderer draws 3 000 instances, particles, decals and text for 1200 frames in the high
-// preset at 1920 x 1080 (clouds, volumetric fog, ambient occlusion, temporal anti-aliasing,
-// sky light), which keeps the graphics card busier than the processor, and the process holds at most 50 MB more after frame 1200 than
-// after frame 300. Without a window nothing waits for the graphics card (no swapchain), so
-// the renderer itself must keep the frames in flight few.
+// renderer draws 3 000 instances, particles, decals and text in the ultra preset at 3840 x 2160
+// (clouds, volumetric fog, ambient occlusion, temporal anti-aliasing, sky light), which keeps the
+// graphics card busier than the processor. After a warm-up of 100 frames the process may hold at
+// most 0.055 MB more per frame over 300 frames. Without a window nothing waits for the graphics
+// card (no swapchain), so the renderer itself must keep the frames in flight few.
+// The picture size is what makes frames pile up, so it stays; the memory has been flat from frame
+// 50 to 1200 (under AddressSanitizer from frame 400, 6 MB in all, within the limit), and the leak this test found
+// was 0.78 to 1.77 MB per frame, which shows in 300 frames as well as in 900.
 // Usage: frame_memory_test d3d12|vulkan
 #include <cstdio>
 #include <cstring>
@@ -35,9 +38,9 @@ int main(int argc, char** argv) {
     config.height = 2160;
     config.headless = true;
     config.backend = backend;
-    // The high preset, as forest_scene runs it: the card has far more to do than the processor.
-    const poligon::GraphicsQuality high = poligon::GetGraphicsPreset(poligon::GraphicsPreset::Ultra);
-    poligon::ApplyGraphicsQuality(high, config);
+    // The ultra preset: the card has far more to do than the processor.
+    const poligon::GraphicsQuality ultra = poligon::GetGraphicsPreset(poligon::GraphicsPreset::Ultra);
+    poligon::ApplyGraphicsQuality(ultra, config);
     poligon::Renderer renderer(config);
     renderer.PrepareClouds();
     const poligon::MeshHandle cube = renderer.CreateCubeMesh();
@@ -76,7 +79,10 @@ int main(int argc, char** argv) {
     post.temporal_aa = true;
     post.bloom = true;
     post.auto_exposure = true;
-    poligon::ApplyGraphicsQuality(high, environment, post);
+    poligon::ApplyGraphicsQuality(ultra, environment, post);
+    // Occlusion culling waits for the depth of earlier frames, which would hide a renderer that
+    // no longer limits its frames in flight (with it on, this test passes without that limit).
+    environment.occlusion_culling = false;
     renderer.SetPostSettings(post);
 
     // A trample map that changes every frame, as a walking player's does: copied to the card
@@ -84,9 +90,12 @@ int main(int argc, char** argv) {
     poligon::TrampleMap trample(64.0f, 256);
     renderer.SetTrampleMap(&trample);
 
-    std::uint64_t at_300 = 0;
-    std::uint64_t at_1200 = 0;
-    for (int frame = 1; frame <= 1200; ++frame) {
+    constexpr int kWarmUpFrames = 100;
+    constexpr int kMeasuredFrames = 300;
+    constexpr double kLimitPerFrame = 50.0 / 900.0;  // MB
+    std::uint64_t after_warm_up = 0;
+    std::uint64_t at_end = 0;
+    for (int frame = 1; frame <= kWarmUpFrames + kMeasuredFrames; ++frame) {
         trample.Trample({static_cast<double>(frame % 50), 0.0}, 1.0f, 0.1f);
         renderer.BeginFrame(camera, sun, environment);
         renderer.DrawMesh(plane, poligon::Transform(glm::dvec3(0.0), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(400.0f)), grey);
@@ -95,16 +104,15 @@ int main(int argc, char** argv) {
         renderer.DrawDecal(poligon::Transform(glm::dvec3(0.0, 0.0, -5.0), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(4.0f)), mark);
         renderer.DrawText(renderer.GetBuiltinFont(), "frame memory", {10.0f, 10.0f}, 12.0f, poligon::Color{1.0f, 1.0f, 1.0f, 1.0f});
         renderer.EndFrame();
-        if (frame == 300) {
-            at_300 = poligon::GetProcessMemoryBytes();
-        }
-        if (frame == 1200) {
-            at_1200 = poligon::GetProcessMemoryBytes();
+        if (frame == kWarmUpFrames) {
+            after_warm_up = poligon::GetProcessMemoryBytes();
         }
     }
-    const double growth = (static_cast<double>(at_1200) - static_cast<double>(at_300)) / 1048576.0;
-    std::printf("  process memory: %.1f MB after frame 300, %.1f MB after frame 1200 (%.3f MB per frame)\n",
-                static_cast<double>(at_300) / 1048576.0, static_cast<double>(at_1200) / 1048576.0, growth / 900.0);
-    Expect(at_300 > 0 && growth <= 50.0, "900 more frames make the process hold at most 50 MB more");
+    at_end = poligon::GetProcessMemoryBytes();
+    const double growth = (static_cast<double>(at_end) - static_cast<double>(after_warm_up)) / 1048576.0;
+    std::printf("  process memory: %.1f MB after frame %d, %.1f MB after frame %d (%.3f MB per frame)\n",
+                static_cast<double>(after_warm_up) / 1048576.0, kWarmUpFrames, static_cast<double>(at_end) / 1048576.0,
+                kWarmUpFrames + kMeasuredFrames, growth / kMeasuredFrames);
+    Expect(after_warm_up > 0 && growth <= kLimitPerFrame * kMeasuredFrames, "more frames do not make the process hold more memory");
     return test::ExitCode();
 }
