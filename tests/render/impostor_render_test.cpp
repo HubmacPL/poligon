@@ -115,7 +115,8 @@ int main(int argc, char** argv) {
     Expect(top_normal[1] >= 250, "its normal picture says the surface faces up");
 
     // Saving and loading gives the same impostor.
-    const std::string path = (std::filesystem::temp_directory_path() / "poligon_impostor_test.impostor").string();
+    // A file per backend: the two runs of this test may be at work at the same time.
+    const std::string path = (std::filesystem::temp_directory_path() / (std::string("poligon_impostor_test_") + argv[1] + ".impostor")).string();
     poligon::Impostor loaded;
     std::string error;
     Expect(poligon::SaveImpostor(path.c_str(), impostor), "the impostor can be saved");

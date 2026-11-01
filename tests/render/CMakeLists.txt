@@ -12,6 +12,12 @@ poligon_add_render_test(overlay_render_test)
 poligon_add_render_test(decal_render_test)
 poligon_add_render_test(particle_render_test)
 poligon_add_render_test(frame_memory_test)
+# One run takes 1.1 GB of the card, which also shows the desktop: two together with other tests
+# fill 4 GB, and then Windows moves the card's memory out and back, tests take minutes instead of
+# seconds and the computer stops answering (measured with ctest -j 12).
+foreach(backend d3d12 vulkan)
+  set_tests_properties(frame_memory_test_${backend} PROPERTIES RUN_SERIAL TRUE)
+endforeach()
 if(POLIGON_ASAN)
   # AddressSanitizer keeps freed memory aside (its quarantine, 256 MB by default) to catch use
   # after free, which looks like growth to this test; a small quarantine leaves only real growth.
