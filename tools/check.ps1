@@ -13,11 +13,27 @@ $root = Split-Path -Parent $PSScriptRoot
 # Presets that only compile (static analysis has nothing to run).
 $buildOnly = @('analyze')
 
+# Time of every step, printed at the end, also after a failure.
+$stepTimes = New-Object System.Collections.ArrayList
+$checkTimer = [System.Diagnostics.Stopwatch]::StartNew()
+
+function Write-Timings {
+    Write-Host "== step times"
+    foreach ($step in $stepTimes) {
+        Write-Host ("{0,8:N1} s  {1}" -f $step.Seconds, $step.Title)
+    }
+    Write-Host ("{0,8:N1} s  total" -f $checkTimer.Elapsed.TotalSeconds)
+}
+
 function Invoke-Step([string]$title, [scriptblock]$command) {
     Write-Host "== $title"
+    $timer = [System.Diagnostics.Stopwatch]::StartNew()
     & $command
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "FAILED: $title (exit code $LASTEXITCODE)"
+    $exitCode = $LASTEXITCODE
+    [void]$stepTimes.Add([PSCustomObject]@{ Title = $title; Seconds = $timer.Elapsed.TotalSeconds })
+    if ($exitCode -ne 0) {
+        Write-Host "FAILED: $title (exit code $exitCode)"
+        Write-Timings
         exit 1
     }
 }
@@ -37,5 +53,6 @@ finally {
     Pop-Location
 }
 
+Write-Timings
 Write-Host "CHECK PASSED: $($Presets -join ', ')"
 exit 0
