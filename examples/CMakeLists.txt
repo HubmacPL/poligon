@@ -10,11 +10,8 @@ endfunction()
 
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/test_output)
 
-add_subdirectory(core)
-add_subdirectory(ecs)
-add_subdirectory(render)
-add_subdirectory(animation)
-add_subdirectory(physics)
-add_subdirectory(assets)
-add_subdirectory(world)
-add_subdirectory(debug)
+# Each area's examples carry its name as a label, as tests do.
+foreach(area core ecs render animation physics assets world debug)
+  add_subdirectory(${area})
+  set_property(DIRECTORY ${area} PROPERTY LABELS ${area})
+endforeach()

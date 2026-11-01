@@ -35,6 +35,8 @@ In `game/CMakeLists.txt`:
 - `toy_replay_frame_matches`: the requirement with tolerance.
 - `toy_replay_difference_is_detected`: a run with a recording whose second jump is one tick later must be found different, and the tool must name tick 151. This proves that the test can see a difference and locates it correctly.
 
+Tests run in parallel ([building.md](building.md)): the three runs may overlap, each writes its own files, and the comparisons wait for them through CTest's fixtures.
+
 Related: `tests/ecs/ecs_order_probe.cpp` (flecs repeatability), `game/tests/toy_world_test.cpp` (two worlds in one process), `tests/physics/physics_test.cpp` (the physics world alone).
 
 Far from the origin: world positions are double (see [rendering.md](rendering.md) and [physics.md](physics.md)), so a scene moved far away plays out as near the origin, only moved. `toy_world_test` moves the toy's scene by (20000, 50, -16000) and requires the same places plus the shift after 300 ticks, to 1e-6 m; `physics_test` does the same for a crate and a walking character 16 km away. This is a check of precision, not a promise of bit identity: a moved scene gives slightly different bits (measured: 1e-11 m).

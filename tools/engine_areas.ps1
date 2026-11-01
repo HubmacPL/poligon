@@ -1,0 +1,13 @@
+# The engine's layers, shared by check_layers.ps1 and check.ps1 -Quick.
+
+# Area -> the areas its files may include (itself included).
+$allowed = @{
+    'core'      = @('core')
+    'ecs'       = @('core', 'ecs')
+    'render'    = @('core', 'render')
+    'animation' = @('core', 'animation')
+    'physics'   = @('core', 'physics')
+    'assets'    = @('core', 'render', 'animation', 'assets')
+    'world'     = @('core', 'render', 'animation', 'assets', 'physics', 'world')
+    'debug'     = @('core', 'render', 'ecs', 'debug')
+}

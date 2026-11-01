@@ -35,6 +35,8 @@ W `game/CMakeLists.txt`:
 - `toy_replay_frame_matches`: wymóg z tolerancją.
 - `toy_replay_difference_is_detected`: przebieg z nagraniem, w którym drugi skok jest o jeden tick później, musi zostać uznany za inny, a narzędzie musi wskazać tick 151. To dowód, że test widzi różnicę i dobrze ją lokalizuje.
 
+Testy idą równolegle ([building.md](building.md)): trzy przebiegi mogą się nakładać, każdy pisze własne pliki, a porównania czekają na nie przez fixtures CTest.
+
 Powiązane: `tests/ecs/ecs_order_probe.cpp` (powtarzalność flecs), `game/tests/toy_world_test.cpp` (dwa światy w jednym procesie), `tests/physics/physics_test.cpp` (sam świat fizyki).
 
 Daleko od początku układu: pozycje w świecie są w double (patrz [rendering.md](rendering.md) i [physics.md](physics.md)), więc scena przesunięta daleko przebiega tak samo jak blisko początku, tylko przesunięta. `toy_world_test` przesuwa scenę gry-zabawki o (20000, 50, -16000) i wymaga po 300 tickach tych samych miejsc plus przesunięcie, z dokładnością 1e-6 m; `physics_test` robi to samo dla skrzyni i idącej postaci 16 km dalej. To sprawdzenie precyzji, nie obietnica identyczności co do bitu: przesunięta scena daje nieco inne bity (zmierzone: 1e-11 m).

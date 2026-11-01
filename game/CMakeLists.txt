@@ -1,3 +1,6 @@
+# Every test here carries the label game (ctest -L game, tools/check.ps1 -Quick).
+set_property(DIRECTORY PROPERTY LABELS game)
+
 # The simulation is a library so that tests can run it without a renderer.
 add_library(toy_world STATIC
   src/toy_world.cpp

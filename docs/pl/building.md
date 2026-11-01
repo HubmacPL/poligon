@@ -6,9 +6,59 @@
 powershell -ExecutionPolicy Bypass -File tools\check.ps1
 ```
 
-Konfiguruje, buduje i testuje wszystkie konfiguracje. Kod wyjścia 0 i ostatnia linia `CHECK PASSED` oznaczają sukces. Przy pierwszym błędzie skrypt kończy się kodem 1 i linią `FAILED: <krok>`.
+Konfiguruje, buduje i testuje wszystkie konfiguracje, a na końcu wypisuje czas każdego kroku. Kod wyjścia 0 i ostatnia linia `CHECK PASSED` oznaczają sukces. Przy pierwszym błędzie skrypt wypisuje czasy, kończy się kodem 1 i linią `FAILED: <krok>`. To ten check musi przejść przed każdym commitem.
 
 Jedna konfiguracja: `tools\check.ps1 -Presets dev`.
+
+## Szybki check w trakcie pracy
+
+```
+powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Quick
+```
+
+Tylko konfiguracja dev: sprawdzenie warstw, konfiguracja, budowanie i testy tego, czego może dotknąć `git diff` względem `HEAD` (oraz nowe pliki). Bez `asan` i `analyze`. Kończy się linią `CHECK QUICK PASSED` i przypomnieniem o pełnym checku, nigdy linią `CHECK PASSED`.
+
+| Zmiana | Uruchamiane testy |
+|---|---|
+| `engine/src/<obszar>/` | ten obszar, obszary, które mogą go używać (tabela w Układzie silnika), i gra-zabawka: `render` uruchamia też `assets`, `world`, `debug`, `game`; `core` uruchamia wszystko |
+| shader w `engine/src/render/shaders/<grupa>/` | jak `render` |
+| `engine/include/`, `engine/src/render/shaders/common/` | wszystkie testy dev |
+| `tests/<obszar>/`, `examples/<obszar>/` | ten obszar |
+| `game/` | `game` |
+| `docs/`, `*.md` | żadne |
+| cokolwiek innego (`cmake/`, `tools/`, `tests/test_support.h`, presety...) | wszystkie testy dev |
+
+Ręcznie: `-Area render,physics` uruchamia to, co zmiana w tych obszarach (`-Area all` wszystkie testy dev; obszary to `core`, `ecs`, `render`, `animation`, `physics`, `assets`, `world`, `debug`, `game`), `-Filter sky_` testy o pasujących nazwach (`ctest -R`). Tabela obszarów jest w `tools/engine_areas.ps1`, z którego korzysta też `check_layers.ps1`. Testy niosą swój obszar jako etykietę CTest: `ctest --preset dev -L render`. Test zrobiony przez `poligon_add_render_test` niesie też `render`, gdziekolwiek leży.
+
+## Testy równolegle
+
+Presety testów `dev` i `asan` uruchamiają po 6 testów naraz (`"execution": { "jobs": 6 }` w `CMakePresets.json`). Pomiar na komputerze z GTX 980 (6 rdzeni, 12 procesorów logicznych, 16 GB), z pulpitem na tej samej karcie, który zajmuje z niej około 1 GB:
+
+| Zadania | dev | asan | Szczyt karty |
+|---|---|---|---|
+| 1 | 454 s | 743 s | |
+| 4 | 99 s | 182 s | 2,2 GB |
+| 6 | 84 s | 149 s | 2,3 GB |
+| 8 | 77 s | nie mierzono | 2,2 GB |
+
+Ogranicza pamięć karty, nie procesor. Zanim `frame_memory_test` zaczął iść sam, 6 i 8 zadań wypełniało 4 GB: Windows przerzuca wtedy pamięć karty tam i z powrotem, test trwający 3 s zajmuje 200 s, a przy 12 zadaniach komputer przestał odpowiadać i trzeba go było zresetować. Test zajmuje 130 do 350 MB karty, więc 6 naraz zostawia zapas dla pulpitu. Nie podnoś tej liczby bez patrzenia na `nvidia-smi` w trakcie przebiegu.
+
+Co sprawia, że testy sobie nie przeszkadzają:
+
+- `frame_memory_test_*`: `RUN_SERIAL`. Jedno uruchomienie zajmuje 1,1 GB karty.
+- Pliki: każdy test pisze własne. Test renderujący ma backend w nazwach plików, bo oba jego uruchomienia mogą pracować naraz (`sky_brightness_<nazwa>_d3d12.png`, folder `assets_test_vulkan`).
+- Sekwencje czytające pliki innego testu są związane przez `FIXTURES_SETUP` i `FIXTURES_REQUIRED`: powtórki i klatki gry-zabawki, `model_test` i `model_viewer_draws_*`, `far_from_origin_*`. CTest uruchamia wtedy przygotowanie także, gdy filtr wybierze tylko czytającego.
+- Czas: żaden test nie ma górnej granicy czasu (`game_loop_test` sprawdza tylko, że czas rzeczywisty nie biegnie szybciej od zegara), a `frame_memory_test` mierzy własny proces.
+
+Nowy test, który nie może nakładać się z innym: wspólny plik lub folder dostaje `RESOURCE_LOCK <nazwa>` na wszystkich testach, które go używają, test potrzebujący całego zasobu komputera (większości karty, dokładnego pomiaru) `RUN_SERIAL`, a test czytający to, co napisał inny, `FIXTURES_REQUIRED`. Testu, który czasem zawodzi, nie naprawiaj powtarzaniem ani poszerzaniem progu: znajdź, co współdzieli.
+
+## Tanie testy
+
+- Patrz na czas nowego testu (`Test time` w wyjściu ctest). Ponad około 5 s w budowie Debug wymaga powodu.
+- Używaj jednego `Renderer`, gdy test nie potrzebuje świeżego: utworzenie kosztuje 0,2 s w Debug.
+- To, co powstaje raz na proces, kosztuje swoje sekundy tylko raz: szum chmur (3,7 s w Debug) i każdy zestaw tablic atmosfery (3,7 s), więc każde nowe ustawienie powietrza w teście warto policzyć.
+- Obrazy tak małe, jak pozwala sprawdzenie: 256 x 256 wystarcza prawie każdemu testowi pikseli i trzyma test poniżej 350 MB karty.
+- Zanim coś skrócisz, znajdź, gdzie idzie czas: zmierz, nie zgaduj.
 
 ## Konfiguracje (CMakePresets.json)
 
@@ -183,12 +233,12 @@ Silnik to zestaw bibliotek statycznych, po jednej na obszar. Każdy obszar ma na
 
 - Strona narzędzi (`poligon_animation_build`, `poligon_assets_cook`, nagłówki `animation_build.h`, `model_import.h`, `cooking.h`) to to, bez czego wydana gra może się obejść: wczytuje tylko wypieczone assety. `poligon_runtime` łączy biblioteki strony gry i używa jej gra toy, więc każdy check dowodzi, że linkują się bez Assimp i bez części ozz do budowania. `poligon_engine` łączy wszystko, dla narzędzi, testów i przykładów.
 - `tools/check_layers.ps1` zgłasza też błąd, gdy biblioteka strony gry dołącza nagłówek strony narzędzi.
-- Kolumnę „może używać” sprawdza przy każdym `tools/check.ps1` skrypt `tools/check_layers.ps1`, który czyta każde dołączenie (wszystkie nagłówki leżą w jednym folderze, więc złe dołączenie i tak by się skompilowało). Renderer na przykład nic nie wie o świecie: wydeptana ziemia i przesłanianie nieba docierają do niego jako `GroundMap` przez interfejs `GroundMapSource`.
+- Kolumnę „może używać” trzyma `tools/engine_areas.ps1`, a sprawdza przy każdym `tools/check.ps1` skrypt `tools/check_layers.ps1`, który czyta każde dołączenie (wszystkie nagłówki leżą w jednym folderze, więc złe dołączenie i tak by się skompilowało). Renderer na przykład nic nie wie o świecie: wydeptana ziemia i przesłanianie nieba docierają do niego jako `GroundMap` przez interfejs `GroundMapSource`.
 - Shadery są pogrupowane według tego, co rysują: `mesh`, `terrain`, `vegetation` (impostory), `sky` (niebo i chmury), `water`, `post` (przebiegi pełnoekranowe); `shaders/common` trzyma pliki dołączane przez kilka shaderów.
 
 ## Dodawanie rzeczy
 
-- Kod silnika: plik w folderze obszaru (`engine/src/<obszar>/<moduł>/`), wpisany do `CMakeLists.txt` tego obszaru; nagłówek publiczny w `engine/include/poligon/<obszar>/`. Nowy obszar wymaga wpisu w `engine/CMakeLists.txt` i w `tools/check_layers.ps1`.
+- Kod silnika: plik w folderze obszaru (`engine/src/<obszar>/<moduł>/`), wpisany do `CMakeLists.txt` tego obszaru; nagłówek publiczny w `engine/include/poligon/<obszar>/`. Nowy obszar wymaga wpisu w `engine/CMakeLists.txt` i w `tools/engine_areas.ps1`.
 
-- Test: plik `tests/<obszar>/<nazwa>.cpp` (obszar silnika, który sprawdza), w nim `test::Expect(warunek, "opis")` z `tests/test_support.h` i `return test::ExitCode();` na końcu `main`, oraz wpis w `tests/<obszar>/CMakeLists.txt`: `poligon_add_test(<nazwa>)` albo `poligon_add_render_test(<nazwa>)` dla testu, który renderuje (uruchamia się wtedy raz na backend z warstwą diagnostyczną i dostaje backend jako pierwszy argument).
+- Test: najpierw przeczytaj Testy równolegle i Tanie testy powyżej. Plik `tests/<obszar>/<nazwa>.cpp` (obszar silnika, który sprawdza), w nim `test::Expect(warunek, "opis")` z `tests/test_support.h` i `return test::ExitCode();` na końcu `main`, oraz wpis w `tests/<obszar>/CMakeLists.txt`: `poligon_add_test(<nazwa>)` albo `poligon_add_render_test(<nazwa>)` dla testu, który renderuje (uruchamia się wtedy raz na backend z warstwą diagnostyczną i dostaje backend jako pierwszy argument).
 - Przykład: `examples/<obszar>/<nazwa>/main.cpp` i wpis `poligon_add_example(<nazwa>)` w `examples/<obszar>/CMakeLists.txt`. Każdy przykład jest też testem; argumenty po nazwie są przekazywane przy uruchomieniu.

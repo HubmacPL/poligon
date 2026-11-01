@@ -5,7 +5,7 @@ This file is the table of contents and the rule book. Details live in topic file
 
 ## Table of contents
 
-- Building, presets, dependencies, adding tests and examples: [docs/en/building.md](docs/en/building.md)
+- Building, presets, the quick check, tests in parallel, keeping tests cheap, dependencies, adding tests and examples: [docs/en/building.md](docs/en/building.md)
 - Game loop, tick and frame, headless mode, command line: [docs/en/game_loop.md](docs/en/game_loop.md)
 - Renderer, graphics quality presets (low to ultra), render targets, blended transparency, point and spot lights, the sky from the atmosphere and the time of day, the sky's own brightness, water surfaces, volumetric clouds, sky light and haze, math conventions, textures and materials, HLSL shaders, backends, frame dumps and image comparison: [docs/en/rendering.md](docs/en/rendering.md)
 - Rendering work agreed but not done yet (FSR 2, stopped: how much it would cost): [docs/en/rendering_roadmap.md](docs/en/rendering_roadmap.md)
@@ -22,7 +22,7 @@ This file is the table of contents and the rule book. Details live in topic file
 - World streaming: patches, the window around the camera, background loading, what keeps it deterministic, patches computed from the whole land: [docs/en/streaming.md](docs/en/streaming.md)
 - Terrain: the terrain generator (uplift, erosion, lakes, maps), ground layers chosen by the maps, height maps, real elevation data from Geoportal and its pitfalls, the terrain tool, the Batorz map: [docs/en/terrain.md](docs/en/terrain.md)
 - Layout: `engine/` (libraries per area: core, ecs, render, animation, physics, assets, world, debug, all linked by `poligon_engine`; headers in `engine/include/poligon/<area>/`, sources in `engine/src/<area>/<module>/`; layers and how to add code: [docs/en/building.md](docs/en/building.md)), `game/` (toy game `toy`), `examples/<area>/` and `tests/<area>/` (grouped like the engine), `tools/` (scripts, `image_compare`, `state_compare`, `model_viewer`, `forest_scene`, `image_tool`, `terrain_tool`, `impostor_baker`, `asset_cooker`), `cmake/`, `docs/en/` and `docs/pl/`.
-- After every code change run `powershell -ExecutionPolicy Bypass -File tools\check.ps1`. Only `CHECK PASSED` means it works.
+- While working run the quick check `powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Quick`; before every commit run the full `powershell -ExecutionPolicy Bypass -File tools\check.ps1` (author's decision of 2026-11-01). Only `CHECK PASSED` from the full check means it works.
 
 ## Project state
 

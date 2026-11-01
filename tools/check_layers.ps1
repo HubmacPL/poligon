@@ -7,17 +7,7 @@
 $ErrorActionPreference = 'Stop'
 $engine = Join-Path (Split-Path -Parent $PSScriptRoot) 'engine'
 
-# Area -> the areas its files may include (itself included).
-$allowed = @{
-    'core'      = @('core')
-    'ecs'       = @('core', 'ecs')
-    'render'    = @('core', 'render')
-    'animation' = @('core', 'animation')
-    'physics'   = @('core', 'physics')
-    'assets'    = @('core', 'render', 'animation', 'assets')
-    'world'     = @('core', 'render', 'animation', 'assets', 'physics', 'world')
-    'debug'     = @('core', 'render', 'ecs', 'debug')
-}
+. (Join-Path $PSScriptRoot 'engine_areas.ps1')
 
 # Tool-side libraries (what a released game can leave out) and their headers: only they may
 # include these headers, so that the game-side libraries never need them.

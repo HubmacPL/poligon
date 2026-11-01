@@ -11,21 +11,21 @@ function(poligon_add_test name)
 endfunction()
 
 # A test that renders: run once per graphics backend with the debug layer on, failing on
-# any debug layer report. Arguments after the name are passed after the backend.
+# any debug layer report. Arguments after the name are passed after the backend. Wherever it
+# lives, such a test also carries the label render: a change in the renderer can break it.
 function(poligon_add_render_test name)
   add_executable(${name} ${name}.cpp)
   target_link_libraries(${name} PRIVATE poligon_engine poligon_build_options)
   foreach(backend d3d12 vulkan)
     add_test(NAME ${name}_${backend} COMMAND ${name} ${backend} ${ARGN})
     set_tests_properties(${name}_${backend} PROPERTIES
+      LABELS render
       FAIL_REGULAR_EXPRESSION "D3D12 ERROR;D3D12 WARNING;D3D12 CORRUPTION;Validation Error;VUID-")
   endforeach()
 endfunction()
 
-add_subdirectory(core)
-add_subdirectory(ecs)
-add_subdirectory(render)
-add_subdirectory(animation)
-add_subdirectory(physics)
-add_subdirectory(assets)
-add_subdirectory(world)
+# Each area's tests carry its name as a label (ctest -L render, tools/check.ps1 -Quick).
+foreach(area core ecs render animation physics assets world)
+  add_subdirectory(${area})
+  set_property(DIRECTORY ${area} PROPERTY LABELS ${area})
+endforeach()
