@@ -4,6 +4,7 @@ add_library(poligon_world STATIC
   level/level.cpp
   particles/particles.cpp
   streaming/streaming.cpp
+  terrain/ground_strip.cpp
   terrain/height_map.cpp
   terrain/sky_occlusion.cpp
   terrain/land.cpp

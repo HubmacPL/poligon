@@ -654,6 +654,7 @@ struct Material {
 };
 
 struct DecalMaterial;  // poligon/render/decal.h
+struct GroundStripMaterial;  // poligon/render/ground_strip.h
 
 // At most this many levels in a MeshLodGroup.
 inline constexpr int kMaxMeshLods = 8;
@@ -707,6 +708,8 @@ struct FrameStats {
     // Draw calls the instances needed, over all passes: one per batch and pass, however
     // many instances the batch has.
     int instance_draw_calls = 0;
+    // Ground strips at least partly in view.
+    int ground_strips_drawn = 0;
     // Draws of each level by DrawMesh and DrawSkinnedMesh with a MeshLodGroup (index =
     // level); an object fading between two levels counts in both.
     int mesh_lod_draws[kMaxMeshLods] = {};
@@ -1040,6 +1043,12 @@ public:
     // material are drawn in one call. Meant for hundreds a frame; each costs about the
     // pixels its box covers on screen.
     void DrawDecal(const Transform& transform, const DecalMaterial& material);
+
+    // A road, path or track: a mesh lying roughly on the land (MakeGroundStrip in
+    // poligon/world/ground_strip.h), painted onto what the scene shows there, blended by its
+    // alpha and lit like the ground under it. Before decals and water, in the order of these
+    // calls; no sorting, no shadow. Only faces towards the camera are drawn. One draw call each.
+    void DrawGroundStrip(MeshHandle mesh, const glm::dvec3& origin, const glm::mat4& local, const GroundStripMaterial& material);
 
     // A point or spot light for this frame (see PointLight, SpotLight). Between BeginFrame and
     // EndFrame; at most kMaxLights light the frame, the nearest to the camera.

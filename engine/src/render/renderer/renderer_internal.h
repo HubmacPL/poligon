@@ -33,6 +33,7 @@
 #include "poligon/render/renderer.h"
 #include "../resources/atmosphere_state.h"
 #include "../resources/decal_state.h"
+#include "../resources/ground_strip_state.h"
 #include "../resources/gtao_state.h"
 #include "../resources/light_state.h"
 #include "../resources/occlusion_state.h"
@@ -971,6 +972,8 @@ struct Renderer::Impl {
     glm::dvec3 origin{0.0};
     // 2D over the picture: recorded quads, fonts (resources/overlay.cpp, passes/overlay_pass.cpp).
     OverlayState overlay;
+    // Ground strips recorded this frame (resources/ground_strips.cpp, passes/ground_strip_pass.cpp).
+    GroundStripState ground_strips;
     // Decals recorded this frame (resources/decals.cpp, passes/decal_pass.cpp).
     DecalState decals;
     // The sky from the atmosphere model (resources/atmosphere.cpp, passes/atmosphere_pass.cpp).
@@ -1261,6 +1264,9 @@ struct Renderer::Impl {
     void RenderOverlayPass(FrameContext& frame);
     void RenderDecalPass(FrameContext& frame);
     void CreateDecalPipeline();
+    void RenderGroundStripPass(FrameContext& frame);
+    void CreateGroundStripPipeline();
+    void ReleaseGroundStrips();
     void ReleaseDecals();
     void RenderParticlePass(FrameContext& frame);
     void CreateParticlePipelines();

@@ -10,6 +10,7 @@ add_library(poligon_render STATIC
   passes/decal_pass.cpp
   passes/depth_pass.cpp
   passes/fog_pass.cpp
+  passes/ground_strip_pass.cpp
   passes/occlusion_pass.cpp
   passes/output_pass.cpp
   passes/particle_pass.cpp
@@ -34,6 +35,7 @@ add_library(poligon_render STATIC
   resources/decals.cpp
   resources/dynamic_buffer.cpp
   resources/fonts.cpp
+  resources/ground_strips.cpp
   resources/impostor_file.cpp
   resources/impostors.cpp
   resources/lights.cpp
@@ -145,6 +147,8 @@ poligon_embed_shader(shaders/water/depth_copy.frag.hlsl fragment kDepthCopyFrag 
 # post
 poligon_embed_shader(shaders/decals/decal.vert.hlsl vertex kDecalVert decal_vert)
 poligon_embed_shader(shaders/decals/decal.frag.hlsl fragment kDecalFrag decal_frag)
+poligon_embed_shader(shaders/decals/ground_strip.vert.hlsl vertex kGroundStripVert ground_strip_vert)
+poligon_embed_shader(shaders/decals/ground_strip.frag.hlsl fragment kGroundStripFrag ground_strip_frag)
 
 poligon_embed_shader(shaders/particles/particle.vert.hlsl vertex kParticleVert particle_vert)
 poligon_embed_shader(shaders/particles/particle.frag.hlsl fragment kParticleFrag particle_frag)

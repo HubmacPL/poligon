@@ -69,6 +69,7 @@ Renderer::Renderer(const RendererConfig& config) : impl_(std::make_unique<Impl>(
     impl_->CreateGtaoPipelines();
     impl_->CreateOverlayPipeline();
     impl_->CreateDecalPipeline();
+    impl_->CreateGroundStripPipeline();
     impl_->CreateParticlePipelines();
 
     TextureOptions plain_color;
@@ -177,6 +178,7 @@ Renderer::~Renderer() {
         }
         impl_->ReleaseOverlay();
         impl_->ReleaseDecals();
+        impl_->ReleaseGroundStrips();
         impl_->ReleaseAtmosphere();
         impl_->ReleaseLights();
         impl_->ReleaseParticles();
@@ -371,6 +373,7 @@ void Renderer::BeginFrame(const Camera& camera, const DirectionalLight& light, c
     impl_->overlay.quads.clear();
     impl_->overlay.batches.clear();
     impl_->decals.commands.clear();
+    impl_->ground_strips.commands.clear();
     impl_->particles.calls.clear();
     impl_->particles.cards.clear();
     impl_->instance_batches.clear();
@@ -963,6 +966,7 @@ void Renderer::EndFrame() {
     impl.RenderDepthPass(frame);
     impl.RenderOcclusionPass(frame);
     impl.RenderScenePass(frame);
+    impl.RenderGroundStripPass(frame);
     impl.RenderDecalPass(frame);
     impl.RenderWaterPass(frame);
     impl.RenderCloudPass(frame);
