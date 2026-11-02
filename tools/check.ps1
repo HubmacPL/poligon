@@ -18,6 +18,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
+# Through powershell -File a list arrives as one string with commas.
+$Presets = @($Presets -split ',')
+$Area = @($Area -split ',')
+
 . (Join-Path $PSScriptRoot 'dev_env.ps1')
 . (Join-Path $PSScriptRoot 'engine_areas.ps1')
 

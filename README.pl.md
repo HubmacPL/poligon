@@ -48,10 +48,13 @@ AddressSanitizer, analiza statyczna); testy rysowania idą na Direct3D 12 i na V
    trybie manifestu (`vcpkg.json`, katalog pakietów przypięty do jednego commita), po czym
    konfiguruje, buduje i testuje zestawy `dev` (Debug), `asan` (AddressSanitizer) i
    `analyze` (analiza statyczna MSVC). Ostatni wiersz `CHECK PASSED` oznacza sukces.
-   Pełne uruchomienie od czystego klonu trwało u autora 19,6 minuty (12 procesorów logicznych), z
-   bibliotekami wziętymi z pamięci podręcznej binariów vcpkg w profilu użytkownika; bez niej
-   vcpkg najpierw je buduje, co dodaje czas, którego nie mierzono. Jeden zestaw jest
-   szybszy: `tools\check.ps1 -Presets dev`.
+   Po zmianie często dołączanego nagłówka pełne uruchomienie trwa u autora około 10 minut
+   (12 procesorów logicznych, 6 testów naraz). Pierwsze uruchomienie od czystego klonu buduje
+   też wszystko, a bez pamięci podręcznej binariów vcpkg w profilu użytkownika vcpkg najpierw
+   buduje biblioteki; tego nie mierzono. Jeden zestaw jest szybszy:
+   `tools\check.ps1 -Presets dev`, a w trakcie pracy `tools\check.ps1 -Quick` buduje zestaw dev
+   i testuje to, czego zmiana może dotknąć (kończy się linią `CHECK QUICK PASSED`; commit
+   nadal wymaga pełnego uruchomienia).
 3. Budowanie zoptymalizowane (do pomiarów szybkości i oglądania scen):
    ```
    . tools\dev_env.ps1

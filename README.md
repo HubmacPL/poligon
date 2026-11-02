@@ -48,10 +48,13 @@ AddressSanitizer, static analysis); the rendering tests run on both Direct3D 12 
    in manifest mode (`vcpkg.json`, with the package catalog pinned to one commit), and then
    configures, builds and tests the presets `dev` (Debug), `asan` (AddressSanitizer) and
    `analyze` (MSVC static analysis). The last line `CHECK PASSED` means success.
-   A full run from a clean clone took 19.6 minutes on the author's machine (12 logical processors), with
-   the libraries taken from vcpkg's binary cache in the user profile; on a machine without
-   that cache vcpkg builds them first, which adds time that was not measured. One preset is
-   quicker: `tools\check.ps1 -Presets dev`.
+   After a change to a widely used header a full run takes about 10 minutes on the author's
+   machine (12 logical processors, 6 tests at a time). The first run from a clean clone also
+   builds everything, and on a machine without vcpkg's binary cache in the user profile vcpkg
+   builds the libraries first; neither was measured. One preset is quicker:
+   `tools\check.ps1 -Presets dev`, and while working `tools\check.ps1 -Quick` builds the dev
+   preset and tests what the change can touch (it ends with `CHECK QUICK PASSED`; a commit
+   still needs the full run).
 3. For an optimized build (to measure speed or to look at the scenes):
    ```
    . tools\dev_env.ps1
