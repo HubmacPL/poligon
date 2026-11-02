@@ -40,3 +40,37 @@ poligon_add_render_test(occlusion_direct_test ${CMAKE_BINARY_DIR}/test_output)
 poligon_add_render_test(sky_brightness_test ${CMAKE_BINARY_DIR}/test_output)
 # Color lookup tables: identity, a red-blue swap, read from .cube files and the settings file.
 poligon_add_render_test(color_lut_test ${CMAKE_BINARY_DIR}/test_output)
+
+# How SDL changes descriptor heaps within a command buffer; drives SDL GPU directly with these shaders,
+# compiled and embedded as the engine's are (poligon_embed_shader in engine/src/render).
+find_package(SDL3 CONFIG REQUIRED)
+find_package(directx-dxc CONFIG REQUIRED)
+set(heap_shader_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/descriptor_heap_shaders)
+set(heap_shader_headers)
+foreach(shader cell.vert:vs_6_0:kCellVert one_sampler.frag:ps_6_0:kOneSamplerFrag eleven_samplers.frag:ps_6_0:kElevenSamplersFrag
+        seven_buffers.frag:ps_6_0:kSevenBuffersFrag three_samplers.comp:cs_6_0:kThreeSamplersComp)
+  string(REPLACE ":" ";" parts ${shader})
+  list(GET parts 0 file)
+  list(GET parts 1 profile)
+  list(GET parts 2 symbol)
+  string(REPLACE "." "_" header ${file})
+  set(input ${CMAKE_CURRENT_SOURCE_DIR}/descriptor_heap/${file}.hlsl)
+  set(embed ${CMAKE_SOURCE_DIR}/cmake/EmbedBinary.cmake)
+  add_custom_command(
+    OUTPUT ${heap_shader_dir}/${header}_dxil.h ${heap_shader_dir}/${header}_spirv.h
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${heap_shader_dir}
+    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -Wno-ignored-attributes -T ${profile} -E main -Fo ${heap_shader_dir}/${header}.dxil ${input}
+    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -spirv -T ${profile} -E main -Fo ${heap_shader_dir}/${header}.spv ${input}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${heap_shader_dir}/${header}.dxil -DOUTPUT=${heap_shader_dir}/${header}_dxil.h -DSYMBOL=${symbol}Dxil -P ${embed}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${heap_shader_dir}/${header}.spv -DOUTPUT=${heap_shader_dir}/${header}_spirv.h -DSYMBOL=${symbol}Spirv -P ${embed}
+    DEPENDS ${input} ${embed}
+    COMMENT "Compiling shader ${file}.hlsl"
+    VERBATIM)
+  list(APPEND heap_shader_headers ${heap_shader_dir}/${header}_dxil.h ${heap_shader_dir}/${header}_spirv.h)
+endforeach()
+poligon_add_render_test(descriptor_heap_test)
+target_sources(descriptor_heap_test PRIVATE ${heap_shader_headers})
+target_include_directories(descriptor_heap_test PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_link_libraries(descriptor_heap_test PRIVATE SDL3::SDL3)
+# More material changes in a frame than a sampler heap holds, through the renderer.
+poligon_add_render_test(many_materials_test)
