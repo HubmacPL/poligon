@@ -6,6 +6,8 @@
 # Documentation and plain text: LF everywhere, so diffs stay clean on every platform.
 *.md text eol=lf
 *.txt text eol=lf
+# Patches apply to sources with LF.
+*.patch text eol=lf
 # Binary files are never converted.
 *.png binary
 *.jpg binary

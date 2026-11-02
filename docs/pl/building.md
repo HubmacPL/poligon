@@ -106,7 +106,8 @@ Wszystkie cztery są włączone, gdy Poligon jest budowanym projektem (`PROJECT_
 - `assimp` (BSD-3; ciągnie kubazip, pugixml i rapidjson na MIT, poly2tri na BSD-3, minizip i zlib na zlib, polyclipping i utfcpp na Boost; vcpkg wymienia też ISC dla dołączonej części).
 - `glm` (do wyboru MIT albo „Happy Bunny"; korzystamy na MIT).
 - `flecs` (MIT; w środku fragmenty na BSD-2, MIT i jeden w domenie publicznej).
-- Obecne poza tym: `sdl3` z cechą `vulkan` (zlib, z częściami na MIT, Apache 2.0 i BSD-3), `stb` (MIT lub domena publiczna), `directx-dxc` jako narzędzie budowania (NCSA; nic z niego nie jest linkowane ani dołączane do gry).
+- `sdl3` 3.4.18 (zlib, z częściami na MIT, Apache 2.0 i BSD-3) z cechą `vulkan`: wersja zmieniona, nie oryginalny SDL, budowana z naszego portu nakładkowego w `ports/sdl3`: kopia portu z katalogu vcpkg dla tego samego wydania plus `d3d12-descriptor-heaps.patch` (poprawka backendu Direct3D 12, zgłoszenie https://github.com/libsdl-org/SDL/issues/16369; nagłówek łatki mówi, co zmienia). Licencja zlib wymaga wyraźnego oznaczenia zmienionej wersji: nagłówek łatki, `THIRD_PARTY_LICENSES.md`, ta linia i `SDL_GetRevision()`, które zwraca `vcpkg-poligon-N`. Gra, która ma `../poligon/ports` w swoim `vcpkg-configuration.json`, dostaje tę samą bibliotekę, a `tools\package.ps1` ją pakuje, bo kopiuje biblioteki DLL z `buildeleasein`.
+- Obecne poza tym: `stb` (MIT lub domena publiczna), `directx-dxc` jako narzędzie budowania (NCSA; nic z niego nie jest linkowane ani dołączane do gry).
 
 ## Gra poza repozytorium
 
