@@ -15,7 +15,7 @@ and are shipped beside the programs in the release archive.
 
 | Name | Version | License | Source |
 |---|---|---|---|
-| SDL3 (window, input, GPU API; **an altered version**, built from our port in `ports/sdl3` with a patch to the Direct3D 12 backend, not the original SDL) | 3.4.18 | zlib (one OpenGL ES header in it under Apache 2.0, not used) | https://www.libsdl.org |
+| SDL3 (window, input, GPU API; **an altered version**, built from our port in `ports/sdl3` with patches to the Direct3D 12 backend, not the original SDL) | 3.4.18 | zlib (one OpenGL ES header in it under Apache 2.0, not used) | https://www.libsdl.org |
 | GLM (math) | 1.0.3 | MIT (or the "Happy Bunny" license; MIT chosen) | https://glm.g-truc.net |
 | stb (stb_image, stb_image_write, stb_truetype, stb_easy_font) | 2026-08-02 | MIT or public domain (choice; MIT chosen) | https://github.com/nothings/stb |
 | Assimp (model import) | 6.0.5 | BSD 3-Clause | https://github.com/assimp/assimp |

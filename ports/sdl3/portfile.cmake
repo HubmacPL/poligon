@@ -1,5 +1,5 @@
 # The vcpkg port of SDL 3.4.18 (microsoft/vcpkg, ports/sdl3 at the baseline in vcpkg.json), changed
-# in two places only: our patch d3d12-descriptor-heaps.patch, and SDL_REVISION, which names the
+# in two places only: our patches d3d12-*.patch, and SDL_REVISION, which names the
 # altered version (SDL_GetRevision) as the zlib license asks. See docs/en/building.md.
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
@@ -10,6 +10,7 @@ vcpkg_from_github(
     PATCHES
         fix-freebsd.patch
         d3d12-descriptor-heaps.patch
+        d3d12-sampler-tables.patch
 )
 
 string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" "static" SDL_STATIC)
@@ -100,7 +101,7 @@ vcpkg_cmake_configure(
         -DSDL_X11_XTEST=OFF
         -DSDL_INSTALL_CMAKEDIR_ROOT=share/${PORT}
         # Specifying the revision skips the need to use git to determine a version
-        -DSDL_REVISION=vcpkg-poligon-2
+        -DSDL_REVISION=vcpkg-poligon-3
     MAYBE_UNUSED_VARIABLES
         SDL_FORCE_STATIC_VCRT
 )
