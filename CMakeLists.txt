@@ -23,6 +23,7 @@ option(POLIGON_BUILD_TOOLS "Build Poligon's tools (model_viewer, forest_scene, a
 option(POLIGON_BUILD_TOY "Build the toy game and its tests" ${PROJECT_IS_TOP_LEVEL})
 option(POLIGON_ASAN "Build everything with AddressSanitizer" OFF)
 option(POLIGON_ANALYZE "Run MSVC static analysis (/analyze) on Poligon targets" OFF)
+option(POLIGON_INSTALL "Add the install rules of the poligon-dev package" OFF)
 
 include(cmake/PoligonBuildOptions.cmake)
 
@@ -53,4 +54,7 @@ if(POLIGON_BUILD_TOOLS)
 endif()
 if(POLIGON_BUILD_TESTS)
   add_subdirectory(tests)
+endif()
+if(POLIGON_INSTALL)
+  include(cmake/PoligonInstall.cmake)
 endif()

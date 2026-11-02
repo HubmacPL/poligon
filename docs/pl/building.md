@@ -68,6 +68,7 @@ Nowy test, który nie może nakładać się z innym: wspólny plik lub folder do
 | `asan` | RelWithDebInfo z AddressSanitizer | tak, plus kanarek |
 | `analyze` | Debug z analizą statyczną MSVC (`/analyze`) | nie, sama kompilacja |
 | `release` | RelWithDebInfo, bez dodatków | nie; poza `check.ps1` |
+| `package-debug`, `package-release`, `package-asan` | to, co buduje `tools\package_dev.ps1`: biblioteki silnika z informacją debugowania w środku, a w `package-release` narzędzia | nie; poza `check.ps1` |
 
 `release` służy do pomiaru szybkości i do oglądania ciężkich scen: `cmake --preset release`, potem `cmake --build --preset release`. Budowa Debug rysuje scenę leśną około trzy razy wolniej i ładuje ją cztery razy wolniej.
 
@@ -189,9 +190,35 @@ add_test(NAME my_game_runs COMMAND my_game --headless --ticks 60)
 
 Konfiguracja z toolchainem vcpkg, tak jak w konfiguracjach Poligonu (`CMAKE_TOOLCHAIN_FILE` = `%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake`, `VCPKG_TARGET_TRIPLET=x64-windows`), w środowisku z `tools\dev_env.ps1`. Plik `CMakePresets.json` jak w Poligonie oszczędza pisania.
 
-- Gdy zmienia się `vcpkg.json` Poligonu (nowa biblioteka, inny baseline), plik gry musi zmienić się tak samo. Nie ma jeszcze wyeksportowanej paczki (`install(EXPORT)`, `poligonConfig.cmake`): gra buduje silnik ze źródeł, niecałą minutę w Debug na maszynie z GTX 980 (12 procesorów logicznych).
+- Gdy zmienia się `vcpkg.json` Poligonu (nowa biblioteka, inny baseline), plik gry musi zmienić się tak samo. Gra buduje silnik ze źródeł, poniżej minuty w Debug na maszynie z GTX 980 (12 procesorów logicznych). Paczka deweloperska opisana niżej nie potrzebuje żadnego z tych dwóch.
 - Shadery silnika kompiluje DXC w czasie jego budowy, więc gra potrzebuje `directx-dxc` jak Poligon (tylko jako narzędzie budowy).
 - Własne opcje wiersza poleceń gry: `ParseCommandLine` z ich listą ([game_loop.md](game_loop.md)).
+
+## Paczka deweloperska (poligon-dev)
+
+`tools\package_dev.ps1 [-Version 0.1.0]` tworzy `build\release_package\poligon-dev-WERSJA-windows-x64.zip` (116 MB, po rozpakowaniu 520 MB). Z nią gra buduje się bez źródeł Poligonu i bez vcpkg, na samym Visual Studio 2022:
+
+```cmake
+find_package(poligon 0.1 CONFIG REQUIRED)
+add_executable(my_game main.cpp)
+target_link_libraries(my_game PRIVATE poligon_runtime)   # poligon_engine dla narzędzi, które gotują
+poligon_copy_runtime(my_game)                            # biblioteki DLL obok programu
+```
+
+konfigurowana z `-DCMAKE_PREFIX_PATH=<rozpakowany folder>`, bez pliku toolchain. Cele mają te same nazwy co przy `add_subdirectory`, więc gra przechodzi na paczkę przez zamianę tej jednej linii i dopisanie `poligon_copy_runtime`. Kompletna gra tego rodzaju to `example_game\` w paczce (`tools\package_dev\example_game`).
+
+| Budowa gry | Biblioteki |
+|---|---|
+| `Debug` | `lib\debug` |
+| `RelWithDebInfo`, `Release`, `MinSizeRel` | `lib\release` |
+| `RelWithDebInfo` z `-DPOLIGON_ASAN=ON` | `lib\asan`; `find_package` włącza `/fsanitize=address` dla folderu gry, bo kodu z sanitizerem i bez nie wolno mieszać; Debug jest odrzucany |
+
+- `deps\` trzyma każdą bibliotekę, którą linkuje silnik, z naszym zmienionym SDL, bez plików `.pdb` i bez kompilatora shaderów. `find_package` używa tylko ich, cokolwiek innego ma gra, bo silnik był zbudowany właśnie z nimi. Gra, która sama używa vcpkg do własnych bibliotek, zachowuje manifest dla nich.
+- `tools\`: `asset_cooker`, `impostor_baker`, `model_viewer`, `image_tool`, `terrain_tool`, `image_compare`, `state_compare`, w wersji release, z bibliotekami DLL. W CMake są programami o tych nazwach, więc `$<TARGET_FILE:asset_cooker>` działa jak przy `add_subdirectory`.
+- Biblioteki mają informację debugowania w środku (`/Z7`, konfiguracje `package-*`): `poligon_build_options` linkuje z `/WX`, a biblioteka statyczna z osobnym `.pdb` zatrzymałaby linkowanie gry ostrzeżeniem o brakującym pliku.
+- Biblioteki DLL AddressSanitizera nie ma w paczce: `poligon_copy_runtime` bierze ją z używanego kompilatora, ze środowiska Visual Studio.
+- Ograniczenia: tylko MSVC x64, w wersji, która zbudowała paczkę, lub nowszej. Własne shadery gry: w paczce nie ma DXC, a `poligon_embed_shader` nie jest eksportowane; gra, która ich potrzebuje, przynosi DXC sama. Narzędzi nie ma w wersji Debug ani z AddressSanitizerem.
+- Co sprawdza skrypt: `example_game` buduje się z folderu paczki, bez vcpkg, w `Debug`, `RelWithDebInfo`, `Release` i z `POLIGON_ASAN`, i uruchamia się (renderer, flecs, fizyka, narzędzie na `poligon_engine`, `image_compare` z paczki). `check.ps1` paczki nie buduje: skrypt trzeba uruchomić po zmianie celów, `cmake/PoligonInstall.cmake` lub zależności. 2026-11-02 port theHunter zbudowany na niej dał na swojej trasie w rezerwacie 2 ten sam hash stanu i, co do bitu, ten sam obraz co zbudowany z silnikiem ze źródeł.
 
 ## Paczki wydania
 

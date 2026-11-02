@@ -68,6 +68,7 @@ A new test that must not overlap another: a shared file or folder gets `RESOURCE
 | `asan` | RelWithDebInfo with AddressSanitizer | yes, plus the canary |
 | `analyze` | Debug with MSVC static analysis (`/analyze`) | no, compile only |
 | `release` | RelWithDebInfo, nothing added | no; not part of `check.ps1` |
+| `package-debug`, `package-release`, `package-asan` | what `tools\package_dev.ps1` builds: the engine's libraries with debug information inside them, and in `package-release` the tools | no; not part of `check.ps1` |
 
 Use `release` to measure speed and to look at heavy scenes: `cmake --preset release`, then `cmake --build --preset release`. The Debug build draws the forest scene about three times slower and loads it four times slower.
 
@@ -189,9 +190,35 @@ add_test(NAME my_game_runs COMMAND my_game --headless --ticks 60)
 
 Configure with vcpkg's toolchain, as Poligon's presets do (`CMAKE_TOOLCHAIN_FILE` = `%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake`, `VCPKG_TARGET_TRIPLET=x64-windows`), from the environment of `tools\dev_env.ps1`. A `CMakePresets.json` like Poligon's saves typing.
 
-- When Poligon's `vcpkg.json` changes (a new library, another baseline), the game's must change the same way. There is no exported package yet (`install(EXPORT)`, `poligonConfig.cmake`): the game builds the engine from source, under a minute in Debug on the GTX 980 machine (12 logical processors).
+- When Poligon's `vcpkg.json` changes (a new library, another baseline), the game's must change the same way. The game builds the engine from source, under a minute in Debug on the GTX 980 machine (12 logical processors). The development package below needs neither.
 - The engine's shaders are compiled with DXC as part of its build, so the game needs `directx-dxc` like Poligon (a build tool only).
 - The game's own command line options: `ParseCommandLine` with a list of them ([game_loop.md](game_loop.md)).
+
+## Development package (poligon-dev)
+
+`tools\package_dev.ps1 [-Version 0.1.0]` makes `buildelease_package\poligon-dev-VERSION-windows-x64.zip` (116 MB, 520 MB unpacked). With it a game is built without Poligon's source and without vcpkg, on Visual Studio 2022 alone:
+
+```cmake
+find_package(poligon 0.1 CONFIG REQUIRED)
+add_executable(my_game main.cpp)
+target_link_libraries(my_game PRIVATE poligon_runtime)   # poligon_engine for tools that cook
+poligon_copy_runtime(my_game)                            # the DLLs, next to the program
+```
+
+configured with `-DCMAKE_PREFIX_PATH=<the unpacked folder>`, and no toolchain file. The targets have the same names as with `add_subdirectory`, so a game switches by replacing that one line and adding `poligon_copy_runtime`. `example_game\` in the package is a complete one (`tools\package_dev\example_game`).
+
+| The game's build | Libraries |
+|---|---|
+| `Debug` | `lib\debug` |
+| `RelWithDebInfo`, `Release`, `MinSizeRel` | `libelease` |
+| `RelWithDebInfo` with `-DPOLIGON_ASAN=ON` | `libsan`; `find_package` turns on `/fsanitize=address` for the game's folder, as sanitized and plain code must not be mixed; Debug is refused |
+
+- `deps\` holds every library the engine links, with our altered SDL, without `.pdb` files and without the shader compiler. `find_package` uses only these, whatever else the game has, as the engine was built against them. A game that also uses vcpkg for libraries of its own keeps its manifest for those.
+- `tools\`: `asset_cooker`, `impostor_baker`, `model_viewer`, `image_tool`, `terrain_tool`, `image_compare`, `state_compare`, release builds with their DLLs. In CMake they are programs of those names, so `$<TARGET_FILE:asset_cooker>` works as with `add_subdirectory`.
+- The libraries carry their debug information inside (`/Z7`, the `package-*` presets): `poligon_build_options` links with `/WX`, and a static library with a separate `.pdb` would stop a game's link with a missing-file warning.
+- AddressSanitizer's runtime DLL is not in the package: `poligon_copy_runtime` takes it from the compiler in use, from the Visual Studio environment.
+- Limits: MSVC x64 only, of the version that built the package or newer. A game's own shaders: the package has no DXC, and `poligon_embed_shader` is not exported; a game that needs them brings DXC itself. The tools are not in Debug or AddressSanitizer builds.
+- Checked by the script: `example_game` is built from the package's folder with no vcpkg, in `Debug`, `RelWithDebInfo`, `Release` and with `POLIGON_ASAN`, and run (renderer, flecs, physics, a tool on `poligon_engine`, the package's `image_compare`). `check.ps1` does not build the package: run the script after changing the targets, `cmake/PoligonInstall.cmake` or a dependency. On 2026-11-02 the theHunter port built on it gave the same state hash and, to the bit, the same picture on its route in reserve 2 as when built with the engine from source.
 
 ## Release packages
 

@@ -16,7 +16,7 @@ add_library(poligon_core STATIC
   platform/files.cpp
   platform/platform.cpp
 )
-target_include_directories(poligon_core PUBLIC ${POLIGON_INCLUDE_DIR})
+target_include_directories(poligon_core PUBLIC $<BUILD_INTERFACE:${POLIGON_INCLUDE_DIR}> $<INSTALL_INTERFACE:include>)
 target_include_directories(poligon_core SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 # dbghelp is a Windows system library: turns addresses into function names for crash reports.
 # psapi (Windows) reports the process's memory (GetProcessMemoryBytes).

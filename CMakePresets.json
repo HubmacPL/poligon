@@ -42,13 +42,51 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "POLIGON_ANALYZE": "ON"
       }
+    },
+    {
+      "name": "package",
+      "hidden": true,
+      "description": "The poligon-dev package: libraries with debug information inside them, as a game links them without our .pdb files",
+      "inherits": "base",
+      "cacheVariables": {
+        "POLIGON_INSTALL": "ON",
+        "POLIGON_BUILD_TESTS": "OFF",
+        "POLIGON_BUILD_EXAMPLES": "OFF",
+        "POLIGON_BUILD_TOY": "OFF",
+        "POLIGON_BUILD_TOOLS": "OFF",
+        "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded"
+      }
+    },
+    {
+      "name": "package-debug",
+      "inherits": "package",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "package-release",
+      "inherits": "package",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "POLIGON_BUILD_TOOLS": "ON"
+      }
+    },
+    {
+      "name": "package-asan",
+      "inherits": "package",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "POLIGON_ASAN": "ON"
+      }
     }
   ],
   "buildPresets": [
     { "name": "dev", "configurePreset": "dev" },
     { "name": "asan", "configurePreset": "asan" },
     { "name": "release", "configurePreset": "release" },
-    { "name": "analyze", "configurePreset": "analyze" }
+    { "name": "analyze", "configurePreset": "analyze" },
+    { "name": "package-debug", "configurePreset": "package-debug" },
+    { "name": "package-release", "configurePreset": "package-release" },
+    { "name": "package-asan", "configurePreset": "package-asan" }
   ],
   "testPresets": [
     {
