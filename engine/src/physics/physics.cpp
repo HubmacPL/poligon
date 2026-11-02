@@ -1,6 +1,7 @@
 #include "poligon/physics/physics.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <cstdarg>
 #include <cstdio>
@@ -21,11 +22,13 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
@@ -161,6 +164,160 @@ void HashVector(std::uint64_t& hash, const glm::dvec3& v) {
     HashBytes(hash, &v.x, 3 * sizeof(double));
 }
 
+static_assert(kDefaultConvexRadius == JPH::cDefaultConvexRadius);
+static_assert(kMaxConvexHullCorners == JPH::ConvexHullShape::cMaxPointsInHull);
+
+ShapeError MakeShapeError(ShapeProblem problem, std::string message) {
+    ShapeError error;
+    error.problem = problem;
+    error.message = std::move(message);
+    return error;
+}
+
+bool IsFinite(const glm::vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+
+bool IsFinite(const glm::quat& q) {
+    return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w);
+}
+
+bool IsPlacementFinite(const BodySettings& settings) {
+    return std::isfinite(settings.position.x) && std::isfinite(settings.position.y) && std::isfinite(settings.position.z) &&
+           IsFinite(settings.rotation) && glm::dot(settings.rotation, settings.rotation) >= 1e-6f;
+}
+
+// The hull around the points, or nullptr and the reason. The checks here cover what Jolt does
+// not treat as an error: NaN (asserts, or a hull of garbage), flat hulls (accepted with zero
+// volume, so with no inside and no mass) and hulls past its corner limit (it stops adding
+// corners and returns a smaller hull, with no error).
+JPH::Ref<JPH::Shape> MakeConvexHull(const glm::vec3* points, int point_count, float convex_radius, ShapeError& error) {
+    if (points == nullptr || point_count < 3) {
+        error = MakeShapeError(ShapeProblem::NoPoints, "a convex hull needs at least 3 points, and 4 outside one plane");
+        return nullptr;
+    }
+    if (!std::isfinite(convex_radius) || convex_radius < 0.0f) {
+        error = MakeShapeError(ShapeProblem::BadSize, "the convex radius must not be negative");
+        return nullptr;
+    }
+    JPH::Array<JPH::Vec3> jolt_points;
+    jolt_points.reserve(static_cast<size_t>(point_count));
+    for (int i = 0; i < point_count; ++i) {
+        if (!IsFinite(points[i])) {
+            error = MakeShapeError(ShapeProblem::NotFinite, "point " + std::to_string(i) + " is not a finite number");
+            return nullptr;
+        }
+        jolt_points.push_back(ToJolt(points[i]));
+    }
+    const JPH::ConvexHullShapeSettings settings(jolt_points, convex_radius);
+    const JPH::ShapeSettings::ShapeResult result = settings.Create();
+    if (result.HasError()) {
+        // Jolt's own words for points on one spot or one line, or a hull it could not close.
+        const std::string words = result.GetError().c_str();
+        const bool flat = words.find("initial triangle") != std::string::npos;
+        error = MakeShapeError(flat ? ShapeProblem::Flat : ShapeProblem::Refused, words);
+        return nullptr;
+    }
+    const JPH::ConvexHullShape& hull = static_cast<const JPH::ConvexHullShape&>(*result.Get());
+    // The inner radius is how far the nearest face is from the center of mass.
+    if (hull.GetVolume() <= 0.0f || hull.GetInnerRadius() * 2.0f < kMinConvexHullThickness) {
+        error = MakeShapeError(ShapeProblem::Flat, "the points lie on one plane, or the hull is thinner than " +
+                                                       std::to_string(kMinConvexHullThickness) + " m");
+        return nullptr;
+    }
+    if (static_cast<int>(hull.GetNumPoints()) >= kMaxConvexHullCorners) {
+        // At the limit: the hull is whole if no point was left outside it.
+        const JPH::Vec3 center = hull.GetCenterOfMass();
+        constexpr float kTolerance = 0.001f;
+        for (const JPH::Vec3& point : jolt_points) {
+            for (JPH::uint face = 0; face < hull.GetNumFaces(); ++face) {
+                if (hull.GetPlanes()[face].SignedDistance(point - center) > kTolerance) {
+                    error = MakeShapeError(ShapeProblem::TooManyCorners, "the hull needs more than " +
+                                                                             std::to_string(kMaxConvexHullCorners) + " corners");
+                    return nullptr;
+                }
+            }
+        }
+    }
+    return result.Get();
+}
+
+// One part of a compound as a shape, with nothing of its position; nullptr and the reason if
+// it is bad. The convex radius follows AddBox and AddCylinder: it must fit inside the shape.
+JPH::Ref<JPH::Shape> MakePartShape(const CompoundPart& part, ShapeError& error) {
+    const auto bad_size = [&error](const char* text) {
+        error = MakeShapeError(ShapeProblem::BadSize, text);
+        return nullptr;
+    };
+    if (!std::isfinite(part.convex_radius) || !std::isfinite(part.radius) || !std::isfinite(part.half_height) ||
+        !IsFinite(part.half_size)) {
+        error = MakeShapeError(ShapeProblem::NotFinite, "a size is not a finite number");
+        return nullptr;
+    }
+    JPH::ShapeSettings::ShapeResult result;
+    switch (part.kind) {
+    case ShapeKind::Box: {
+        if (part.half_size.x <= 0.0f || part.half_size.y <= 0.0f || part.half_size.z <= 0.0f || part.convex_radius < 0.0f) {
+            return bad_size("every half size must be above zero and the convex radius not negative");
+        }
+        const float smallest = glm::min(part.half_size.x, glm::min(part.half_size.y, part.half_size.z));
+        result = JPH::BoxShapeSettings(ToJolt(part.half_size), glm::min(part.convex_radius, smallest * 0.5f)).Create();
+        break;
+    }
+    case ShapeKind::Sphere:
+        if (part.radius <= 0.0f) {
+            return bad_size("the radius must be above zero");
+        }
+        result = JPH::SphereShapeSettings(part.radius).Create();
+        break;
+    case ShapeKind::Capsule:
+        if (part.radius <= 0.0f || part.half_height <= 0.0f) {
+            return bad_size("half height and radius must be above zero");
+        }
+        result = JPH::CapsuleShapeSettings(part.half_height, part.radius).Create();
+        break;
+    case ShapeKind::Cylinder: {
+        if (part.radius <= 0.0f || part.half_height <= 0.0f || part.convex_radius < 0.0f) {
+            return bad_size("half height and radius must be above zero and the convex radius not negative");
+        }
+        const float smallest = glm::min(part.half_height, part.radius);
+        result = JPH::CylinderShapeSettings(part.half_height, part.radius, glm::min(part.convex_radius, smallest * 0.5f)).Create();
+        break;
+    }
+    case ShapeKind::ConvexHull:
+        return MakeConvexHull(part.points, part.point_count, part.convex_radius, error);
+    }
+    if (result.HasError()) {
+        error = MakeShapeError(ShapeProblem::Refused, result.GetError().c_str());
+        return nullptr;
+    }
+    return result.Get();
+}
+
+// Rotation from the part's Y axis to the direction from a to b, the shorter way around.
+glm::quat RotationFromYTo(const glm::vec3& direction) {
+    const float length = glm::length(direction);
+    if (length <= 0.0f) {
+        return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+    }
+    const glm::vec3 unit = direction / length;
+    if (unit.y < -0.9999f) {
+        return glm::quat(0.0f, 1.0f, 0.0f, 0.0f);  // half a turn around X
+    }
+    // The half-way quaternion: w = 1 + cos, xyz = sin times the axis, normalized.
+    return glm::normalize(glm::quat(1.0f + unit.y, unit.z, 0.0f, -unit.x));
+}
+
+CompoundPart MakePartBetween(ShapeKind kind, const glm::vec3& a, const glm::vec3& b, float radius) {
+    CompoundPart part;
+    part.kind = kind;
+    part.position = (a + b) * 0.5f;
+    part.rotation = RotationFromYTo(b - a);
+    part.half_height = glm::length(b - a) * 0.5f;
+    part.radius = radius;
+    return part;
+}
+
 struct Character {
     JPH::Ref<JPH::CharacterVirtual> character;
     glm::vec3 walk_velocity{0.0f};
@@ -170,6 +327,14 @@ struct Character {
 };
 
 } // namespace
+
+CompoundPart MakeCapsulePart(const glm::vec3& a, const glm::vec3& b, float radius) {
+    return MakePartBetween(ShapeKind::Capsule, a, b, radius);
+}
+
+CompoundPart MakeCylinderPart(const glm::vec3& a, const glm::vec3& b, float radius) {
+    return MakePartBetween(ShapeKind::Cylinder, a, b, radius);
+}
 
 struct PhysicsWorld::Impl {
     PhysicsConfig config;
@@ -187,6 +352,7 @@ struct PhysicsWorld::Impl {
     std::vector<JPH::BodyID> bodies;
     std::vector<Character> characters;
     int body_count = 0;
+    ShapeError last_shape_error;
 
     JPH::BodyID GetBody(BodyHandle handle, const char* caller) const {
         if (handle.id == 0 || handle.id > bodies.size() || bodies[handle.id - 1].IsInvalid()) {
@@ -210,7 +376,11 @@ struct PhysicsWorld::Impl {
             const std::string message = std::string("PhysicsWorld::") + caller + ": " + result.GetError().c_str();
             FatalError(message.c_str());
         }
-        JPH::BodyCreationSettings creation(result.Get(), ToJolt(settings.position), ToJolt(glm::normalize(settings.rotation)),
+        return AddBody(result.Get(), settings);
+    }
+
+    BodyHandle AddBody(const JPH::Shape* shape, const BodySettings& settings) {
+        JPH::BodyCreationSettings creation(shape, ToJolt(settings.position), ToJolt(glm::normalize(settings.rotation)),
                                            settings.dynamic ? JPH::EMotionType::Dynamic : JPH::EMotionType::Static,
                                            settings.dynamic ? Layers::kMoving : Layers::kStatic);
         creation.mFriction = settings.friction;
@@ -329,6 +499,76 @@ BodyHandle PhysicsWorld::AddMesh(const glm::vec3* vertices, int vertex_count, co
     }
     const JPH::MeshShapeSettings shape(std::move(vertex_list), std::move(triangles));
     return impl_->AddBody(shape, settings, "AddMesh");
+}
+
+BodyHandle PhysicsWorld::AddConvexHull(const glm::vec3* points, int point_count, float convex_radius, const BodySettings& settings) {
+    ShapeError error;
+    JPH::Ref<JPH::Shape> shape;
+    if (!IsPlacementFinite(settings)) {
+        error = MakeShapeError(ShapeProblem::NotFinite, "the body's position or rotation is not a finite number");
+    } else {
+        shape = MakeConvexHull(points, point_count, convex_radius, error);
+    }
+    if (shape == nullptr) {
+        error.message = "PhysicsWorld::AddConvexHull: " + error.message;
+        impl_->last_shape_error = std::move(error);
+        return BodyHandle{};
+    }
+    impl_->last_shape_error = ShapeError{};
+    return impl_->AddBody(shape, settings);
+}
+
+BodyHandle PhysicsWorld::AddConvexHull(const glm::vec3* points, int point_count, const BodySettings& settings) {
+    return AddConvexHull(points, point_count, kDefaultConvexRadius, settings);
+}
+
+BodyHandle PhysicsWorld::AddCompound(const CompoundPart* parts, int part_count, const BodySettings& settings) {
+    if (settings.dynamic) {
+        FatalError("PhysicsWorld::AddCompound: a compound cannot be dynamic");
+    }
+    const auto fail = [this](ShapeProblem problem, int part, const std::string& text) {
+        ShapeError& error = impl_->last_shape_error;
+        error.problem = problem;
+        error.part = part;
+        error.message = "PhysicsWorld::AddCompound: ";
+        if (part >= 0) {
+            error.message += "part " + std::to_string(part) + ": ";
+        }
+        error.message += text;
+        return BodyHandle{};
+    };
+    if (parts == nullptr || part_count < 1) {
+        return fail(ShapeProblem::NoPoints, -1, "a compound needs at least one part");
+    }
+    if (!IsPlacementFinite(settings)) {
+        return fail(ShapeProblem::NotFinite, -1, "the body's position or rotation is not a finite number");
+    }
+    JPH::StaticCompoundShapeSettings compound;
+    for (int i = 0; i < part_count; ++i) {
+        const CompoundPart& part = parts[i];
+        if (!IsFinite(part.position) || !IsFinite(part.rotation)) {
+            return fail(ShapeProblem::NotFinite, i, "the position or rotation is not a finite number");
+        }
+        if (glm::dot(part.rotation, part.rotation) < 1e-6f) {
+            return fail(ShapeProblem::BadSize, i, "the rotation is not a rotation (all zero)");
+        }
+        ShapeError error;
+        const JPH::Ref<JPH::Shape> shape = MakePartShape(part, error);
+        if (shape == nullptr) {
+            return fail(error.problem, i, error.message);
+        }
+        compound.AddShape(ToJolt(part.position), ToJolt(glm::normalize(part.rotation)), shape.GetPtr());
+    }
+    const JPH::ShapeSettings::ShapeResult result = compound.Create(*impl_->temp_allocator);
+    if (result.HasError()) {
+        return fail(ShapeProblem::Refused, -1, result.GetError().c_str());
+    }
+    impl_->last_shape_error = ShapeError{};
+    return impl_->AddBody(result.Get(), settings);
+}
+
+const ShapeError& PhysicsWorld::GetLastShapeError() const {
+    return impl_->last_shape_error;
 }
 
 BodyHandle PhysicsWorld::AddHeightField(const float* heights, int size, float spacing, const glm::dvec3& origin, float friction) {

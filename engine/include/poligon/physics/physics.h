@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "poligon/core/math.h"
 
@@ -66,6 +67,62 @@ struct CharacterSettings {
     float jump_speed = 4.5f;
 };
 
+// The physics library rounds a convex shape's corners and edges with this radius (5 cm)
+// without growing the shape: the shell lies inside the points given. Collisions run on the
+// shape shrunk by the radius, which is cheaper and more stable than on sharp corners, so
+// corners are slightly round. Thin or sharp shapes get a smaller radius by themselves; 0 keeps
+// every corner sharp and costs the most.
+inline constexpr float kDefaultConvexRadius = 0.05f;
+// A convex hull has at most this many corners; points inside it do not count.
+inline constexpr int kMaxConvexHullCorners = 256;
+// A convex hull thinner than this along any direction is refused as flat (see ShapeProblem).
+inline constexpr float kMinConvexHullThickness = 0.002f;
+
+enum class ShapeKind { Box, Sphere, Capsule, Cylinder, ConvexHull };
+
+// One part of a body made of several shapes (AddCompound). Fields for other kinds are ignored.
+struct CompoundPart {
+    ShapeKind kind = ShapeKind::Box;
+    // Where the part is, relative to the body's position and rotation.
+    glm::vec3 position{0.0f};
+    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 half_size{0.5f};  // Box
+    float radius = 0.5f;        // Sphere, Capsule, Cylinder
+    // Capsule, Cylinder, upright along the part's Y axis. A capsule's is that of its straight
+    // middle part; the rounded ends add `radius` each.
+    float half_height = 0.5f;
+    // ConvexHull: the points, relative to the part's position; read only during AddCompound.
+    const glm::vec3* points = nullptr;
+    int point_count = 0;
+    float convex_radius = kDefaultConvexRadius;  // Box, Cylinder, ConvexHull; lowered to fit
+};
+
+// The same parts given by what a model file holds. A capsule between two points: `a` and `b`
+// are the centers of its round ends. A cylinder between two points: `a` and `b` are the centers
+// of its flat ends. Any direction; both are relative to the body. Position, rotation and half
+// height are worked out here.
+CompoundPart MakeCapsulePart(const glm::vec3& a, const glm::vec3& b, float radius);
+CompoundPart MakeCylinderPart(const glm::vec3& a, const glm::vec3& b, float radius);
+
+// Why AddConvexHull or AddCompound gave back an invalid handle.
+enum class ShapeProblem {
+    None,
+    NoPoints,        // fewer than 3 points, or a null pointer; a compound with no parts
+    NotFinite,       // a NaN or an infinity in a point, position, rotation or size
+    BadSize,         // a size, radius or convex radius out of range; capsule ends that coincide
+    Flat,            // all points on a line or plane, or thinner than kMinConvexHullThickness
+    TooManyCorners,  // the hull needs more than kMaxConvexHullCorners corners
+    Refused,         // the physics library refused the shape; the message has its words
+};
+
+struct ShapeError {
+    ShapeProblem problem = ShapeProblem::None;
+    // The part of a compound at fault, from 0; -1 for a hull or the compound as a whole.
+    int part = -1;
+    // For a person: which call, which part, and what is wrong.
+    std::string message;
+};
+
 struct RayHit {
     bool hit = false;
     // From the ray's origin to the point that was hit.
@@ -95,6 +152,16 @@ public:
     // their corners appear counter-clockwise, like the meshes the renderer draws.
     BodyHandle AddMesh(const glm::vec3* vertices, int vertex_count, const std::uint32_t* indices, int index_count,
                        const BodySettings& settings);
+    // The smallest convex shape around the points, relative to settings.position. Static or
+    // dynamic. Points inside the shape may be given and are ignored. Bad data is not fatal: the
+    // handle is invalid (id 0), nothing is added and GetLastShapeError says why.
+    BodyHandle AddConvexHull(const glm::vec3* points, int point_count, float convex_radius, const BodySettings& settings);
+    BodyHandle AddConvexHull(const glm::vec3* points, int point_count, const BodySettings& settings);
+    // One static body of several shapes (settings.dynamic must be false). One bad part refuses
+    // the whole body, as AddConvexHull does; GetLastShapeError names the part.
+    BodyHandle AddCompound(const CompoundPart* parts, int part_count, const BodySettings& settings);
+    // What the last AddConvexHull or AddCompound found wrong; ShapeProblem::None after success.
+    const ShapeError& GetLastShapeError() const;
     // Land from a square grid of heights: `size` x `size` values, row by row, `spacing`
     // meters apart (see poligon/world/height_map.h). `origin` is the world position of the first
     // point; its y is added to every height. Never moves. `size` must be at least 4.

@@ -25,7 +25,8 @@ The game state must never depend on how fast loading went:
 
 - What the simulation stands on (terrain heights for physics, colliders of trees and rocks) is an **Immediate** source. The game asks for it before every tick with the positions of everything that moves (`RequirePatches({player, animals, thrown things})`), so it is loaded and let go by the game state alone. Body numbers in the physics world therefore come in the same order in every run.
 - Everything that is only drawn is a **Background** source; its timing changes pictures, never the state.
-- A source's `Load` runs on the loading thread: it may only read data the main thread does not change (the cooked files, the whole maps, the rules).
+- A source's `Load` runs on the loading thread: it may only read data the main thread does not change (the cooked files, the whole maps, the rules). It must never call a `PhysicsWorld`, which belongs to the main thread: a patch of collision shapes reads its points in `Load` and adds its bodies (`AddConvexHull`, `AddCompound`) in `Attach`.
+- `convex_shapes_test` brings a patch of 10 hulls in through a `PatchSource` as Immediate and as Background (with `FinishLoading`): rays and a walk give the same numbers to the bit, and after the patch is let go its bodies are gone. Attach costs 68 µs per hull of 24 points, all at once, on the calling thread before the tick in Immediate mode: 20 ms for 300 (see "What it costs" in [physics.md](physics.md)).
 - `streaming_test` walks a character over 1 km of hills cut into 128 m patches, with crates thrown now and then, once with background loads taking 0 ms and once 15 ms: the physics state hash is the same on all 600 ticks, though the slow run handed over 10 drawn patches and the fast one 25.
 
 ## Patches computed from the whole
@@ -118,6 +119,7 @@ What is left against the land held whole with the same shaders: 0.18% (start), 0
 ## Known limits
 
 - One loading thread. Loads are not spread over several threads.
+- An Immediate source's `Load` and `Attach` both run in `RequirePatches`, with no limit per tick, so a patch that is dear to attach (hundreds of convex hulls) shows as one long tick.
 - A streamed terrain's pages are fixed when it is made; a window larger than its pages ends the program with a message.
 - Sky occlusion looks at most one patch far (`reach` up to the patch size).
 - No forest beyond the plants' window: far patches show bare background land. Impostors placed from a forest density map were not built: in `forest_scene`, the only measured scene, the rules plant trees only within 1.2 km of the start, so there is no far forest whose cost could be measured against the limit of 1 ms in high.

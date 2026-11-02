@@ -2,7 +2,7 @@
 
 Bryły, które spadają, zderzają się i zatrzymują, postać, która po nich chodzi, i promienie do pytania, co leży w danym kierunku.
 
-Nagłówek: `poligon/physics/physics.h`. Przykład: `examples/physics/physics`. Test: `tests/physics/physics_test.cpp`.
+Nagłówek: `poligon/physics/physics.h`. Przykłady: `examples/physics/physics`, `examples/physics/convex_shapes`. Testy: `tests/physics/physics_test.cpp`, `tests/physics/convex_shapes_test.cpp`.
 
 ## Jak to działa
 
@@ -16,11 +16,59 @@ Nagłówek: `poligon/physics/physics.h`. Przykład: `examples/physics/physics`. 
 ## Bryły
 
 - Bryła **statyczna** nigdy się nie rusza (grunt, drzewa, ściany). Bryła **dynamiczna** (`BodySettings::dynamic = true`) ma masę (`mass`), spada i daje się popychać.
-- Kształty: `AddBox(half_size)`, `AddSphere(radius)`, `AddCylinder(half_height, radius)` (pionowy), `AddCapsule(half_height, radius)` oraz `AddMesh(vertices, indices)` dla dowolnych trójkątów, tylko statycznie (grunt). Rozmiary to połowy wymiarów; `BodySettings::position` to środek kształtu.
+- Kształty: `AddBox(half_size)`, `AddSphere(radius)`, `AddCylinder(half_height, radius)` (pionowy), `AddCapsule(half_height, radius)`, `AddMesh(vertices, indices)` dla dowolnych trójkątów, tylko statycznie (grunt), oraz `AddConvexHull` i `AddCompound` (niżej). Rozmiary to połowy wymiarów; `BodySettings::position` to środek kształtu.
 - `friction` (tarcie): 0 to lód, 1 to guma. `bounciness` (sprężystość): 0 nie odbija się, 1 odbija się tak szybko, jak przyleciało; z dwóch stykających się brył decyduje bardziej sprężysta.
 - Każde `Add...` zwraca `BodyHandle`. Uchwyty mają numery 1, 2, 3... w kolejności dodawania brył, a numer nigdy nie jest używany ponownie. `GetLastBodyId()` i `IsBody(handle)` pozwalają narzędziu odwiedzić każdą bryłę.
 - Odczyt: `GetPosition`, `GetRotation`, `GetVelocity`, `GetAngularVelocity`, `GetTransform`, `GetBounds`, `IsAsleep`, `IsDynamic`. Bryła, która się zatrzymała, zasypia i nic nie kosztuje, dopóki coś jej nie dotknie.
 - Zmiana: `SetPosition` (od razu, przez wszystko), `SetVelocity`, `AddImpulse` (impuls = masa razy pożądana zmiana prędkości), `RemoveBody`.
+
+## Bryły wypukłe i ciała złożone
+
+**Bryła wypukła** (convex hull) to najmniejszy wypukły kształt wokół zbioru punktów (jak folia naciągnięta na nie). **Ciało złożone** (compound) to jedno ciało z kilku kształtów.
+
+- `AddConvexHull(points, count, convex_radius, settings)` albo bez promienia dla domyślnego. Statyczne lub dynamiczne. Punkty są względem `settings.position`, jak w `AddMesh`, a `GetPosition` zostaje podaną pozycją, gdziekolwiek leży środek punktów. Punkty wewnątrz bryły można podać, są pomijane. Robi to `JPH::ConvexHullShape`.
+- **Promień powłoki** (`kDefaultConvexRadius`, 5 cm, jak w Jolt): Jolt zaokrągla narożniki i krawędzie tym promieniem, do wnętrza punktów: ściany zostają tam, gdzie stawiają je punkty, kształt nie rośnie, a tylko narożniki i krawędzie tracą do około 5 cm. Zderzenia liczą się wtedy na kształcie pomniejszonym o promień z marginesem, co jest tańsze i stabilniejsze niż ostre narożniki. Jolt sam obniża promień na kształtach cienkich lub ostrych (do połowy najmniejszego wymiaru i tak, by żaden narożnik nie przesunął się o więcej niż 5 cm). 0 zostawia wszystkie narożniki ostre, a zderzenia kosztują więcej.
+- `AddCompound(parts, count, settings)`: jedno ciało statyczne przez `JPH::StaticCompoundShape`; `settings.dynamic` równe true to błąd krytyczny, jak w `AddMesh`. `CompoundPart` to prosta struktura: `kind` (`ShapeKind::Box`, `Sphere`, `Capsule`, `Cylinder`, `ConvexHull`), `position` i `rotation` względem ciała oraz rozmiary danego rodzaju. Punkty części są czytane tylko w czasie wywołania.
+- `MakeCapsulePart(a, b, radius)` i `MakeCylinderPart(a, b, radius)` biorą dwa punkty końcowe w dowolnym położeniu, a położenie, obrót i połowę wysokości liczą same. W kapsule `a` i `b` to środki okrągłych końców, w walcu środki płaskich denek.
+- Promienie podają całe ciało w `RayHit::body`, nie część. Części nie da się usunąć osobno; `RemoveBody` zabiera całe ciało.
+- Różne promienie na końcach: Jolt ma `TaperedCylinderShape` (statyczny i dynamiczny) i nie jest używany, bo jeszcze nic go nie potrzebuje.
+
+### Złe dane
+
+`AddConvexHull` i `AddCompound` nigdy nie kończą programu z powodu złych danych kształtu, bo gra wczytująca 1125 kształtów z cudzych plików nie sprawdzi ich wszystkich wcześniej. Wywołanie zwraca nieważny `BodyHandle` (`id` 0), nic nie dodaje, a `GetLastShapeError()` podaje `problem`, `part` (w ciele złożonym, od 0) i `message`; sukces to czyści. Nic nie jest zastępowane innym kształtem: co zrobić z odrzuconym kształtem, wybiera gra, we własnym kodzie i tam to widać. Ciało złożone z jedną złą częścią jest odrzucane w całości; gra może pominąć tę część i wywołać ponownie.
+
+| Dane | Co robi sam Jolt | Co robimy my |
+|---|---|---|
+| null, mniej niż 3 punkty, brak części | błąd | `NoPoints` |
+| NaN lub nieskończoność | nie sprawdza: śmieci albo zawieszenie | `NotFinite` (punkty, rozmiary, położenie, obrót) |
+| wszystkie punkty w jednym miejscu lub na prostej | błąd | `Flat` |
+| wszystkie punkty na płaszczyźnie albo 3 punkty | przyjmuje, objętość 0: bez wnętrza i bez masy | `Flat` |
+| cieńsza niż 2 mm (`kMinConvexHullThickness`), wg odległości środka od najbliższej ściany | przyjmuje | `Flat` |
+| bryła wymagająca ponad 256 narożników | zostawia 256, resztę porzuca bez błędu: bryła mniejsza niż żądana | `TooManyCorners` |
+| ponad 256 punktów, najwyżej 256 narożników | dobrze, punkty wewnętrzne są pomijane | przyjęte (w teście 5008 punktów) |
+| ujemny promień powłoki, rozmiary do 0 włącznie, pokrywające się końce kapsuły lub walca, obrót z samych zer | błąd albo asercja | `BadSize` |
+| wszystko inne, co Jolt odrzuca (bryła, której nie domknie, ciało złożone za głębokie) | błąd | `Refused`, ze słowami Jolta |
+
+`settings.dynamic` w ciele złożonym zostaje błędem krytycznym: to pomyłka w kodzie, nie w danych. Pełny świat (`max_bodies`) też zostaje krytyczny.
+
+### Ile to kosztuje
+
+Zmierzone 2026-11-02 w presecie `release`, na procesorze maszyny z GTX 980 (6 rdzeni). Punkty na kuli, więc każdy punkt jest narożnikiem, a to przypadek najdroższy:
+
+| Punktów w bryle | 8 | 16 | 24 | 32 | 64 | 128 | 255 |
+|---|---|---|---|---|---|---|---|
+| Budowa i dodanie, µs | 17 | 41 | 68 | 103 | 251 | 654 | 1759 |
+
+Łata brył z 24 punktów dodawanych po kolei: 100 w 6,7 ms, 300 w 20 ms, 1125 w 76 ms; ciała złożone z 5 części, w tym jedna bryła z 24 punktów: 7,3, 21, 82 ms. Usuwanie: 0,9 ms na 1125. Build Debug jest około 15 razy wolniejszy (bryła z 24 punktów około 800 µs).
+
+Źródło Immediate robi to wszystko na wątku wywołującym tuż przed tickiem, także `Load`, więc łata 300 brył to widoczne szarpnięcie o jedną lub dwie klatki; przy przesunięciu okna w jednym ticku mogą przyjść trzy łaty. Silnik jeszcze tego nie łagodzi. Dwa wyjścia, żadne niezbudowane:
+
+- **Jeden kształt dla wielu ciał** (cache po modelu): każdy odrębny kształt buduje się raz i współdzieli; ciało kosztuje wtedy około 0,7 µs (zmierzone na kuli). Kosztem jest mały typ uchwytu w interfejsie (`PhysicsShape`, `MakeConvexHull`, `AddBody(shape, settings)`). Pomaga dokładnie na tyle, na ile modele się powtarzają.
+- **Budowa wstępna w wątku wczytującym**: `Load` źródła Immediate działa na wątku wywołującym, więc samo przeniesienie pracy do `Load` nic nie daje; kształty musiałoby zbudować wcześniej źródło Background, zanim będą potrzebne źródłu Immediate. Budowa kształtu nie dotyka żadnego świata, a `ConvexHullBuilder` nie ma wspólnego stanu i zależy tylko od punktów, więc wynik jest ten sam w każdym wątku (odczytane z kodu Jolta, nieprzetestowane, bo to nie jest zbudowane). Usuwa szarpnięcie także dla kształtów, które się nie powtarzają, a kosztuje ten sam typ uchwytu i drugie źródło.
+
+### Determinizm
+
+Bryły wypukłe i ciała złożone to zwykłe ciała: `convex_shapes_test` porównuje `HashState()` we wszystkich 300 tickach dwóch przebiegów. Którekolwiek źródło je wprowadza, to, na czym stoi symulacja gry, musi być źródłem Immediate (patrz [streaming.md](streaming.md)).
 
 ## Postacie
 
@@ -57,6 +105,7 @@ Wzorcem jest `game/src/toy_world.cpp`:
 - Jeszcze bez połączeń (zawiasy, liny), bezwładnych ciał, pojazdów i ciał miękkich; Jolt ma je wszystkie.
 - `PhysicsConfig::max_bodies` (domyślnie 16 384) jest ustalane przy tworzeniu świata; pamięć robocza kroku rośnie razem z nim (1 KB na ciało, co najmniej 16 MB). Kolizje strumieniowanego świata (poligon/world/streaming.h) mogą potrzebować więcej: `forest_scene` używa 65 536.
 - Jeszcze bez zdarzeń zderzeń („to dotknęło tamtego”); gra może pytać tylko promieniami i o pozycje.
-- Bryła dynamiczna nie może mieć kształtu z siatki trójkątów.
+- Bryła dynamiczna nie może mieć kształtu z siatki trójkątów ani złożonego.
+- Bryły wypukłe nie są współdzielone między ciałami: każde `AddConvexHull` buduje własną, patrz „Ile to kosztuje”.
 - Kształty kolizyjne nie są rysowane drucianą siatką. `forest_scene` (klawisz B) rysuje zamiast tego pudełko otaczające każdej bryły jako pełne kolorowe pudło.
 - Renderer nie ma jeszcze siatek kuli ani walca, więc okrągłe bryły są w przykładach rysowane jako pudełka.

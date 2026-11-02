@@ -1,1 +1,2 @@
 poligon_add_test(physics_test)
+poligon_add_test(convex_shapes_test)

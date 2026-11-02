@@ -2,7 +2,7 @@
 
 Bodies that fall, collide and come to rest, a character that walks on them, and rays for asking what lies in a direction.
 
-Header: `poligon/physics/physics.h`. Example: `examples/physics/physics`. Test: `tests/physics/physics_test.cpp`.
+Header: `poligon/physics/physics.h`. Examples: `examples/physics/physics`, `examples/physics/convex_shapes`. Tests: `tests/physics/physics_test.cpp`, `tests/physics/convex_shapes_test.cpp`.
 
 ## How it works
 
@@ -16,11 +16,59 @@ Header: `poligon/physics/physics.h`. Example: `examples/physics/physics`. Test: 
 ## Bodies
 
 - A **static** body never moves (ground, trees, walls). A **dynamic** body (`BodySettings::dynamic = true`) has a `mass`, falls, and is pushed around.
-- Shapes: `AddBox(half_size)`, `AddSphere(radius)`, `AddCylinder(half_height, radius)` (upright), `AddCapsule(half_height, radius)`, and `AddMesh(vertices, indices)` for any triangles, static only (ground). Sizes are half extents; `BodySettings::position` is the center of the shape.
+- Shapes: `AddBox(half_size)`, `AddSphere(radius)`, `AddCylinder(half_height, radius)` (upright), `AddCapsule(half_height, radius)`, `AddMesh(vertices, indices)` for any triangles, static only (ground), and `AddConvexHull` and `AddCompound` (below). Sizes are half extents; `BodySettings::position` is the center of the shape.
 - `friction`: 0 is ice, 1 is rubber. `bounciness`: 0 does not bounce, 1 bounces back as fast as it came; of two bodies that meet, the bouncier one decides.
 - Each `Add...` returns a `BodyHandle`. Handles are numbered 1, 2, 3... in the order bodies are added, and a number is never reused. `GetLastBodyId()` and `IsBody(handle)` let a tool visit every body.
 - Reading: `GetPosition`, `GetRotation`, `GetVelocity`, `GetAngularVelocity`, `GetTransform`, `GetBounds`, `IsAsleep`, `IsDynamic`. A body that has come to rest falls asleep and costs nothing until something touches it.
 - Changing: `SetPosition` (at once, through anything), `SetVelocity`, `AddImpulse` (impulse = mass times the change of velocity wanted), `RemoveBody`.
+
+## Convex hulls and compounds
+
+A **convex hull** is the smallest convex shape around a set of points (think of cling film pulled over them). A **compound** is one body made of several shapes.
+
+- `AddConvexHull(points, count, convex_radius, settings)`, or without the radius for the default. Static or dynamic. Points are relative to `settings.position`, as in `AddMesh`, and `GetPosition` stays the position given wherever the points' center lies. Points inside the hull may be given and are ignored. Made by `JPH::ConvexHullShape`.
+- **Convex radius** (`kDefaultConvexRadius`, 5 cm, as in Jolt): Jolt rounds corners and edges with this radius, inside the points: the faces stay where the points put them, the shape does not grow, and only corners and edges lose up to about 5 cm. Collisions then run on the shape shrunk by the radius with a margin, which is cheaper and steadier than sharp corners. Jolt lowers the radius by itself on thin or sharp shapes (to half the thinnest size, and so that no corner moves more than 5 cm). 0 keeps every corner sharp and collisions cost more.
+- `AddCompound(parts, count, settings)`: one static body through `JPH::StaticCompoundShape`; `settings.dynamic` true is a fatal error, as in `AddMesh`. A `CompoundPart` is a plain structure: `kind` (`ShapeKind::Box`, `Sphere`, `Capsule`, `Cylinder`, `ConvexHull`), `position` and `rotation` relative to the body, and the sizes of its kind. The parts' points are read only during the call.
+- `MakeCapsulePart(a, b, radius)` and `MakeCylinderPart(a, b, radius)` take two end points in any position and work out position, rotation and half height. A capsule's `a` and `b` are the centers of its round ends; a cylinder's are the centers of its flat ends.
+- Rays give the whole body in `RayHit::body`, not the part. A part cannot be removed by itself; `RemoveBody` takes the whole body.
+- Different radii at the two ends: Jolt has `TaperedCylinderShape` (static and dynamic), and it is not used, as nothing needs it yet.
+
+### Bad data
+
+`AddConvexHull` and `AddCompound` never end the program on bad shape data, since a game loading 1125 shapes from foreign files cannot check them all first. The call returns an invalid `BodyHandle` (`id` 0), adds nothing, and `GetLastShapeError()` gives `problem`, `part` (for a compound, from 0) and a `message`; a success clears it. Nothing is ever replaced by another shape: what to do with a refused shape is the game's choice, in its own code and visible there. A compound with one bad part is refused whole; the game may leave the part out and call again.
+
+| Data | What Jolt does alone | What we do |
+|---|---|---|
+| null, fewer than 3 points, no parts | error | `NoPoints` |
+| NaN or infinity | no check: garbage or a hang | `NotFinite` (points, sizes, position, rotation) |
+| all points on one spot or line | error | `Flat` |
+| all points on one plane, or 3 points | accepts, volume 0: no inside, no mass | `Flat` |
+| thinner than 2 mm (`kMinConvexHullThickness`), by the distance from the center to the nearest face | accepts | `Flat` |
+| a hull needing more than 256 corners | keeps 256, drops the rest, no error: a smaller hull than asked | `TooManyCorners` |
+| more than 256 points, 256 corners or fewer | fine, inner points are ignored | taken (5008 points in the test) |
+| negative convex radius, sizes at or under 0, capsule or cylinder ends that coincide, a zero rotation | error, or asserts | `BadSize` |
+| anything else Jolt refuses (a hull it cannot close, a compound too deep) | error | `Refused`, with Jolt's words |
+
+`settings.dynamic` on a compound stays fatal: that is a mistake in the code, not in the data. The world being full (`max_bodies`) stays fatal too.
+
+### What it costs
+
+Measured on 2026-11-02 in the `release` preset, on the GTX 980 machine's processor (6 cores). Points on a sphere, so every point is a corner, which is the dearest case:
+
+| Points in a hull | 8 | 16 | 24 | 32 | 64 | 128 | 255 |
+|---|---|---|---|---|---|---|---|
+| Building and adding, µs | 17 | 41 | 68 | 103 | 251 | 654 | 1759 |
+
+A patch of hulls of 24 points, added one after another: 100 in 6.7 ms, 300 in 20 ms, 1125 in 76 ms; compounds of 5 parts, one of them a hull of 24 points: 7.3, 21, 82 ms. Removing them: 0.9 ms for 1125. The Debug build is about 15 times slower (a hull of 24 points about 800 µs).
+
+An Immediate source does all of this on the calling thread just before a tick, and `Load` too, so a patch of 300 hulls is a visible hitch of one or two frames; three patches can arrive in one tick when the window moves. Nothing in the engine softens this yet. Two ways out, neither built:
+
+- **One shape for many bodies** (a cache by model): build each distinct shape once and share it; a body then costs about 0.7 µs (measured with a sphere). The cost is a small handle type in the interface (`PhysicsShape`, `MakeConvexHull`, `AddBody(shape, settings)`). It helps exactly as much as models repeat.
+- **Building ahead on the loading thread**: an Immediate source's `Load` runs on the calling thread, so moving the work into `Load` gains nothing by itself; a Background source would have to build the shapes before the Immediate one needs them. Building a shape touches no world, and `ConvexHullBuilder` has no shared state and depends only on the points, so the result is the same on any thread (read in Jolt's code, not tested, as this is not built). It removes the hitch for shapes that do not repeat, and costs the same handle type plus the second source.
+
+### Determinism
+
+Hulls and compounds are ordinary bodies: `convex_shapes_test` compares `HashState()` on all 300 ticks of two runs. Whichever source brings them in, what a game's simulation stands on must be an Immediate source (see [streaming.md](streaming.md)).
 
 ## Characters
 
@@ -57,6 +105,7 @@ Header: `poligon/physics/physics.h`. Example: `examples/physics/physics`. Test: 
 - No joints (hinges, ropes), no ragdolls, no vehicles, no soft bodies yet; Jolt has them all.
 - `PhysicsConfig::max_bodies` (16 384 by default) is fixed when the world is made; the scratch memory of a step grows with it (1 KB per body, at least 16 MB). A streamed world's collisions (poligon/world/streaming.h) can need more: `forest_scene` uses 65 536.
 - No contact events yet ("this touched that"); a game can ask with rays and positions only.
-- A dynamic body cannot have a triangle mesh as its shape.
+- A dynamic body cannot have a triangle mesh or a compound as its shape.
+- Hulls are not shared between bodies: every `AddConvexHull` builds its own, see "What it costs".
 - Collision shapes are not drawn as wireframes. `forest_scene` (key B) draws each body's bounding box as a solid colored box instead.
 - No sphere or cylinder meshes in the renderer yet, so round bodies are drawn as boxes in the examples.

@@ -25,7 +25,8 @@ Stan gry nie może zależeć od tego, jak szybko szło wczytywanie:
 
 - To, na czym stoi symulacja (wysokości terenu dla fizyki, kolizje drzew i kamieni), jest źródłem **Immediate**. Gra prosi o nie przed każdym tickiem z pozycjami wszystkiego, co się rusza (`RequirePatches({gracz, zwierzęta, rzucone rzeczy})`), więc jest wczytywane i zwalniane wyłącznie według stanu gry. Numery ciał w świecie fizyki przychodzą przez to w tej samej kolejności w każdym przebiegu.
 - Wszystko, co jest tylko rysowane, to źródła **Background**; ich czas zmienia obrazy, nigdy stan.
-- `Load` źródła działa w wątku wczytującym: wolno mu tylko czytać dane, których główny wątek nie zmienia (wypieczone pliki, całe mapy, reguły).
+- `Load` źródła działa w wątku wczytującym: wolno mu tylko czytać dane, których główny wątek nie zmienia (wypieczone pliki, całe mapy, reguły). Nie wolno mu nigdy wołać `PhysicsWorld`, który należy do głównego wątku: łata kształtów kolizji czyta punkty w `Load`, a ciała dodaje (`AddConvexHull`, `AddCompound`) w `Attach`.
+- `convex_shapes_test` wprowadza łatę 10 brył wypukłych przez `PatchSource` jako Immediate i jako Background (z `FinishLoading`): promienie i przejście dają te same liczby co do bitu, a po odłączeniu łaty jej ciał nie ma. Dołączenie kosztuje 68 µs na bryłę z 24 punktów, naraz, w trybie Immediate na wątku wywołującym przed tickiem: 20 ms na 300 brył (patrz „Ile to kosztuje” w [physics.md](physics.md)).
 - `streaming_test` prowadzi postać przez 1 km wzgórz pociętych na łaty po 128 m, z rzucanymi co jakiś czas skrzyniami, raz z wczytywaniem w tle trwającym 0 ms, raz 15 ms: skrót stanu fizyki jest ten sam we wszystkich 600 tickach, choć wolny przebieg przekazał 10 łat grafiki, a szybki 25.
 
 ## Łaty liczone z całości
@@ -118,6 +119,7 @@ Co zostało wobec lądu trzymanego w całości przy tych samych shaderach: 0,18%
 ## Znane ograniczenia
 
 - Jeden wątek wczytujący. Wczytania nie są rozkładane na kilka wątków.
+- `Load` i `Attach` źródła Immediate działają oba w `RequirePatches`, bez limitu na tick, więc łata droga w dołączaniu (setki brył wypukłych) daje jeden długi tick.
 - Strony strumieniowanego terenu są ustalane przy jego tworzeniu; okno większe niż liczba stron kończy program komunikatem.
 - Zasłonięcie nieba sięga najdalej o jedną łatę (`reach` do rozmiaru łaty).
 - Bez lasu poza oknem roślin: dalekie łaty pokazują goły ląd tła. Impostory stawiane z mapy gęstości lasu nie zostały zbudowane: w `forest_scene`, jedynej mierzonej scenie, reguły sadzą drzewa tylko do 1,2 km od startu, więc nie ma dalekiego lasu, którego koszt dałoby się zmierzyć wobec granicy 1 ms w high.
