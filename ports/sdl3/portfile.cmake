@@ -100,7 +100,7 @@ vcpkg_cmake_configure(
         -DSDL_X11_XTEST=OFF
         -DSDL_INSTALL_CMAKEDIR_ROOT=share/${PORT}
         # Specifying the revision skips the need to use git to determine a version
-        -DSDL_REVISION=vcpkg-poligon-1
+        -DSDL_REVISION=vcpkg-poligon-2
     MAYBE_UNUSED_VARIABLES
         SDL_FORCE_STATIC_VCRT
 )
