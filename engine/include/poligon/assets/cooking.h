@@ -51,6 +51,9 @@ struct AssetEntry {
     int texture_max_size = 0;
     // Given to all the model's materials (ModelMaterial::occlusion_direct), 0 to 1.
     float occlusion_direct = 0.0f;
+    // Materials the file marks as "blend" that are cooked as cut-outs at 0.5 instead (leaves:
+    // blending thousands of leaf cards one by one would be enormously dear), by name; "*" = all.
+    std::vector<std::string> blend_as_cutout;
     // The line in the list file where the asset starts, for error messages.
     int line = 0;
 };
@@ -71,6 +74,10 @@ struct CookReport {
     int cooked = 0;    // assets written
     int up_to_date = 0;  // assets whose cooked file was newer than their sources
     std::vector<std::string> errors;
+    // "asset: material" for each blended material of the models cooked now (not those up to
+    // date): each is drawn one object at a time, so a leaf among them is a mistake to catch
+    // here and turn into a cut-out with blend_as_cutout.
+    std::vector<std::string> blended_materials;
 };
 
 // Cooks every asset of the list whose cooked file is missing or older than its sources

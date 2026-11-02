@@ -4,6 +4,7 @@ poligon_add_example(height_map_land ${CMAKE_BINARY_DIR}/test_output/example_heig
 poligon_add_example(water ${CMAKE_BINARY_DIR}/test_output/example_water.png)
 poligon_add_example(plant_rules ${CMAKE_BINARY_DIR}/test_output/example_plant_rules.png)
 poligon_add_example(vegetation ${CMAKE_BINARY_DIR}/test_output/example_vegetation.png)
+poligon_add_example(blended_plants ${CMAKE_BINARY_DIR}/test_output/example_blended_plants.png)
 poligon_add_example(wind ${CMAKE_BINARY_DIR}/test_output/example_wind.png)
 poligon_add_example(ground_cover ${CMAKE_BINARY_DIR}/test_output/example_ground_cover.png)
 poligon_add_example(particles ${CMAKE_BINARY_DIR}/test_output/example_particles.png)

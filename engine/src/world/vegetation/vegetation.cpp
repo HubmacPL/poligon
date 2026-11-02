@@ -399,6 +399,26 @@ void Vegetation::Draw(Renderer& renderer, const Camera& camera) {
             return;
         }
         for (const VegetationPart& part : level.parts) {
+            if (part.material.blend == BlendMode::Blend) {
+                if (options.draw_in_view) {
+                    // Sorted with everything blended, so one plant at a time. The fade carried
+                    // in [3][3] (see below) and the brightness in [0][3] go into the color.
+                    for (glm::mat4 plant : transforms) {
+                        Material material = part.material;
+                        const float brightness = GetInstanceBrightness(plant);
+                        const float fade = plant[3][3];
+                        material.color.r *= brightness;
+                        material.color.g *= brightness;
+                        material.color.b *= brightness;
+                        material.color.a *= fade >= 0.0f ? fade : 1.0f + fade;
+                        SetInstanceBrightness(plant, 1.0f);
+                        plant[3][3] = 1.0f;
+                        renderer.DrawMesh(part.mesh, origin, plant * part.local, material);
+                    }
+                    impl.stats.blended_parts += static_cast<int>(transforms.size());
+                }
+                continue;
+            }
             const glm::mat4* data = transforms.data();
             if (part.local != glm::mat4(1.0f)) {
                 // The plant's matrix times the part's; the fade in [3][3] carries over, since

@@ -93,7 +93,7 @@ ModelMaterial ConvertMaterial(const aiScene& scene, const aiMaterial& source,
             material.alpha_cutoff = 0.5f;
             source.Get(AI_MATKEY_GLTF_ALPHACUTOFF, material.alpha_cutoff);
         } else if (std::strcmp(alpha_mode.C_Str(), "BLEND") == 0) {
-            material.alpha_cutoff = 0.5f;
+            material.blend = true;
         }
     }
     bool two_sided = false;

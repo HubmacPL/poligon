@@ -65,6 +65,12 @@ int main(int argc, char** argv) {
     for (const std::string& failure : report.errors) {
         std::fprintf(stderr, "asset_cooker: %s\n", failure.c_str());
     }
+    for (const std::string& material : report.blended_materials) {
+        std::printf("asset_cooker: blended material: %s\n", material.c_str());
+    }
+    if (report.cooked > 0) {
+        std::printf("asset_cooker: %d blended materials in the models cooked now\n", static_cast<int>(report.blended_materials.size()));
+    }
     if (!level_path.empty()) {
         // The level's lines for plant rules and ground layers are kept for their readers.
         std::vector<std::string> prefixes = poligon::GetPlantRuleWords();

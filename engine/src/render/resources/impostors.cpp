@@ -17,6 +17,16 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
         frames_per_side * frame_size > 8192) {
         FatalError("Renderer::BakeImpostor: needs parts, 2 to 32 frames per side and at most 8192 pixels per side");
     }
+    // Blended parts are left out of the pictures: an impostor is solid or cut out, and a pane
+    // baked solid would be a wall. They still count for the box, so that the card has the
+    // model's size.
+    bool has_solid_part = false;
+    for (int i = 0; i < count; ++i) {
+        has_solid_part = has_solid_part || parts[i].material.blend != BlendMode::Blend;
+    }
+    if (!has_solid_part) {
+        FatalError("Renderer::BakeImpostor: every part is blended, so there is nothing to bake");
+    }
     // The box around all parts gives the sphere every frame shows.
     glm::vec3 low(std::numeric_limits<float>::max());
     glm::vec3 high(-std::numeric_limits<float>::max());
@@ -158,6 +168,9 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
 
             for (int i = 0; i < count; ++i) {
                 const ImpostorPart& part = parts[i];
+                if (part.material.blend == BlendMode::Blend) {
+                    continue;
+                }
                 SDL_GPUGraphicsPipeline* pipeline = pipelines[part.material.double_sided ? 1 : 0];
                 if (pipeline != bound_pipeline) {
                     SDL_BindGPUGraphicsPipeline(pass, pipeline);

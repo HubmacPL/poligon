@@ -50,6 +50,20 @@ vegetation.Draw(renderer, camera);
 - Poziom z ustawionym `impostor` jest rysowany jako ten impostor zamiast swoich części (`DrawImpostorInstances`). Impostory nie rzucają cieni; jeśli poziomem cienia byłby impostor, cień rzuca ostatni poziom z siatkami.
 - Cień rośliny też nie urywa się na `shadow_distance` w jednym kroku: na ostatniej części `fade_width` tej odległości rozpływa się tym samym wzorem. Rzucające cień powinny sięgać dalej niż pokazywane cienie (`forest_scene`: 110 m dla drzew przy zasięgu cieni 65 m), bo drzewo za zasięgiem cieni nadal rzuca cień do środka; inaczej cienie pojawiają się dopiero, gdy ich drzewo wejdzie w zasięg.
 
+## Części mieszane
+
+Roślina może mieć część przezroczystą (`VegetationPart::material.blend = BlendMode::Blend`: okno chaty, woda na skale). Takiej części nie da się instancjonować, bo powierzchnie mieszane trzeba sortować po jednej, więc system dzieli roślinę:
+
+- Części pełne zostają instancjonowane. Część mieszana każdej rośliny w widocznej komórce i w zasięgu swojego poziomu idzie przez `Renderer::DrawMesh` do sortowanej kolejki przebiegu mieszania. `VegetationStats::blended_parts` je liczy.
+- **Zanikanie między poziomami:** część mieszana nie rozpuszcza się ditheringiem, bo byłoby to widać przez przezroczystą powierzchnię. Jej alfa spada wraz z zanikaniem: tam, gdzie część pełna byłaby rozpuszczona w połowie, szyba ma połowę alfy. Jeśli następny poziom ma tę samą część, wchodzi ona alfą w tym samym czasie; jeśli nie, zanika.
+- **Impostory:** `Renderer::BakeImpostor` pomija części mieszane na obrazach, bo szyba upieczona jako pełna byłaby ścianą, a wycięcie 0,5 zamieniłoby szkło w nic albo w pełną taflę zależnie od jego alfy. Dalej liczą się do rozmiaru karty. W impostorze okno jest więc dziurą, przez którą widać to, co pokazują części pełne za nim; modelu z samych części mieszanych nie da się upiec (błąd krytyczny). Części prostszego poziomu siatki dopasowują się jak zawsze po nazwie materiału, więc poziom, którego plik nie ma szyby, jest bez szyby.
+- **Cienie:** części mieszane ich nie rzucają i nie ma ich w partiach cieni, także dla rośliny w `shadow_only`.
+- **Jasność i wiatr:** jasność z `AddInstance` mnoży kolor części; wiatr działa jak na każdej siatce, z odpowiedzią materiału.
+- **Pokrywa ziemi** odrzuca materiał mieszany błędem krytycznym w `GroundCover::AddLayer`: kępy idą w dziesiątki tysięcy, a każda kosztowałaby wywołanie rysowania.
+- **Druga droga** to instancjonowanie części mieszanych jednego gatunku w jednym wywołaniu, sortowanych co klatkę na procesorze; rozbiłaby kolejność względem innych obiektów mieszanych, chyba że sortować je razem. Niezbudowane i niezmierzone: przy 1000 szyb droga powyżej kosztuje 0,5 ms procesora.
+
+Koszt w scenie `examples/world/blended_plants` (1920 x 1080, GTX 980, 300 klatek, szyby szerokie na około 30 pikseli, dwa przebiegi, pamięć karty najwyżej 1,5 GB z 4): klatka 1,5 ms przy 1 szybie, 1,6 ms przy 100, 1,75 ms przy 1000; `FrameStats::cpu_milliseconds` (`EndFrame`, z sortowaniem i zapisem poleceń) 0,17, 0,25, 0,74 ms. Każdy pokryty piksel kosztuje jak każda oświetlana powierzchnia, więc duże szyby kosztują więcej.
+
 ## Pokrywa ziemi
 
 Trawa, paprocie, pokrzywy, ściółka, drobne rośliny i kamyki: za dużo, żeby je przechowywać dla mapy, więc powstają w locie wokół kamery (`poligon/world/ground_cover.h`). Przykład: `examples/world/ground_cover`; test: `tests/world/ground_cover_test.cpp`.
@@ -183,6 +197,7 @@ blender -b --factory-startup -P tools/assets/simplify_model.py -- WEJŚCIE WYJŚ
 
 ## Znane ograniczenia
 
+- Części mieszane rysują się po jednej: nadają się na dziesiątki lub setki, nigdy na liście (`blend_as_cutout` w liście assetów).
 - Bez wiatru.
 - Rośliny rozmieszcza wywołujący; reguły zależne od wysokości terenu, nachylenia i rodzaju podłoża przyjdą razem z terenem.
 - Odrzucanie działa na procesorze, roślina po roślinie. Wystarcza dla dziesiątek tysięcy roślin; kilometr kwadratowy gęstego poszycia będzie go potrzebował na karcie graficznej.

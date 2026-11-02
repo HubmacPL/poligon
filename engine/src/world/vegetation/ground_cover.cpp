@@ -239,6 +239,14 @@ int GroundCover::AddLayer(const GroundCoverLayer& layer) {
         layer.brightness_max < layer.brightness_min) {
         FatalError("GroundCover::AddLayer: density must not be negative and scales must be above zero, min at most max");
     }
+    for (const VegetationLevel& level : layer.species.levels) {
+        for (const VegetationPart& part : level.parts) {
+            if (part.material.blend == BlendMode::Blend) {
+                FatalError("GroundCover::AddLayer: a blended material cannot grow as ground cover: it would be drawn tuft by "
+                           "tuft, sorted (use a cut-out material; for a model, blend_as_cutout in the asset list)");
+            }
+        }
+    }
     impl_->layers.push_back(layer);
     impl_->species_ids.push_back(impl_->vegetation.AddSpecies(layer.species));
     return static_cast<int>(impl_->layers.size()) - 1;

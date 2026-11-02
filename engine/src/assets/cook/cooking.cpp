@@ -38,13 +38,36 @@ CompressedImage CompressModelImage(const Image& image, TextureFormat format, boo
     return CompressImage(image, options);
 }
 
-bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs::path& output, std::string& error) {
+bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs::path& output, std::vector<std::string>& blended,
+               std::string& error) {
     Model model;
     if (!LoadModelFromFile((source_folder / entry.source).string().c_str(), model, error)) {
         return false;
     }
     for (ModelMaterial& material : model.materials) {
         material.occlusion_direct = entry.occlusion_direct;
+    }
+    for (const std::string& name : entry.blend_as_cutout) {
+        bool found = false;
+        for (ModelMaterial& material : model.materials) {
+            if (name != "*" && material.name != name) {
+                continue;
+            }
+            found = true;
+            if (material.blend) {
+                material.blend = false;
+                material.alpha_cutoff = 0.5f;
+            }
+        }
+        if (!found && name != "*") {
+            error = "blend_as_cutout: the model has no material \"" + name + "\"";
+            return false;
+        }
+    }
+    for (const ModelMaterial& material : model.materials) {
+        if (material.blend) {
+            blended.push_back(entry.name + ": " + material.name);
+        }
     }
     Writer writer;
     const std::string header = kModelFileHeader;
@@ -57,7 +80,8 @@ bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs:
         animation_archive = BuildAnimationSet(model.skeleton, model.animations)->SaveArchive();
     }
     writer.Array(animation_archive);
-    // Each material's five images, compressed: color (BC1, or BC3 for cut-outs), normal
+    // Each material's five images, compressed: color (BC1, or BC3 for cut-outs and blended
+    // materials, which are the ones that read its alpha), normal
     // map (BC5: x and y), occlusion-roughness-metallic (BC1), emission (BC1, a color),
     // occlusion (BC4: one channel).
     for (const ModelMaterial& material : model.materials) {
@@ -69,7 +93,7 @@ bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs:
             if (image.width == 0) {
                 continue;
             }
-            const TextureFormat format = slot == 0 ? (material.alpha_cutoff > 0.0f ? TextureFormat::Bc3 : TextureFormat::Bc1)
+            const TextureFormat format = slot == 0 ? (material.alpha_cutoff > 0.0f || material.blend ? TextureFormat::Bc3 : TextureFormat::Bc1)
                                          : slot == 1 ? TextureFormat::Bc5
                                          : slot == 4 ? TextureFormat::Bc4
                                                      : TextureFormat::Bc1;
@@ -181,6 +205,21 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
         std::string value;
         words >> value;
         std::string extra;
+        if (key == "blend_as_cutout") {
+            // Takes the rest of the line: material names may hold spaces.
+            if (parsed.entries.empty() || parsed.entries.back().kind != AssetKind::Model) {
+                return fail("\"blend_as_cutout\" is a setting of a model");
+            }
+            std::string name = value;
+            while (words >> extra) {
+                name += " " + extra;
+            }
+            if (name.empty()) {
+                return fail("\"blend_as_cutout\" needs a material name, or * for all");
+            }
+            parsed.entries.back().blend_as_cutout.push_back(name);
+            continue;
+        }
         if (key == "texture" || key == "model") {
             if (value.empty() || !IsValidName(value)) {
                 return fail("\"" + key + "\" needs a name of letters, digits, _ - . and /");
@@ -300,7 +339,7 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
         }
         std::string error;
         const bool ok = entry.kind == AssetKind::Texture ? CookTexture(entry, source_folder, output, error)
-                                                         : CookModel(entry, source_folder, output, error);
+                                                         : CookModel(entry, source_folder, output, report.blended_materials, error);
         if (ok) {
             ++report.cooked;
         } else {

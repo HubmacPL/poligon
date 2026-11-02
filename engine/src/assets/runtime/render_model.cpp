@@ -27,6 +27,7 @@ RenderModel UploadModel(Renderer& renderer, const Model& model) {
         Material material;
         material.color = source.base_color;
         material.alpha_cutoff = source.alpha_cutoff;
+        material.blend = source.blend ? BlendMode::Blend : BlendMode::Opaque;
         material.double_sided = source.double_sided;
         material.back_faces_keep_normal = source.back_faces_keep_normal;
         material.casts_ambient_occlusion = source.casts_ambient_occlusion;

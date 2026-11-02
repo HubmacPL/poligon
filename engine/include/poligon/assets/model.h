@@ -23,8 +23,12 @@ struct ModelMaterial {
     std::string name;
     Color base_color;  // linear
     // See Material in renderer.h. Set from the file's alpha mode: "mask" gives the file's
-    // cutoff, "blend" (true transparency, not supported yet) is drawn as a cutout at 0.5.
+    // cutoff, "blend" gives `blend` (and a cutoff of 0).
     float alpha_cutoff = 0.0f;
+    // See-through by alpha (BlendMode::Blend): the file's alpha mode "blend". The alpha is
+    // base_color's times the base color texture's. The asset list's blend_as_cutout turns this
+    // into a cut-out at 0.5, for leaves that files mark as "blend".
+    bool blend = false;
     bool double_sided = false;
     // See Material in renderer.h. Not part of model files; set by code (grass made by code).
     bool back_faces_keep_normal = false;

@@ -464,7 +464,7 @@ void Renderer::DrawMeshInstances(MeshHandle mesh_handle, const Material& materia
         FatalError("Renderer::DrawMeshInstances: skinned meshes cannot be instanced");
     }
     if (material.blend == BlendMode::Blend) {
-        FatalError("Renderer::DrawMeshInstances: blended materials are drawn with DrawMesh, one object at a time (sorted)");
+        FatalError("Renderer::DrawMeshInstances: blended materials are drawn with DrawMesh, one object at a time (sorted); Vegetation does this for its parts");
     }
     if (count < 0 || (count > 0 && transforms == nullptr)) {
         FatalError("Renderer::DrawMeshInstances: needs one transform per instance");

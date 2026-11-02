@@ -50,6 +50,20 @@ vegetation.Draw(renderer, camera);
 - A level with `impostor` set is drawn as that impostor instead of its parts (`DrawImpostorInstances`). Impostors cast no shadows; if the shadow level would be an impostor, the last mesh level casts the shadow.
 - A plant's shadow does not stop at `shadow_distance` in one step either: over the last `fade_width` of that distance it dissolves by the same pattern. Casters should reach further than the shadows are shown (`forest_scene`: 110 m for trees against a shadow range of 65 m), because a tree beyond the shadow range still throws its shadow into it; otherwise shadows appear only when their tree comes within range.
 
+## Blended parts
+
+A plant may have a see-through part (`VegetationPart::material.blend = BlendMode::Blend`: the window of a hut, water on a rock). Such a part cannot be instanced, because blended surfaces must be sorted one by one, so the system splits the plant:
+
+- The solid parts stay instanced. The blended part of each plant that is in a visible cell and within its level's range goes through `Renderer::DrawMesh`, into the sorted queue of the blend pass. `VegetationStats::blended_parts` counts them.
+- **Fading between levels:** a blended part does not dissolve by dithering, which would show through a see-through surface. Its alpha falls with the fade: at the point where a solid part would be half dissolved, the pane has half its alpha. If the next level has the same part, it comes in by alpha at the same time; if not, it fades away.
+- **Impostors:** `Renderer::BakeImpostor` leaves blended parts out of the pictures, as a pane baked solid would be a wall, and a cut-out at 0.5 would turn glass into either nothing or a solid sheet according to its alpha. They still count for the size of the card. So in an impostor a window is a hole showing what the solid parts behind it show; a model with only blended parts cannot be baked (fatal error). Parts on a simpler mesh level are matched by material name as always, so a level whose file lacks the pane has no pane.
+- **Shadows:** blended parts cast none and are left out of shadow batches, also for a plant in `shadow_only`.
+- **Brightness and wind:** `AddInstance`'s brightness multiplies the part's color; wind works as on any mesh with the material's response.
+- **Ground cover** refuses a blended material with a fatal error in `GroundCover::AddLayer`: tufts come in tens of thousands, each would cost a draw call.
+- **The other way** would be instancing blended parts of one species in one draw call, sorted on the processor every frame; it would break the order against other blended objects unless they were sorted together. Not built and not measured: at 1000 panes the way above costs 0.5 ms of the processor.
+
+Cost, in the scene of `examples/world/blended_plants` (1920 x 1080, GTX 980, 300 frames, panes about 30 pixels wide, two runs, the card's memory at most 1.5 GB of its 4): frame 1.5 ms with 1 pane, 1.6 ms with 100, 1.75 ms with 1000; `FrameStats::cpu_milliseconds` (`EndFrame`, with the sort and recording) 0.17, 0.25, 0.74 ms. Each covered pixel costs what any lit surface does, so large panes cost more than these.
+
 ## Ground cover
 
 Grass, ferns, nettles, litter, small plants and pebbles: too many to store for a map, so they are made on the fly around the camera (`poligon/world/ground_cover.h`). Example: `examples/world/ground_cover`; test: `tests/world/ground_cover_test.cpp`.
@@ -183,6 +197,7 @@ blender -b --factory-startup -P tools/assets/simplify_model.py -- INPUT OUTPUT.g
 
 ## Known limits
 
+- Blended parts are drawn one at a time: fit for dozens or hundreds, never for leaves (`blend_as_cutout` in the asset list).
 - No wind.
 - Plants are placed by the caller; rules that follow terrain height, slope and ground type come with the terrain.
 - Culling runs on the processor, plant by plant. Fine for tens of thousands of plants; a square kilometer of dense undergrowth will need it on the graphics card.

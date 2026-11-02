@@ -27,11 +27,14 @@ namespace fs = std::filesystem;
 // 3: materials carry emission (a color, a strength and a fourth image).
 // 4: vertices carry a second set of texture coordinates, materials an occlusion image.
 // 5: materials carry occlusion_direct.
-constexpr int kCookVersion = 5;
+// 6: materials carry blend; glTF's BLEND is no longer cooked as a cut-out at 0.5.
+constexpr int kCookVersion = 6;
 
 // The first bytes of a cooked model file (.pmodel). Older versions are still read: version
-// 3 (no occlusion_direct: 0) and version 2 (also no uv1, no occlusion image: uv1 = uv).
-inline constexpr const char* kModelFileHeader = "poligon-model 4\n";
+// 4 (no blend: its materials stay as they were cooked, BLEND ones cut out at 0.5), version 3
+// (also no occlusion_direct: 0) and version 2 (also no uv1, no occlusion image: uv1 = uv).
+inline constexpr const char* kModelFileHeader = "poligon-model 5\n";
+inline constexpr const char* kModelFileHeaderVersion4 = "poligon-model 4\n";
 inline constexpr const char* kModelFileHeaderVersion3 = "poligon-model 3\n";
 inline constexpr const char* kModelFileHeaderVersion2 = "poligon-model 2\n";
 

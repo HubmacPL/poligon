@@ -30,7 +30,11 @@ namespace poligon {
 //
 // Plants are placed once (AddInstance) and stay; Draw is called every frame.
 
-// One mesh of a plant with its material, placed relative to the plant's foot.
+// One mesh of a plant with its material, placed relative to the plant's foot. A part with
+// BlendMode::Blend (the window of a hut, water on a rock) cannot be instanced: it is drawn
+// plant by plant through Renderer::DrawMesh, sorted with everything blended, and only for
+// plants in view and in range. It casts no shadow. Fading between levels it fades by its alpha
+// instead of dissolving. See vegetation.md.
 struct VegetationPart {
     MeshHandle mesh;
     Material material;
@@ -82,6 +86,8 @@ struct VegetationStats {
     int cells_hidden_by_terrain = 0;
     // Renderer::DrawMeshInstances and DrawImpostorInstances calls made.
     int batches = 0;
+    // Blended parts drawn one by one (Renderer::DrawMesh), counting each plant's each part.
+    int blended_parts = 0;
 };
 
 class Vegetation {
