@@ -107,7 +107,7 @@ All four are on when Poligon is the project being built (`PROJECT_IS_TOP_LEVEL`)
 - `assimp` (BSD-3; brings kubazip, pugixml and rapidjson under MIT, poly2tri under BSD-3, minizip and zlib under zlib, polyclipping and utfcpp under Boost; vcpkg also lists ISC for a bundled part).
 - `glm` (MIT or "Happy Bunny"; we use it under MIT).
 - `flecs` (MIT; contains pieces under BSD-2, MIT and one in the public domain).
-- `sdl3` 3.4.18 (zlib, with parts under MIT, Apache 2.0 and BSD-3) with the `vulkan` feature: an altered version, not the original SDL, built from our overlay port in `ports/sdl3`: a copy of the vcpkg catalog's port of the same release plus `d3d12-descriptor-heaps.patch` (a fix to the Direct3D 12 backend, issue https://github.com/libsdl-org/SDL/issues/16369) and `d3d12-sampler-tables.patch` (fewer samplers written); each patch's header says what it changes, and [rendering.md](rendering.md) why. The zlib license asks that an altered version be plainly marked: the patch's header, `THIRD_PARTY_LICENSES.md`, this line, and `SDL_GetRevision()`, which returns `vcpkg-poligon-N`. A game that lists `../poligon/ports` in its `vcpkg-configuration.json` gets the same library, and `tools\package.ps1` packs it, as it copies the DLLs from `buildeleasein`.
+- `sdl3` 3.4.18 (zlib, with parts under MIT, Apache 2.0 and BSD-3) with the `vulkan` feature: an altered version, not the original SDL, built from our overlay port in `ports/sdl3`: a copy of the vcpkg catalog's port of the same release plus `d3d12-descriptor-heaps.patch` (a fix to the Direct3D 12 backend, issue https://github.com/libsdl-org/SDL/issues/16369) and `d3d12-sampler-tables.patch` (fewer samplers written); each patch's header says what it changes, and [rendering.md](rendering.md) why. The zlib license asks that an altered version be plainly marked: the patch's header, `THIRD_PARTY_LICENSES.md`, this line, and `SDL_GetRevision()`, which returns `vcpkg-poligon-N`. A game that lists `../poligon/ports` in its `vcpkg-configuration.json` gets the same library, and `tools\package.ps1` packs it, as it copies the DLLs from `build\release\bin`.
 - `stb` (MIT or public domain), `directx-dxc` as a build tool (NCSA; nothing from it is linked or shipped with a game).
 
 ## A game outside the repository
@@ -196,7 +196,7 @@ Configure with vcpkg's toolchain, as Poligon's presets do (`CMAKE_TOOLCHAIN_FILE
 
 ## Development package (poligon-dev)
 
-`tools\package_dev.ps1 [-Version 0.1.0]` makes `buildelease_package\poligon-dev-VERSION-windows-x64.zip` (116 MB, 520 MB unpacked). With it a game is built without Poligon's source and without vcpkg, on Visual Studio 2022 alone:
+`tools\package_dev.ps1 [-Version 0.1.0]` makes `build\release_package\poligon-dev-VERSION-windows-x64.zip` (116 MB, 520 MB unpacked). With it a game is built without Poligon's source and without vcpkg, on Visual Studio 2022 alone:
 
 ```cmake
 find_package(poligon 0.1 CONFIG REQUIRED)
@@ -210,8 +210,8 @@ configured with `-DCMAKE_PREFIX_PATH=<the unpacked folder>`, and no toolchain fi
 | The game's build | Libraries |
 |---|---|
 | `Debug` | `lib\debug` |
-| `RelWithDebInfo`, `Release`, `MinSizeRel` | `libelease` |
-| `RelWithDebInfo` with `-DPOLIGON_ASAN=ON` | `libsan`; `find_package` turns on `/fsanitize=address` for the game's folder, as sanitized and plain code must not be mixed; Debug is refused |
+| `RelWithDebInfo`, `Release`, `MinSizeRel` | `lib\release` |
+| `RelWithDebInfo` with `-DPOLIGON_ASAN=ON` | `lib\asan`; `find_package` turns on `/fsanitize=address` for the game's folder, as sanitized and plain code must not be mixed; Debug is refused |
 
 - `deps\` holds every library the engine links, with our altered SDL, without `.pdb` files and without the shader compiler. `find_package` uses only these, whatever else the game has, as the engine was built against them. A game that also uses vcpkg for libraries of its own keeps its manifest for those.
 - `tools\`: `asset_cooker`, `impostor_baker`, `model_viewer`, `image_tool`, `terrain_tool`, `image_compare`, `state_compare`, release builds with their DLLs. In CMake they are programs of those names, so `$<TARGET_FILE:asset_cooker>` works as with `add_subdirectory`.
