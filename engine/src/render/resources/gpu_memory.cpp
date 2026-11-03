@@ -14,6 +14,7 @@ std::uint64_t TexelBytes(SDL_GPUTextureFormat format, bool& block) {
     switch (format) {
     case SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM:
     case SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM_SRGB:
+    case SDL_GPU_TEXTUREFORMAT_BC4_R_UNORM:
         block = true;
         return 8;
     case SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM:

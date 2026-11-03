@@ -173,6 +173,80 @@ bool ReadModelData(Reader& reader, Model& model, int version) {
     return reader.Raw(model.bounds_min) && reader.Raw(model.bounds_max);
 }
 
+int GetModelFileVersion(const std::uint8_t* bytes, size_t size) {
+    const char* const headers[] = {kModelFileHeader, kModelFileHeaderVersion5, kModelFileHeaderVersion4, kModelFileHeaderVersion3,
+                                   kModelFileHeaderVersion2};
+    const int versions[] = {6, 5, 4, 3, 2};
+    for (int i = 0; i < 5; ++i) {
+        const size_t length = std::strlen(headers[i]);
+        if (size >= length && std::memcmp(bytes, headers[i], length) == 0) {
+            return versions[i];
+        }
+    }
+    return 0;
+}
+
+void WriteModelFileHead(Writer& writer, const ModelFileHead& head) {
+    for (const std::vector<std::string>* names : {&head.textures, &head.image_sources}) {
+        writer.Raw(static_cast<std::uint32_t>(names->size()));
+        for (const std::string& name : *names) {
+            writer.String(name);
+        }
+    }
+}
+
+bool ReadModelFileHead(Reader& reader, ModelFileHead& head) {
+    for (std::vector<std::string>* names : {&head.textures, &head.image_sources}) {
+        std::uint32_t count = 0;
+        if (!reader.Raw(count) || count > 65536) {
+            return false;
+        }
+        names->resize(count);
+        for (std::string& name : *names) {
+            if (!reader.String(name)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+std::string WriteModelTextureIndex(const ModelTextureIndex& index) {
+    std::ostringstream text;
+    text << "poligon-model-textures 1\n";
+    for (const auto& [model, textures] : index) {
+        text << "model " << model << " " << textures.size() << "\n";
+        for (const IndexedTexture& texture : textures) {
+            text << texture.name << " " << texture.file_bytes << "\n";
+        }
+    }
+    return text.str();
+}
+
+bool ParseModelTextureIndex(const std::string& text, ModelTextureIndex& index) {
+    std::istringstream stream(text);
+    std::string word;
+    int version = 0;
+    if (!(stream >> word >> version) || word != "poligon-model-textures" || version != 1) {
+        return false;
+    }
+    std::string model;
+    size_t count = 0;
+    while (stream >> word) {
+        if (word != "model" || !(stream >> model >> count) || count > 65536) {
+            return false;
+        }
+        std::vector<IndexedTexture>& textures = index[model];
+        textures.resize(count);
+        for (IndexedTexture& texture : textures) {
+            if (!(stream >> texture.name >> texture.file_bytes)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 std::uint64_t HashName(const std::string& name) {
     std::uint64_t hash = 0xCBF29CE484222325ull;
     for (const char c : name) {

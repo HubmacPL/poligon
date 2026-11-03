@@ -71,6 +71,11 @@ int main(int argc, char** argv) {
     if (report.cooked > 0) {
         std::printf("asset_cooker: %d blended materials in the models cooked now\n", static_cast<int>(report.blended_materials.size()));
     }
+    std::printf("asset_cooker: models' textures: %d cooked now, %d already cooked, %d no longer used removed\n",
+                report.textures_cooked, report.textures_reused, report.textures_removed);
+    std::printf("asset_cooker: the models use %d textures, %.1f MB (%.1f MB with a copy for each model)\n",
+                report.shared_texture_count, static_cast<double>(report.shared_texture_bytes) / (1024.0 * 1024.0),
+                static_cast<double>(report.texture_bytes_as_copies) / (1024.0 * 1024.0));
     if (!level_path.empty()) {
         // The level's lines for plant rules and ground layers are kept for their readers.
         std::vector<std::string> prefixes = poligon::GetPlantRuleWords();

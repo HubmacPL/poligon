@@ -1,6 +1,7 @@
 // Reading model files with Assimp (poligon/assets/model_import.h).
 #include "poligon/assets/model_import.h"
 
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <map>
@@ -34,7 +35,7 @@ glm::mat4 ToGlm(const aiMatrix4x4& m) {
 std::string LoadMaterialTexture(const aiScene& scene, const aiMaterial& source,
                                 const std::filesystem::path& model_directory, const aiTextureType* kinds,
                                 int kind_count, const std::string& material_name, Image& image,
-                                std::vector<std::string>& warnings) {
+                                std::vector<std::string>& warnings, std::vector<std::string>& image_files) {
     aiString texture_path;
     bool found = false;
     for (int i = 0; i < kind_count && !found; ++i) {
@@ -71,11 +72,16 @@ std::string LoadMaterialTexture(const aiScene& scene, const aiMaterial& source,
     if (!LoadImageFromFile(file.string().c_str(), image, error)) {
         warnings.push_back("material \"" + material_name + "\": " + error);
     }
+    const std::string opened = file.lexically_normal().string();
+    if (std::find(image_files.begin(), image_files.end(), opened) == image_files.end()) {
+        image_files.push_back(opened);
+    }
     return texture_path.C_Str();
 }
 
 ModelMaterial ConvertMaterial(const aiScene& scene, const aiMaterial& source,
-                              const std::filesystem::path& model_directory, std::vector<std::string>& warnings, bool load_textures) {
+                              const std::filesystem::path& model_directory, std::vector<std::string>& warnings,
+                              std::vector<std::string>& image_files, bool load_textures) {
     ModelMaterial material;
     material.name = source.GetName().C_Str();
 
@@ -113,7 +119,7 @@ ModelMaterial ConvertMaterial(const aiScene& scene, const aiMaterial& source,
     const aiTextureType base_color_kinds[] = {aiTextureType_BASE_COLOR, aiTextureType_DIFFUSE};
     if (load_textures) {
         LoadMaterialTexture(scene, source, model_directory, base_color_kinds, 2, material.name,
-                            material.base_color_texture, warnings);
+                            material.base_color_texture, warnings, image_files);
     }
 
     // Formats that cannot say "this material is a cut-out" (FBX, OBJ) still use textures
@@ -151,13 +157,13 @@ ModelMaterial ConvertMaterial(const aiScene& scene, const aiMaterial& source,
     const aiTextureType emissive_kinds[] = {aiTextureType_EMISSION_COLOR, aiTextureType_EMISSIVE};
     if (load_textures) {
         LoadMaterialTexture(scene, source, model_directory, emissive_kinds, 2, material.name, material.emissive_texture,
-                            warnings);
+                            warnings, image_files);
     }
 
     const aiTextureType normal_kinds[] = {aiTextureType_NORMALS};
     if (load_textures) {
         LoadMaterialTexture(scene, source, model_directory, normal_kinds, 1, material.name, material.normal_texture,
-                            warnings);
+                            warnings, image_files);
     }
 
     // glTF packs roughness (green) and metallic (blue) into one image, and usually ambient
@@ -166,7 +172,7 @@ ModelMaterial ConvertMaterial(const aiScene& scene, const aiMaterial& source,
                                        aiTextureType_METALNESS};
     const std::string orm_path =
         load_textures ? LoadMaterialTexture(scene, source, model_directory, orm_kinds, 3, material.name,
-                                            material.orm_texture, warnings)
+                                            material.orm_texture, warnings, image_files)
                       : std::string();
     // Occlusion: glTF's occlusionTexture, which Assimp gives as a lightmap (other formats as
     // ambient occlusion), with the texture coordinates it is read with. In the ORM image and
@@ -189,7 +195,7 @@ ModelMaterial ConvertMaterial(const aiScene& scene, const aiMaterial& source,
     } else if (load_textures) {
         const aiTextureType occlusion_kinds[] = {occlusion_kind};
         LoadMaterialTexture(scene, source, model_directory, occlusion_kinds, 1, material.name, material.occlusion_texture,
-                            warnings);
+                            warnings, image_files);
         material.occlusion_uv_set = uv_set;
     }
     return material;
@@ -419,7 +425,7 @@ bool LoadModelFromFile(const char* path, Model& model, std::string& error, bool 
     const std::filesystem::path model_directory = std::filesystem::path(path).parent_path();
     for (unsigned int i = 0; i < scene->mNumMaterials; ++i) {
         model.materials.push_back(
-            ConvertMaterial(*scene, *scene->mMaterials[i], model_directory, model.warnings, load_textures));
+            ConvertMaterial(*scene, *scene->mMaterials[i], model_directory, model.warnings, model.image_files, load_textures));
     }
     if (model.materials.empty()) {
         model.materials.push_back(ModelMaterial{});

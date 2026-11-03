@@ -93,6 +93,9 @@ struct Model {
     glm::vec3 bounds_max;
     // Things that loaded but not fully, for example a missing texture file.
     std::vector<std::string> warnings;
+    // The image files the materials' textures were read from, as opened, each once (images
+    // inside the model file are not listed). The asset cooker recooks a model when one changes.
+    std::vector<std::string> image_files;
 
     std::int64_t GetTriangleCount() const;
     std::int64_t GetVertexCount() const;

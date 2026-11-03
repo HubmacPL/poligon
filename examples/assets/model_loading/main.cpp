@@ -4,10 +4,11 @@
 // Here the example writes and cooks its own small models first, one of them asked for under
 // a name that does not exist, to show how a failed model is reported.
 // Usage: example_model_loading OUTPUT_FOLDER
-//        example_model_loading OUTPUT_FOLDER --assets COOKED [--threads N] [--limit MB] [--sequential]
-//          loads every model of a cooked folder (or of an archive made from COOKED_FOLDER,
-//          given as --archive FILE) and prints how long it took and how much of it the main
-//          thread spent uploading; --limit 0 uses FinishLoading (no frames), --sequential
+//        example_model_loading OUTPUT_FOLDER --assets COOKED [--assets COOKED ...] [--threads N] [--limit MB] [--sequential]
+//          loads every model of cooked folders (or of an archive made from one cooked folder,
+//          given as --archive FILE), all of them as one library, and prints how long it took,
+//          how much of it the main thread spent uploading and what the models' textures take
+//          on the graphics card; --limit 0 uses FinishLoading (no frames), --sequential
 //          LoadModel one model after another, for comparison.
 #include <algorithm>
 #include <chrono>
@@ -87,10 +88,10 @@ void PrintBar(const poligon::ModelLoadProgress& progress) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::fprintf(stderr, "usage: example_model_loading OUTPUT_FOLDER [--assets COOKED [--archive FILE] [--threads N] [--limit MB] [--sequential]]\n");
+        std::fprintf(stderr, "usage: example_model_loading OUTPUT_FOLDER [--assets COOKED ... [--archive FILE] [--threads N] [--limit MB] [--sequential]]\n");
         return 2;
     }
-    fs::path assets;
+    std::vector<fs::path> assets;
     fs::path archive;
     int threads = 0;
     double limit_megabytes = -1.0;
@@ -98,7 +99,7 @@ int main(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) {
         const bool has_value = i + 1 < argc;
         if (std::strcmp(argv[i], "--assets") == 0 && has_value) {
-            assets = argv[++i];
+            assets.push_back(argv[++i]);
         } else if (std::strcmp(argv[i], "--archive") == 0 && has_value) {
             archive = argv[++i];
         } else if (std::strcmp(argv[i], "--threads") == 0 && has_value) {
@@ -114,13 +115,20 @@ int main(int argc, char** argv) {
     }
 
     std::vector<std::string> names;
-    fs::path cooked = assets;
+    std::vector<std::string> opened;
     if (assets.empty()) {
         names = CookExampleModels(argv[1]);
         names.insert(names.begin() + 3, "props/missing");  // fails, and the others still load
-        cooked = fs::path(argv[1]) / "cooked";
+        opened.push_back((fs::path(argv[1]) / "cooked").string());
+    } else if (!archive.empty()) {
+        names = ListModels(assets[0]);
+        opened.push_back(archive.string());
     } else {
-        names = ListModels(assets);
+        for (const fs::path& folder : assets) {
+            const std::vector<std::string> found = ListModels(folder);
+            names.insert(names.end(), found.begin(), found.end());
+            opened.push_back(folder.string());
+        }
     }
     if (limit_megabytes < 0.0) {
         limit_megabytes = assets.empty() ? 0.0625 : 32.0;
@@ -132,8 +140,7 @@ int main(int argc, char** argv) {
     poligon::Renderer renderer(config);
     poligon::AssetLibrary library;
     std::string error;
-    const fs::path opened = archive.empty() ? cooked : archive;
-    if (!library.Open(opened.string().c_str(), error)) {
+    if (!library.Open(opened, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }
@@ -144,6 +151,7 @@ int main(int argc, char** argv) {
     const auto started = std::chrono::steady_clock::now();
     int frames = 0;
     double upload_seconds = 0.0;
+    double request_seconds = 0.0;
     if (sequential) {
         for (const std::string& name : names) {
             if (library.LoadModel(renderer, name, error) == nullptr) {
@@ -152,7 +160,9 @@ int main(int argc, char** argv) {
         }
     } else {
         // The loading screen: request everything, then each frame upload a little and draw the bar.
+        const auto request_start = std::chrono::steady_clock::now();
         library.RequestModels(names);
+        request_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - request_start).count();
         const std::uint64_t limit = static_cast<std::uint64_t>(limit_megabytes * 1048576.0);
         if (limit == 0) {
             library.FinishLoading(renderer);
@@ -185,9 +195,17 @@ int main(int argc, char** argv) {
         std::printf("loaded %d of %d models in %d frames\n", progress.models_done - progress.failed_count, progress.model_count, frames);
         return 0;
     }
-    std::printf("%zu models, %.1f MB, from %s in %.3f s (%s, %d frames, %.3f s of them in UploadLoadedModels)\n", names.size(),
-                static_cast<double>(progress.byte_count) / 1048576.0, opened.string().c_str(), seconds,
-                sequential ? "LoadModel one after another" : (limit_megabytes == 0.0 ? "FinishLoading" : "UploadLoadedModels each frame"),
-                frames, upload_seconds);
+    std::printf("%zu models, %.1f MB, from %s%s in %.3f s (%s, %d frames, %.3f s of them in RequestModels, %.3f s in "
+                "UploadLoadedModels)\n",
+                names.size(), static_cast<double>(progress.byte_count) / 1048576.0, opened[0].c_str(), opened.size() > 1 ? " and more" : "",
+                seconds, sequential ? "LoadModel one after another" : (limit_megabytes == 0.0 ? "FinishLoading" : "UploadLoadedModels each frame"),
+                frames, request_seconds, upload_seconds);
+    const poligon::ModelTextureStats textures = library.GetModelTextureStats();
+    const poligon::FrameStats stats = renderer.GetFrameStats();
+    std::printf("shared textures: %d on the card, %.1f MB, used %d times (%.1f MB as copies); the renderer holds %.1f MB of textures, "
+                "%.1f MB of buffers\n",
+                textures.texture_count, static_cast<double>(textures.bytes) / 1048576.0, textures.uses,
+                static_cast<double>(textures.bytes_as_copies) / 1048576.0, static_cast<double>(stats.texture_bytes) / 1048576.0,
+                static_cast<double>(stats.buffer_bytes) / 1048576.0);
     return 0;
 }

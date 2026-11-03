@@ -15,8 +15,9 @@ namespace poligon {
 // Assets: every texture and model a game uses has a name in one list, the asset list (a
 // text file kept in the repository), with its source file and settings. The cooker
 // (CookAssets, tools/asset_cooker) turns the sources into files that load fast: textures
-// block-compressed with all their mipmaps, models with their meshes, simpler levels,
-// materials and compressed textures in one file. A game then loads everything by name
+// block-compressed with all their mipmaps, models with their meshes, simpler levels and
+// materials in one file, and their textures, compressed, in files that every model using the
+// same image shares. A game then loads everything by name
 // through one AssetLibrary, from the cooked folder or from an archive made of it.
 //
 // The asset list, cooking and packing are the tool side: poligon/assets/cooking.h.
@@ -42,16 +43,31 @@ struct LoadedModel {
 };
 
 // How far loading requested models has got (AssetLibrary::RequestModels), for a loading bar.
-// Counts every model requested since the library was opened, each once.
+// Counts every model requested since the library was opened, each once (once more when it is
+// requested again after UnloadModel).
 struct ModelLoadProgress {
     int model_count = 0;
     // Uploaded to the graphics card, or failed.
     int models_done = 0;
     int failed_count = 0;
-    // Sizes of the cooked files: of all requested models and of those done.
+    // Sizes of the cooked files: of all requested models and of those done. A model's own
+    // file counts, and the texture files it uses that are neither on the graphics card nor
+    // counted with a model requested before it.
     std::uint64_t byte_count = 0;
     std::uint64_t bytes_done = 0;
     bool IsDone() const { return models_done == model_count; }
+};
+
+// The textures of loaded models (AssetLibrary::GetModelTextureStats). Cooked models share
+// their textures: an image that several models use is one texture on the graphics card.
+struct ModelTextureStats {
+    // Textures on the graphics card that loaded models use, and their bytes there.
+    int texture_count = 0;
+    std::uint64_t bytes = 0;
+    // The sum over those textures of the number of loaded models that use each, and the bytes
+    // they would take with a copy for each such model.
+    int uses = 0;
+    std::uint64_t bytes_as_copies = 0;
 };
 
 
@@ -64,6 +80,10 @@ public:
 
     // Opens cooked assets: a folder made by CookAssets, or an archive made by PackAssets.
     bool Open(const char* path, std::string& error);
+    // Opens several cooked folders or archives as one library: a file is taken from the first
+    // of them that has it. Models of all of them share their textures (an image cooked into
+    // two folders has the same texture name in both, so it is loaded once).
+    bool Open(const std::vector<std::string>& paths, std::string& error);
     bool Exists(const std::string& name) const;
 
     // Loads by name; a second call gives the same object. Return an empty handle / nullptr
@@ -114,6 +134,21 @@ public:
     const std::vector<std::string>& GetLoadErrors() const;
     // A model already loaded (by LoadModel or UploadLoadedModels); nullptr otherwise.
     const LoadedModel* FindModel(const std::string& name) const;
+
+    // --- Textures and freeing ---
+    //
+    // A cooked model's textures are shared with every other loaded model that uses the same
+    // image cooked the same way (see CookAssets): each is read and sent to the graphics card
+    // once, when the first model that uses it is uploaded, and counts the loaded models using
+    // it. UnloadModel frees a model's meshes, simpler levels and impostor, and the textures no
+    // other loaded model uses. Its LoadedModel and handles must not be used after that (a
+    // Vegetation or a plant kind made from it must go first). Call it outside BeginFrame and
+    // EndFrame. False when the model is not loaded; a model requested and not uploaded yet is a
+    // fatal error (finish loading first). It can be requested or loaded again afterwards.
+    // Models cooked before textures were shared (.pmodel versions 2 to 5) have textures of their
+    // own, freed with them.
+    bool UnloadModel(Renderer& renderer, const std::string& name);
+    ModelTextureStats GetModelTextureStats() const;
 
 private:
     struct Impl;

@@ -4,6 +4,9 @@ poligon_add_render_test(assets_test ${CMAKE_BINARY_DIR}/test_output)
 # Loading models on loading threads: the same handles and data with one or four threads, from a
 # folder and an archive, a missing model named in its error, the upload limit per call.
 poligon_add_render_test(model_loading_test ${CMAKE_BINARY_DIR}/test_output)
+# Models sharing textures: one texture per image and settings, cooked and loaded once; what is
+# recooked when an image changes; freeing with the last model; several sources as one library.
+poligon_add_render_test(shared_textures_test ${CMAKE_BINARY_DIR}/test_output)
 
 # Model loading: the test writes its own small OBJ and glTF files, then the viewer draws one
 # of them on both backends with the debug layer on.

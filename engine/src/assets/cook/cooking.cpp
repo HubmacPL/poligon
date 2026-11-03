@@ -38,8 +38,141 @@ CompressedImage CompressModelImage(const Image& image, TextureFormat format, boo
     return CompressImage(image, options);
 }
 
+// Two 64-bit hashes of the same bytes, made differently (FNV-1a byte by byte; MurmurHash3's
+// finalizer over 8-byte words), so that two different images give the same name only if
+// both collide.
+struct TwoHashes {
+    std::uint64_t first = 0xCBF29CE484222325ull;
+    std::uint64_t second = 0x9E3779B97F4A7C15ull;
+
+    static std::uint64_t Mix(std::uint64_t x) {
+        x ^= x >> 33;
+        x *= 0xFF51AFD7ED558CCDull;
+        x ^= x >> 33;
+        x *= 0xC4CEB9FE1A85EC53ull;
+        x ^= x >> 33;
+        return x;
+    }
+    void Add(const void* data, size_t size) {
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        for (size_t i = 0; i < size; ++i) {
+            first = (first ^ bytes[i]) * 0x100000001B3ull;
+        }
+        size_t i = 0;
+        for (; i + 8 <= size; i += 8) {
+            std::uint64_t word = 0;
+            std::memcpy(&word, bytes + i, 8);
+            second = Mix(second ^ word);
+        }
+        for (; i < size; ++i) {
+            second = Mix(second ^ bytes[i]);
+        }
+        second = Mix(second ^ static_cast<std::uint64_t>(size));
+    }
+    template <typename T>
+    void AddValue(const T& value) {
+        Add(&value, sizeof(T));
+    }
+};
+
+// The name a model's image is cooked under (see kSharedTextureFolder): the same image cooked
+// with the same settings by the same cooker gets the same name, whichever model it is in.
+std::string SharedTextureName(const Image& image, const TextureCompressionOptions& options) {
+    TwoHashes hashes;
+    hashes.AddValue(static_cast<std::int32_t>(kCookVersion));
+    hashes.AddValue(static_cast<std::int32_t>(options.format));
+    hashes.AddValue(static_cast<std::int32_t>(options.is_color ? 1 : 0));
+    hashes.AddValue(static_cast<std::int32_t>(options.generate_mipmaps ? 1 : 0));
+    hashes.AddValue(options.coverage_cutoff);
+    hashes.AddValue(static_cast<std::int32_t>(options.max_size));
+    hashes.AddValue(static_cast<std::int32_t>(image.width));
+    hashes.AddValue(static_cast<std::int32_t>(image.height));
+    hashes.Add(image.pixels.data(), image.pixels.size());
+    char name[33];
+    std::snprintf(name, sizeof(name), "%016llx%016llx", static_cast<unsigned long long>(hashes.first),
+                  static_cast<unsigned long long>(hashes.second));
+    return std::string(kSharedTextureFolder) + name;
+}
+
+// The shared textures of one CookAssets run.
+struct TextureCooking {
+    fs::path cooked_folder;
+    // Written or found on disk in this run: not looked at again.
+    std::set<std::string> present;
+    int cooked = 0;
+    int reused = 0;
+};
+
+// Cooks one image of a model into its shared texture unless that is cooked already; returns
+// the texture's name.
+std::string CookSharedTexture(const Image& image, const TextureCompressionOptions& options, TextureCooking& textures,
+                              std::string& error) {
+    const std::string name = SharedTextureName(image, options);
+    if (textures.present.count(name) > 0) {
+        ++textures.reused;
+        return name;
+    }
+    const fs::path path = textures.cooked_folder / (name + ".ptex");
+    std::error_code ec;
+    if (fs::exists(path, ec)) {
+        ++textures.reused;
+    } else {
+        // Written under another name first, so that a cook stopped halfway leaves no broken
+        // file that a later run would take as cooked.
+        const fs::path part = textures.cooked_folder / (name + ".ptex.part");
+        fs::create_directories(path.parent_path(), ec);
+        if (!SaveCompressedImage(part.string().c_str(), CompressImage(image, options))) {
+            error = "cannot write " + part.string();
+            return "";
+        }
+        fs::rename(part, path, ec);
+        if (ec) {
+            error = "cannot write " + path.string();
+            return "";
+        }
+        ++textures.cooked;
+    }
+    textures.present.insert(name);
+    return name;
+}
+
+// The head of a cooked model file (version 6), read from the start of the file only. False
+// when the file is missing, of an older version or broken.
+bool ReadCookedModelHead(const fs::path& path, ModelFileHead& head) {
+    std::vector<std::uint8_t> bytes(4096);
+    {
+        std::ifstream file(path, std::ios::binary);
+        file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        bytes.resize(static_cast<size_t>(file.gcount()));
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (GetModelFileVersion(bytes.data(), bytes.size()) != 6) {
+            return false;
+        }
+        Reader reader(bytes.data() + GetModelFileHeaderLength(), bytes.size() - GetModelFileHeaderLength());
+        if (ReadModelFileHead(reader, head)) {
+            return true;
+        }
+        // A head longer than the first bytes: read the whole file.
+        if (attempt == 0 && !ReadFileBytes(path, bytes)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+// Where the cooker notes an image file: relative to the source folder when it lies inside it.
+std::string SourceRelativePath(const fs::path& file, const fs::path& source_folder) {
+    std::error_code ec;
+    const fs::path relative = fs::relative(file, source_folder, ec);
+    if (ec || relative.empty() || *relative.begin() == "..") {
+        return fs::absolute(file, ec).generic_string();
+    }
+    return relative.generic_string();
+}
+
 bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs::path& output, std::vector<std::string>& blended,
-               std::string& error) {
+               TextureCooking& textures, std::string& error) {
     Model model;
     if (!LoadModelFromFile((source_folder / entry.source).string().c_str(), model, error)) {
         return false;
@@ -69,9 +202,48 @@ bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs:
             blended.push_back(entry.name + ": " + material.name);
         }
     }
+    // Each material's five images, compressed into shared textures: color (BC1, or BC3 for
+    // cut-outs and blended materials, which are the ones that read its alpha), normal map
+    // (BC5: x and y), occlusion-roughness-metallic (BC1), emission (BC1, a color), occlusion
+    // (BC4: one channel). The model file keeps each slot's index in the head's list (-1: none).
+    ModelFileHead head;
+    for (const std::string& file : model.image_files) {
+        head.image_sources.push_back(SourceRelativePath(file, source_folder));
+    }
+    std::vector<std::int32_t> slots;
+    for (const ModelMaterial& material : model.materials) {
+        const Image* images[kModelImageSlots] = {&material.base_color_texture, &material.normal_texture, &material.orm_texture,
+                                                 &material.emissive_texture, &material.occlusion_texture};
+        for (int slot = 0; slot < kModelImageSlots; ++slot) {
+            const Image& image = *images[slot];
+            if (image.width == 0) {
+                slots.push_back(-1);
+                continue;
+            }
+            const TextureFormat format = slot == 0 ? (material.alpha_cutoff > 0.0f || material.blend ? TextureFormat::Bc3 : TextureFormat::Bc1)
+                                         : slot == 1 ? TextureFormat::Bc5
+                                         : slot == 4 ? TextureFormat::Bc4
+                                                     : TextureFormat::Bc1;
+            TextureCompressionOptions options;
+            options.format = (image.width % 4 == 0 && image.height % 4 == 0) ? format : TextureFormat::Rgba8;
+            options.is_color = slot == 0 || slot == 3;
+            options.coverage_cutoff = slot == 0 ? material.alpha_cutoff : 0.0f;
+            options.max_size = entry.texture_max_size;
+            const std::string name = CookSharedTexture(image, options, textures, error);
+            if (name.empty()) {
+                return false;
+            }
+            const auto found = std::find(head.textures.begin(), head.textures.end(), name);
+            slots.push_back(static_cast<std::int32_t>(found - head.textures.begin()));
+            if (found == head.textures.end()) {
+                head.textures.push_back(name);
+            }
+        }
+    }
     Writer writer;
     const std::string header = kModelFileHeader;
     writer.data.insert(writer.data.end(), header.begin(), header.end());
+    WriteModelFileHead(writer, head);
     WriteModelData(writer, model);
     // The skeleton and clips, built by ozz-animation and stored as its archive, so that
     // loading needs no building (empty when the model has no clips).
@@ -80,27 +252,7 @@ bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs:
         animation_archive = BuildAnimationSet(model.skeleton, model.animations)->SaveArchive();
     }
     writer.Array(animation_archive);
-    // Each material's five images, compressed: color (BC1, or BC3 for cut-outs and blended
-    // materials, which are the ones that read its alpha), normal
-    // map (BC5: x and y), occlusion-roughness-metallic (BC1), emission (BC1, a color),
-    // occlusion (BC4: one channel).
-    for (const ModelMaterial& material : model.materials) {
-        const Image* images[kModelImageSlots] = {&material.base_color_texture, &material.normal_texture, &material.orm_texture,
-                                                 &material.emissive_texture, &material.occlusion_texture};
-        for (int slot = 0; slot < kModelImageSlots; ++slot) {
-            const Image& image = *images[slot];
-            writer.Raw(static_cast<std::uint8_t>(image.width > 0 ? 1 : 0));
-            if (image.width == 0) {
-                continue;
-            }
-            const TextureFormat format = slot == 0 ? (material.alpha_cutoff > 0.0f || material.blend ? TextureFormat::Bc3 : TextureFormat::Bc1)
-                                         : slot == 1 ? TextureFormat::Bc5
-                                         : slot == 4 ? TextureFormat::Bc4
-                                                     : TextureFormat::Bc1;
-            WriteImage(writer, CompressModelImage(image, format, slot == 0 || slot == 3, slot == 0 ? material.alpha_cutoff : 0.0f,
-                                                  entry.texture_max_size));
-        }
-    }
+    writer.Array(slots);
     // Simpler levels: mesh data only.
     writer.Raw(static_cast<std::uint32_t>(entry.lods.size()));
     for (const std::string& lod : entry.lods) {
@@ -224,6 +376,9 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
             if (value.empty() || !IsValidName(value)) {
                 return fail("\"" + key + "\" needs a name of letters, digits, _ - . and /");
             }
+            if (value.rfind(kSharedTextureFolder, 0) == 0) {
+                return fail(std::string("names may not start with ") + kSharedTextureFolder + ": the cooker keeps models' textures there");
+            }
             if (!names.insert(value).second) {
                 return fail("the name \"" + value + "\" is used twice");
             }
@@ -316,9 +471,12 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
         std::getline(stamp_file, stamped);
     }
     const bool same_cooker = stamped == std::to_string(kCookVersion);
+    TextureCooking textures;
+    textures.cooked_folder = cooked_folder;
     for (const AssetEntry& entry : list.entries) {
         const fs::path output = fs::path(cooked_folder) / CookedFileName(entry);
-        // Up to date when the cooked file is newer than the list and every source.
+        // Up to date when the cooked file is newer than the list and every source, and a
+        // model's textures are all there.
         bool fresh = same_cooker && fs::exists(output, ec);
         if (fresh) {
             const fs::file_time_type cooked_time = fs::last_write_time(output, ec);
@@ -327,10 +485,18 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
             if (!entry.impostor.empty()) {
                 sources.push_back(entry.impostor);
             }
-            fresh = list_path == nullptr || cooked_time > list_time;
+            ModelFileHead head;
+            if (entry.kind == AssetKind::Model) {
+                fresh = ReadCookedModelHead(output, head);
+                sources.insert(sources.end(), head.image_sources.begin(), head.image_sources.end());
+            }
+            fresh = fresh && (list_path == nullptr || cooked_time > list_time);
             for (const std::string& source : sources) {
                 const fs::path path = fs::path(source_folder) / source;
                 fresh = fresh && fs::exists(path, ec) && cooked_time > fs::last_write_time(path, ec);
+            }
+            for (const std::string& texture : head.textures) {
+                fresh = fresh && fs::exists(fs::path(cooked_folder) / (texture + ".ptex"), ec);
             }
         }
         if (fresh) {
@@ -339,13 +505,78 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
         }
         std::string error;
         const bool ok = entry.kind == AssetKind::Texture ? CookTexture(entry, source_folder, output, error)
-                                                         : CookModel(entry, source_folder, output, report.blended_materials, error);
+                                                         : CookModel(entry, source_folder, output, report.blended_materials, textures, error);
         if (ok) {
             ++report.cooked;
         } else {
             report.errors.push_back(entry.name + ": " + error);
         }
     }
+    report.textures_cooked = textures.cooked;
+    report.textures_reused = textures.reused;
+
+    // The shared textures the list's models use now (those that failed keep their old cooked
+    // file and its textures).
+    std::set<std::string> used_by_list;
+    for (const AssetEntry& entry : list.entries) {
+        ModelFileHead head;
+        if (entry.kind != AssetKind::Model || !ReadCookedModelHead(fs::path(cooked_folder) / CookedFileName(entry), head)) {
+            continue;
+        }
+        for (const std::string& texture : head.textures) {
+            const std::uintmax_t size = fs::file_size(fs::path(cooked_folder) / (texture + ".ptex"), ec);
+            report.texture_bytes_as_copies += ec ? 0 : size;
+            if (used_by_list.insert(texture).second) {
+                report.shared_texture_bytes += ec ? 0 : size;
+            }
+        }
+    }
+    report.shared_texture_count = static_cast<int>(used_by_list.size());
+    // Every model file in the cooked folder (of this list or any other cooked into it) and the
+    // textures it names: the folder's index. Textures that none names are left from images that
+    // changed, and go.
+    ModelTextureIndex index;
+    std::set<std::string> used;
+    for (fs::recursive_directory_iterator it(cooked_folder, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file() || it->path().extension() != ".pmodel") {
+            continue;
+        }
+        std::vector<IndexedTexture>& listed = index[fs::relative(it->path(), cooked_folder, ec).replace_extension().generic_string()];
+        ModelFileHead head;
+        if (!ReadCookedModelHead(it->path(), head)) {
+            continue;  // an older model file: its images are inside it
+        }
+        for (const std::string& texture : head.textures) {
+            const std::uintmax_t size = fs::file_size(fs::path(cooked_folder) / (texture + ".ptex"), ec);
+            listed.push_back({texture, ec ? 0 : static_cast<std::uint64_t>(size)});
+            used.insert(texture);
+        }
+    }
+    const fs::path shared_folder = fs::path(cooked_folder) / kSharedTextureFolder;
+    std::vector<fs::path> unused;
+    for (fs::directory_iterator it(shared_folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path& path = it->path();
+        const std::string name = std::string(kSharedTextureFolder) + path.stem().string();
+        if (it->is_regular_file() && ((path.extension() == ".ptex" && used.count(name) == 0) || path.extension() == ".part")) {
+            unused.push_back(path);  // also .part files left by a stopped cook
+        }
+    }
+    for (const fs::path& path : unused) {
+        if (fs::remove(path, ec) && path.extension() == ".ptex") {
+            ++report.textures_removed;
+        }
+    }
+    const fs::path index_path = fs::path(cooked_folder) / kModelTextureIndex;
+    const fs::path index_part = fs::path(cooked_folder) / (std::string(kModelTextureIndex) + ".part");
+    fs::create_directories(index_path.parent_path(), ec);
+    {
+        std::ofstream file(index_part, std::ios::binary);
+        file << WriteModelTextureIndex(index);
+        if (!file) {
+            report.errors.push_back("cannot write " + index_part.string());
+        }
+    }
+    fs::rename(index_part, index_path, ec);
     fs::create_directories(cooked_folder, ec);
     std::ofstream(stamp) << kCookVersion << "\n";
     return report;

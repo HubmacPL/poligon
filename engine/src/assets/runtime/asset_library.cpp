@@ -1,4 +1,4 @@
-// Loading cooked assets by name, from a cooked folder or an archive (AssetLibrary).
+// Loading cooked assets by name, from cooked folders or archives (AssetLibrary).
 #include "poligon/assets/assets.h"
 
 #include <atomic>
@@ -6,6 +6,7 @@
 #include <deque>
 #include <thread>
 
+#include "poligon/core/fatal_error.h"
 #include "poligon/core/worker.h"
 #include "poligon/render/impostor.h"
 #include "../asset_format.h"
@@ -20,6 +21,11 @@ namespace {
 struct ParsedModel {
     std::unique_ptr<LoadedModel> loaded;
     int version = 0;
+    // Version 6: the shared textures the model uses and, for each material's five slots, an
+    // index into them (-1: none).
+    std::vector<std::string> texture_names;
+    std::vector<std::int32_t> texture_slots;
+    // Versions 2 to 5: the images inside the file, `slots` per material.
     size_t slots = 0;
     std::vector<CompressedImage> images;
     std::vector<bool> present;
@@ -27,7 +33,8 @@ struct ParsedModel {
     Impostor impostor_shape;
     CompressedImage impostor_color;
     CompressedImage impostor_normal;
-    // What UploadParsedModel sends: image levels, vertices, indices, skin.
+    // What UploadParsedModel sends: image levels, vertices, indices, skin (shared textures
+    // not included: they are counted where they are read).
     std::uint64_t upload_bytes = 0;
 };
 
@@ -50,34 +57,25 @@ std::uint64_t CountMeshBytes(const Model& model) {
 
 // Unpacks one cooked model file's bytes; touches nothing shared, so it runs on loading threads.
 bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes, ParsedModel& parsed, std::string& error) {
-    // All headers have the same length.
-    const std::string header = kModelFileHeader;
-    const std::string header_version4 = kModelFileHeaderVersion4;
-    const std::string header_version3 = kModelFileHeaderVersion3;
-    const std::string header_version2 = kModelFileHeaderVersion2;
-    int version = 0;
-    if (bytes.size() >= header.size() && std::memcmp(bytes.data(), header.data(), header.size()) == 0) {
-        version = 5;
-    } else if (bytes.size() >= header_version4.size() &&
-               std::memcmp(bytes.data(), header_version4.data(), header_version4.size()) == 0) {
-        version = 4;
-    } else if (bytes.size() >= header_version3.size() &&
-               std::memcmp(bytes.data(), header_version3.data(), header_version3.size()) == 0) {
-        version = 3;
-    } else if (bytes.size() >= header_version2.size() &&
-               std::memcmp(bytes.data(), header_version2.data(), header_version2.size()) == 0) {
-        version = 2;
-    } else {
+    const int version = GetModelFileVersion(bytes.data(), bytes.size());
+    if (version == 0) {
         error = name + ": not a poligon model file";
         return false;
     }
     parsed.version = version;
     parsed.loaded = std::make_unique<LoadedModel>();
     LoadedModel& loaded = *parsed.loaded;
-    Reader reader(bytes.data() + header.size(), bytes.size() - header.size());
+    Reader reader(bytes.data() + GetModelFileHeaderLength(), bytes.size() - GetModelFileHeaderLength());
+    const std::string broken = name + ": the model file is broken";
+    ModelFileHead head;
+    if (version >= 6 && !ReadModelFileHead(reader, head)) {
+        error = broken;
+        return false;
+    }
+    parsed.texture_names = std::move(head.textures);
     std::vector<std::uint8_t> animation_archive;
     if (!ReadModelData(reader, loaded.model, version) || !reader.Array(animation_archive)) {
-        error = name + ": the model file is broken";
+        error = broken;
         return false;
     }
     if (!animation_archive.empty()) {
@@ -88,26 +86,39 @@ bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes,
             return false;
         }
     }
-    parsed.slots = version >= 3 ? kModelImageSlots : 4;
-    parsed.images.resize(loaded.model.materials.size() * parsed.slots);
-    parsed.present.assign(parsed.images.size(), false);
-    for (size_t i = 0; i < parsed.images.size(); ++i) {
-        std::uint8_t has = 0;
-        if (!reader.Raw(has) || (has != 0 && !ReadImage(reader, parsed.images[i]))) {
-            error = name + ": the model file is broken";
+    if (version >= 6) {
+        if (!reader.Array(parsed.texture_slots) || parsed.texture_slots.size() != loaded.model.materials.size() * kModelImageSlots) {
+            error = broken;
             return false;
         }
-        parsed.present[i] = has != 0;
+        for (const std::int32_t index : parsed.texture_slots) {
+            if (index < -1 || index >= static_cast<std::int32_t>(parsed.texture_names.size())) {
+                error = broken;
+                return false;
+            }
+        }
+    } else {
+        parsed.slots = version >= 3 ? kModelImageSlots : 4;
+        parsed.images.resize(loaded.model.materials.size() * parsed.slots);
+        parsed.present.assign(parsed.images.size(), false);
+        for (size_t i = 0; i < parsed.images.size(); ++i) {
+            std::uint8_t has = 0;
+            if (!reader.Raw(has) || (has != 0 && !ReadImage(reader, parsed.images[i]))) {
+                error = broken;
+                return false;
+            }
+            parsed.present[i] = has != 0;
+        }
     }
     std::uint32_t lod_count = 0;
     if (!reader.Raw(lod_count) || lod_count > 8) {
-        error = name + ": the model file is broken";
+        error = broken;
         return false;
     }
     loaded.lod_models.resize(lod_count);
     for (Model& lod : loaded.lod_models) {
         if (!ReadModelData(reader, lod, version)) {
-            error = name + ": the model file is broken";
+            error = broken;
             return false;
         }
     }
@@ -117,7 +128,7 @@ bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes,
          (!reader.Raw(parsed.impostor_shape.frames_per_side) || !reader.Raw(parsed.impostor_shape.center) ||
           !reader.Raw(parsed.impostor_shape.radius) || !ReadImage(reader, parsed.impostor_color) ||
           !ReadImage(reader, parsed.impostor_normal)))) {
-        error = name + ": the model file is broken";
+        error = broken;
         return false;
     }
     parsed.has_impostor = has_impostor != 0;
@@ -138,7 +149,7 @@ bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes,
             for (SkinVertex& skin : mesh.skin) {
                 for (std::uint8_t& joint : skin.joints) {
                     if (joint >= to_full.size()) {
-                        error = name + ": the model file is broken";
+                        error = broken;
                         return false;
                     }
                     joint = to_full[joint];
@@ -163,30 +174,30 @@ bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes,
 }
 
 // Sends a parsed model to the graphics card (main thread only): meshes and materials as
-// UploadModel makes them, then the compressed textures, the simpler levels and the impostor.
-std::unique_ptr<LoadedModel> UploadParsedModel(Renderer& renderer, ParsedModel& parsed) {
+// UploadModel makes them, then the textures, the simpler levels and the impostor. `shared`:
+// the handles of parsed.texture_names, on the card already; the images inside older files
+// become textures here, put in `own`.
+std::unique_ptr<LoadedModel> UploadParsedModel(Renderer& renderer, ParsedModel& parsed, const std::vector<TextureHandle>& shared,
+                                               std::vector<TextureHandle>& own) {
     std::unique_ptr<LoadedModel> loaded = std::move(parsed.loaded);
     loaded->render = UploadModel(renderer, loaded->model);
-    const size_t slots = parsed.slots;
-    const std::vector<CompressedImage>& images = parsed.images;
-    const std::vector<bool>& present = parsed.present;
     for (size_t m = 0; m < loaded->render.materials.size(); ++m) {
         Material& material = loaded->render.materials[m];
-        const size_t first = m * slots;
-        if (present[first]) {
-            material.texture = renderer.CreateTexture(images[first]);
-        }
-        if (present[first + 1]) {
-            material.normal_texture = renderer.CreateTexture(images[first + 1]);
-        }
-        if (present[first + 2]) {
-            material.orm_texture = renderer.CreateTexture(images[first + 2]);
-        }
-        if (present[first + 3]) {
-            material.emissive_texture = renderer.CreateTexture(images[first + 3]);
-        }
-        if (slots > 4 && present[first + 4]) {
-            material.occlusion_texture = renderer.CreateTexture(images[first + 4]);
+        TextureHandle* textures[kModelImageSlots] = {&material.texture, &material.normal_texture, &material.orm_texture,
+                                                     &material.emissive_texture, &material.occlusion_texture};
+        for (size_t slot = 0; slot < kModelImageSlots; ++slot) {
+            if (parsed.version >= 6) {
+                const std::int32_t index = parsed.texture_slots[m * kModelImageSlots + slot];
+                if (index >= 0) {
+                    *textures[slot] = shared[static_cast<size_t>(index)];
+                }
+                continue;
+            }
+            const size_t image = m * parsed.slots + slot;
+            if (slot < parsed.slots && parsed.present[image]) {
+                *textures[slot] = renderer.CreateTexture(parsed.images[image]);
+                own.push_back(*textures[slot]);
+            }
         }
     }
     for (const Model& lod : loaded->lod_models) {
@@ -223,9 +234,50 @@ struct AssetLibrary::Impl {
     struct Request {
         std::string name;
         std::uint64_t file_bytes = 0;
+        // The shared textures the model needs, from its folder's index when it is requested,
+        // and those its file names besides, found when it is read (a folder without an index,
+        // or one changed since); the bytes of the textures this request brought into the
+        // count (ModelLoadProgress).
+        std::vector<std::string> textures;
+        std::vector<std::string> late_textures;
+        std::uint64_t texture_bytes = 0;
         State state = State::Waiting;
         std::unique_ptr<ParsedModel> parsed;
         std::string error;
+    };
+
+    // A texture that models share. It is read by the first loading thread (or LoadModel)
+    // that needs it, sent to the graphics card with the first model that uses it, and
+    // forgotten (destroyed if on the card) once no loaded model uses it and no model waiting
+    // to load needs it.
+    enum class TextureState { Unread, Reading, Read, Failed, OnCard };
+    struct SharedTexture {
+        TextureState state = TextureState::Unread;
+        CompressedImage image;  // while Read
+        std::uint64_t image_bytes = 0;
+        std::string error;  // when Failed
+        TextureHandle handle;  // when OnCard
+        int users = 0;    // loaded models that use it
+        int waiting = 0;  // models requested, or being loaded by LoadModel, that need it
+    };
+
+    // A cooked folder or an archive.
+    struct Source {
+        fs::path folder;
+        // For an archive: name hash -> (offset, size). Files are read from it when asked for
+        // (each read opens the file, so reads may come from several threads at once).
+        std::map<std::uint64_t, std::pair<std::uint64_t, std::uint64_t>> archive_table;
+        fs::path archive_path;
+        bool is_archive = false;
+        // The source's model texture index (kModelTextureIndex), when it has one.
+        ModelTextureIndex index;
+    };
+
+    // What a loaded model holds besides its LoadedModel: the shared textures it uses and the
+    // textures of its own (older files).
+    struct ModelTextures {
+        std::vector<std::string> shared;
+        std::vector<TextureHandle> own;
     };
 
     ~Impl() {
@@ -235,18 +287,68 @@ struct AssetLibrary::Impl {
     }
 
     // Safe from any thread: an archive is opened anew for every read.
-    bool ReadFile(const std::string& file_name, std::vector<std::uint8_t>& bytes) const {
-        if (is_archive) {
-            const auto found = archive_table.find(HashName(file_name));
-            if (found == archive_table.end()) {
+    static bool ReadFromSource(const Source& source, const std::string& file_name, std::vector<std::uint8_t>& bytes) {
+        if (source.is_archive) {
+            const auto found = source.archive_table.find(HashName(file_name));
+            if (found == source.archive_table.end()) {
                 return false;
             }
-            std::ifstream file(archive_path, std::ios::binary);
+            std::ifstream file(source.archive_path, std::ios::binary);
             bytes.resize(static_cast<size_t>(found->second.second));
             file.seekg(static_cast<std::streamoff>(found->second.first));
             return static_cast<bool>(file.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())));
         }
-        return !folder.empty() && ReadFileBytes(folder / file_name, bytes);
+        return ReadFileBytes(source.folder / file_name, bytes);
+    }
+
+    bool ReadFile(const std::string& file_name, std::vector<std::uint8_t>& bytes) const {
+        for (const Source& source : sources) {
+            if (ReadFromSource(source, file_name, bytes)) {
+                return true;
+            }
+        }
+        bytes.clear();
+        return false;
+    }
+
+    // The textures a model needs by the first source's index that lists it (none listed: an
+    // empty list; the loading thread finds them in the file).
+    const std::vector<IndexedTexture>* FindIndexedTextures(const std::string& name) const {
+        for (const Source& source : sources) {
+            const auto found = source.index.find(name);
+            if (found != source.index.end()) {
+                return &found->second;
+            }
+        }
+        return nullptr;
+    }
+
+    std::uint64_t FileSize(const std::string& file_name) const {
+        for (const Source& source : sources) {
+            if (source.is_archive) {
+                const auto found = source.archive_table.find(HashName(file_name));
+                if (found != source.archive_table.end()) {
+                    return found->second.second;
+                }
+                continue;
+            }
+            std::error_code ec;
+            const std::uintmax_t size = fs::file_size(source.folder / file_name, ec);
+            if (!ec) {
+                return static_cast<std::uint64_t>(size);
+            }
+        }
+        return 0;
+    }
+
+    bool HasFile(const std::string& file_name) const {
+        for (const Source& source : sources) {
+            std::error_code ec;
+            if (source.is_archive ? source.archive_table.count(HashName(file_name)) > 0 : fs::exists(source.folder / file_name, ec)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Reads and unpacks a model on any thread.
@@ -259,14 +361,164 @@ struct AssetLibrary::Impl {
         return ParseModel(name, bytes, parsed, error);
     }
 
-    std::uint64_t FileSize(const std::string& file_name) const {
-        if (is_archive) {
-            const auto found = archive_table.find(HashName(file_name));
-            return found != archive_table.end() ? found->second.second : 0;
+    // --- Shared textures; the functions named ...Locked expect requests_mutex held ---
+
+    // Notes that a model about to load needs these textures. Returns those that were not known
+    // yet (neither on the card nor needed by another model).
+    std::vector<std::string> AddWaiting(const std::vector<std::string>& names) {
+        std::vector<std::string> unknown;
+        MutexLock lock(requests_mutex);
+        for (const std::string& name : names) {
+            const auto [found, inserted] = shared_textures.try_emplace(name);
+            ++found->second.waiting;
+            if (inserted) {
+                unknown.push_back(name);
+            }
         }
-        std::error_code ec;
-        const std::uintmax_t size = fs::file_size(folder / file_name, ec);
-        return ec ? 0 : static_cast<std::uint64_t>(size);
+        return unknown;
+    }
+
+    // Forgets a texture that no loaded model uses and no model waits for (one on the card is
+    // destroyed: only the main thread, which passes the renderer, can find one there).
+    void DropIfUnusedLocked(const std::string& name, Renderer* renderer) {
+        const auto found = shared_textures.find(name);
+        if (found == shared_textures.end()) {
+            return;
+        }
+        SharedTexture& texture = found->second;
+        if (texture.users > 0 || texture.waiting > 0 || texture.state == TextureState::Reading) {
+            return;
+        }
+        if (texture.state == TextureState::Read) {
+            parsed_bytes -= texture.image_bytes;
+        } else if (texture.state == TextureState::OnCard) {
+            renderer->DestroyTexture(texture.handle);
+        }
+        shared_textures.erase(found);
+    }
+
+    // Main thread: a model that needed these textures is loaded or has failed.
+    void ReleaseWaiting(Renderer& renderer, const std::vector<std::string>& names) {
+        MutexLock lock(requests_mutex);
+        for (const std::string& name : names) {
+            const auto found = shared_textures.find(name);
+            if (found != shared_textures.end()) {
+                --found->second.waiting;
+                DropIfUnusedLocked(name, &renderer);
+            }
+        }
+    }
+
+    // Reads the textures of `names` that nobody has begun reading, on any thread; those that
+    // another thread reads are left to it.
+    void ReadTextures(const std::vector<std::string>& names) {
+        for (const std::string& name : names) {
+            {
+                MutexLock lock(requests_mutex);
+                SharedTexture& texture = shared_textures[name];
+                if (texture.state != TextureState::Unread) {
+                    continue;
+                }
+                texture.state = TextureState::Reading;
+            }
+            std::vector<std::uint8_t> bytes;
+            CompressedImage image;
+            std::string error;
+            bool ok = ReadFile(name + ".ptex", bytes);
+            if (!ok) {
+                error = "no cooked texture \"" + name + "\"";
+            } else if (!LoadCompressedImageFromMemory(bytes.data(), bytes.size(), image, error)) {
+                ok = false;
+                error = name + ": " + error;
+            }
+            MutexLock lock(requests_mutex);
+            SharedTexture& texture = shared_textures[name];
+            if (ok) {
+                texture.image_bytes = CountImageBytes(image);
+                texture.image = std::move(image);
+                texture.state = TextureState::Read;
+                parsed_bytes += texture.image_bytes;
+            } else {
+                texture.error = error;
+                texture.state = TextureState::Failed;
+            }
+            DropIfUnusedLocked(name, nullptr);
+        }
+    }
+
+    // Whether every texture of `names` is read (or failed, or on the card already).
+    bool TexturesReadyLocked(const std::vector<std::string>& names) {
+        for (const std::string& name : names) {
+            const auto found = shared_textures.find(name);
+            if (found == shared_textures.end() || found->second.state == TextureState::Unread ||
+                found->second.state == TextureState::Reading) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // The bytes uploading a model would send for these textures (those read, not on the card).
+    std::uint64_t TextureBytesToSendLocked(const std::vector<std::string>& names) {
+        std::uint64_t bytes = 0;
+        for (const std::string& name : names) {
+            const auto found = shared_textures.find(name);
+            if (found != shared_textures.end() && found->second.state == TextureState::Read) {
+                bytes += found->second.image_bytes;
+            }
+        }
+        return bytes;
+    }
+
+    void WaitForTextures(const std::vector<std::string>& names) {
+        for (;;) {
+            {
+                MutexLock lock(requests_mutex);
+                if (TexturesReadyLocked(names)) {
+                    return;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    // Main thread: sends a parsed model and the textures it uses that are not on the card yet,
+    // in the order the model names them (so handles follow the order of uploads). nullptr
+    // with `error` set when one of its textures failed.
+    const LoadedModel* Upload(Renderer& renderer, const std::string& name, ParsedModel& parsed, std::string& error) {
+        std::vector<SharedTexture*> used;
+        {
+            MutexLock lock(requests_mutex);
+            for (const std::string& texture_name : parsed.texture_names) {
+                SharedTexture& texture = shared_textures.at(texture_name);
+                if (texture.state == TextureState::Failed) {
+                    error = name + ": " + texture.error;
+                    return nullptr;
+                }
+                used.push_back(&texture);
+            }
+        }
+        std::vector<TextureHandle> handles;
+        for (SharedTexture* texture : used) {
+            // Only the main thread changes a texture that is read; std::map keeps its place.
+            if (texture->state == TextureState::Read) {
+                const TextureHandle handle = renderer.CreateTexture(texture->image);
+                MutexLock lock(requests_mutex);
+                texture->handle = handle;
+                texture->state = TextureState::OnCard;
+                texture->image = CompressedImage{};
+                parsed_bytes -= texture->image_bytes;
+            }
+            MutexLock lock(requests_mutex);
+            ++texture->users;
+            handles.push_back(texture->handle);
+        }
+        ModelTextures& owned = model_textures[name];
+        owned.shared = parsed.texture_names;
+        std::unique_ptr<LoadedModel> loaded = UploadParsedModel(renderer, parsed, handles, owned.own);
+        const LoadedModel* result = loaded.get();
+        models[name] = std::move(loaded);
+        return result;
     }
 
     // What a loading thread does: reads and unpacks requested models, the earliest first,
@@ -299,12 +551,35 @@ struct AssetLibrary::Impl {
         }
     }
 
+    // Reads a requested model and the textures it needs that nobody reads yet.
     void Read(size_t index, const std::string& name) {
         auto parsed = std::make_unique<ParsedModel>();
         std::string error;
         const bool ok = Parse(name, *parsed, error);
+        std::vector<std::string> late;
+        std::uint64_t late_bytes = 0;
+        if (ok) {
+            // Textures the index did not list for it: needed from now on, and counted.
+            std::vector<std::string> registered;
+            {
+                MutexLock lock(requests_mutex);
+                registered = requests[index].textures;
+            }
+            for (const std::string& texture : parsed->texture_names) {
+                if (std::find(registered.begin(), registered.end(), texture) == registered.end()) {
+                    late.push_back(texture);
+                }
+            }
+            for (const std::string& unknown : AddWaiting(late)) {
+                late_bytes += FileSize(unknown + ".ptex");
+            }
+            ReadTextures(parsed->texture_names);
+        }
         MutexLock lock(requests_mutex);
         Request& request = requests[index];
+        request.late_textures = std::move(late);
+        request.texture_bytes += late_bytes;
+        discovered_bytes += late_bytes;
         if (ok) {
             parsed_bytes += parsed->upload_bytes;
             request.parsed = std::move(parsed);
@@ -315,7 +590,8 @@ struct AssetLibrary::Impl {
         }
     }
 
-    // Main thread: a request that is ready or failed becomes a loaded model or an error.
+    // Main thread: a request that is ready (its textures read too) or failed becomes a loaded
+    // model or an error.
     const LoadedModel* Finish(Renderer& renderer, Request& request, std::string& error) {
         std::unique_ptr<ParsedModel> parsed;
         {
@@ -327,38 +603,39 @@ struct AssetLibrary::Impl {
             request.state = State::Done;
         }
         ++progress.models_done;
-        progress.bytes_done += request.file_bytes;
-        if (parsed == nullptr) {
+        progress.bytes_done += request.file_bytes + request.texture_bytes;
+        const LoadedModel* result = nullptr;
+        if (parsed != nullptr) {
+            result = Upload(renderer, request.name, *parsed, request.error);
+        }
+        ReleaseWaiting(renderer, request.textures);
+        ReleaseWaiting(renderer, request.late_textures);
+        if (result == nullptr) {
             ++progress.failed_count;
             load_errors.push_back(request.error);
             error = request.error;
-            return nullptr;
         }
-        std::unique_ptr<LoadedModel> loaded = UploadParsedModel(renderer, *parsed);
-        const LoadedModel* result = loaded.get();
-        models[request.name] = std::move(loaded);
         return result;
     }
 
-    fs::path folder;
-    // For an archive: name hash -> (offset, size). Files are read from it when asked for
-    // (each read opens the file, so reads may come from several threads at once).
-    std::map<std::uint64_t, std::pair<std::uint64_t, std::uint64_t>> archive_table;
-    fs::path archive_path;
-    bool is_archive = false;
+    std::vector<Source> sources;
     std::map<std::string, CompressedImage> images;
     std::map<std::string, TextureHandle> textures;
     std::map<std::string, std::unique_ptr<LoadedModel>> models;
+    std::map<std::string, ModelTextures> model_textures;  // main thread only, like `models`
 
     // Models requested by RequestModels, in the order asked. The loading threads change only
-    // a request's state, parsed model and error, under requests_mutex; a deque keeps every
-    // request where it is while more are added.
+    // a request's state, parsed model and error, and the shared textures, under
+    // requests_mutex; a deque keeps every request where it is while more are added.
     Mutex requests_mutex;
     std::deque<Request> requests;
     std::map<std::string, size_t> request_index;
     size_t first_waiting = 0;  // no request before it waits
     size_t next_upload = 0;    // the first request not yet done; changed under the mutex
-    std::uint64_t parsed_bytes = 0;
+    std::uint64_t parsed_bytes = 0;  // read and waiting for the card: models and textures
+    std::map<std::string, SharedTexture> shared_textures;
+    // Texture bytes found by the loading threads, not in the index (ModelLoadProgress::byte_count).
+    std::uint64_t discovered_bytes = 0;
     std::atomic<bool> stopping{false};
     // Main thread only.
     ModelLoadProgress progress;
@@ -372,40 +649,59 @@ AssetLibrary::AssetLibrary() : impl_(std::make_unique<Impl>()) {}
 AssetLibrary::~AssetLibrary() = default;
 
 bool AssetLibrary::Open(const char* path, std::string& error) {
-    std::error_code ec;
+    return Open(std::vector<std::string>{path}, error);
+}
+
+bool AssetLibrary::Open(const std::vector<std::string>& paths, std::string& error) {
     const int thread_count = impl_->thread_count;
     impl_ = std::make_unique<Impl>();
     impl_->thread_count = thread_count;
-    if (fs::is_directory(path, ec)) {
-        impl_->folder = path;
-        return true;
-    }
-    // Only the header and the table are read now.
-    std::ifstream file(path, std::ios::binary);
-    char header[12] = {};
-    if (!file.read(header, 12) || std::memcmp(header, "POLIPAK1", 8) != 0) {
-        error = std::string(path) + ": neither a cooked folder nor an archive";
-        return false;
-    }
-    const std::uint64_t archive_size = fs::file_size(path, ec);
-    std::uint32_t count = 0;
-    std::memcpy(&count, header + 8, 4);
-    std::vector<std::uint64_t> table(static_cast<size_t>(count) * 3);
-    if (12 + static_cast<std::uint64_t>(count) * 24 > archive_size ||
-        !file.read(reinterpret_cast<char*>(table.data()), static_cast<std::streamsize>(table.size() * sizeof(std::uint64_t)))) {
-        error = std::string(path) + ": the archive's table is cut short";
-        return false;
-    }
-    for (std::uint32_t i = 0; i < count; ++i) {
-        const std::uint64_t* entry = &table[static_cast<size_t>(i) * 3];
-        if (entry[1] + entry[2] > archive_size) {
-            error = std::string(path) + ": a file lies outside the archive";
+    for (const std::string& path : paths) {
+        Impl::Source source;
+        std::error_code ec;
+        if (fs::is_directory(path, ec)) {
+            source.folder = path;
+            impl_->sources.push_back(std::move(source));
+            continue;
+        }
+        // Only the header and the table are read now.
+        std::ifstream file(path, std::ios::binary);
+        char header[12] = {};
+        if (!file.read(header, 12) || std::memcmp(header, "POLIPAK1", 8) != 0) {
+            error = path + ": neither a cooked folder nor an archive";
+            impl_->sources.clear();
             return false;
         }
-        impl_->archive_table[entry[0]] = {entry[1], entry[2]};
+        const std::uint64_t archive_size = fs::file_size(path, ec);
+        std::uint32_t count = 0;
+        std::memcpy(&count, header + 8, 4);
+        std::vector<std::uint64_t> table(static_cast<size_t>(count) * 3);
+        if (12 + static_cast<std::uint64_t>(count) * 24 > archive_size ||
+            !file.read(reinterpret_cast<char*>(table.data()), static_cast<std::streamsize>(table.size() * sizeof(std::uint64_t)))) {
+            error = path + ": the archive's table is cut short";
+            impl_->sources.clear();
+            return false;
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const std::uint64_t* entry = &table[static_cast<size_t>(i) * 3];
+            if (entry[1] + entry[2] > archive_size) {
+                error = path + ": a file lies outside the archive";
+                impl_->sources.clear();
+                return false;
+            }
+            source.archive_table[entry[0]] = {entry[1], entry[2]};
+        }
+        source.archive_path = path;
+        source.is_archive = true;
+        impl_->sources.push_back(std::move(source));
     }
-    impl_->archive_path = path;
-    impl_->is_archive = true;
+    for (Impl::Source& source : impl_->sources) {
+        std::vector<std::uint8_t> bytes;
+        if (Impl::ReadFromSource(source, kModelTextureIndex, bytes) &&
+            !ParseModelTextureIndex(std::string(bytes.begin(), bytes.end()), source.index)) {
+            source.index.clear();  // broken: the loading threads find the textures in the files
+        }
+    }
     return true;
 }
 
@@ -414,11 +710,7 @@ bool AssetLibrary::ReadFile(const std::string& file_name, std::vector<std::uint8
 }
 
 bool AssetLibrary::Exists(const std::string& name) const {
-    if (impl_->is_archive) {
-        return impl_->archive_table.count(HashName(name + ".ptex")) > 0 || impl_->archive_table.count(HashName(name + ".pmodel")) > 0;
-    }
-    std::error_code ec;
-    return fs::exists(impl_->folder / (name + ".ptex"), ec) || fs::exists(impl_->folder / (name + ".pmodel"), ec);
+    return impl_->HasFile(name + ".ptex") || impl_->HasFile(name + ".pmodel");
 }
 
 const CompressedImage* AssetLibrary::LoadImage(const std::string& name, std::string& error) {
@@ -465,9 +757,12 @@ const LoadedModel* AssetLibrary::LoadModel(Renderer& renderer, const std::string
         if (!impl.Parse(name, parsed, error)) {
             return nullptr;
         }
-        std::unique_ptr<LoadedModel> loaded = UploadParsedModel(renderer, parsed);
-        const LoadedModel* result = loaded.get();
-        impl.models[name] = std::move(loaded);
+        // Its textures: read here, or by the loading thread that has begun one.
+        impl.AddWaiting(parsed.texture_names);
+        impl.ReadTextures(parsed.texture_names);
+        impl.WaitForTextures(parsed.texture_names);
+        const LoadedModel* result = impl.Upload(renderer, name, parsed, error);
+        impl.ReleaseWaiting(renderer, parsed.texture_names);
         return result;
     }
     // Requested and not uploaded yet: read here if no thread has begun it, otherwise wait
@@ -475,16 +770,19 @@ const LoadedModel* AssetLibrary::LoadModel(Renderer& renderer, const std::string
     Impl::Request& request = impl.requests[requested->second];
     for (;;) {
         Impl::State state = Impl::State::Waiting;
+        bool textures_ready = true;
         {
             MutexLock lock(impl.requests_mutex);
             state = request.state;
             if (state == Impl::State::Waiting) {
                 request.state = Impl::State::Reading;
+            } else if (state == Impl::State::Ready) {
+                textures_ready = impl.TexturesReadyLocked(request.parsed->texture_names);
             }
         }
         if (state == Impl::State::Waiting) {
             impl.Read(requested->second, name);
-        } else if (state == Impl::State::Reading) {
+        } else if (state == Impl::State::Reading || !textures_ready) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         } else if (state == Impl::State::Done) {
             error = request.error;  // it failed before; a model that loaded is in `models`
@@ -509,14 +807,24 @@ void AssetLibrary::RequestModels(const std::vector<std::string>& names) {
         Impl::Request request;
         request.name = name;
         request.file_bytes = impl.FileSize(name + ".pmodel");
-        ++impl.progress.model_count;
-        impl.progress.byte_count += request.file_bytes;
         if (impl.models.count(name) > 0) {
             // Loaded before by LoadModel.
             request.state = Impl::State::Done;
             ++impl.progress.models_done;
             impl.progress.bytes_done += request.file_bytes;
+        } else if (const std::vector<IndexedTexture>* indexed = impl.FindIndexedTextures(name)) {
+            for (const IndexedTexture& texture : *indexed) {
+                request.textures.push_back(texture.name);
+            }
+            const std::vector<std::string> unknown = impl.AddWaiting(request.textures);
+            for (const IndexedTexture& texture : *indexed) {
+                if (std::find(unknown.begin(), unknown.end(), texture.name) != unknown.end()) {
+                    request.texture_bytes += texture.file_bytes;
+                }
+            }
         }
+        ++impl.progress.model_count;
+        impl.progress.byte_count += request.file_bytes + request.texture_bytes;
         MutexLock lock(impl.requests_mutex);
         impl.request_index[name] = impl.requests.size();
         impl.requests.push_back(std::move(request));
@@ -538,7 +846,10 @@ void AssetLibrary::RequestModels(const std::vector<std::string>& names) {
 }
 
 ModelLoadProgress AssetLibrary::GetLoadProgress() const {
-    return impl_->progress;
+    ModelLoadProgress progress = impl_->progress;
+    MutexLock lock(impl_->requests_mutex);
+    progress.byte_count += impl_->discovered_bytes;
+    return progress;
 }
 
 const std::vector<std::string>& AssetLibrary::GetLoadErrors() const {
@@ -561,7 +872,10 @@ std::uint64_t AssetLibrary::UploadLoadedModels(Renderer& renderer, std::uint64_t
             request = &impl.requests[impl.next_upload];
             state = request->state;
             if (state == Impl::State::Ready) {
-                bytes = request->parsed->upload_bytes;
+                if (!impl.TexturesReadyLocked(request->parsed->texture_names)) {
+                    break;  // another thread still reads one of its textures
+                }
+                bytes = request->parsed->upload_bytes + impl.TextureBytesToSendLocked(request->parsed->texture_names);
             }
         }
         if (state == Impl::State::Waiting || state == Impl::State::Reading) {
@@ -599,6 +913,67 @@ bool AssetLibrary::FinishLoading(Renderer& renderer) {
 const LoadedModel* AssetLibrary::FindModel(const std::string& name) const {
     const auto found = impl_->models.find(name);
     return found != impl_->models.end() ? found->second.get() : nullptr;
+}
+
+bool AssetLibrary::UnloadModel(Renderer& renderer, const std::string& name) {
+    Impl& impl = *impl_;
+    const auto found = impl.models.find(name);
+    if (found == impl.models.end()) {
+        return false;
+    }
+    const auto requested = impl.request_index.find(name);
+    if (requested != impl.request_index.end()) {
+        {
+            MutexLock lock(impl.requests_mutex);
+            if (impl.requests[requested->second].state != Impl::State::Done) {
+                FatalError("AssetLibrary::UnloadModel: the model is requested and not uploaded yet; finish loading first");
+            }
+        }
+        impl.request_index.erase(requested);  // so that it can be requested again
+    }
+    LoadedModel& model = *found->second;
+    for (const MeshHandle mesh : model.render.meshes) {
+        renderer.DestroyMesh(mesh);
+    }
+    for (const std::vector<MeshHandle>& level : model.lod_meshes) {
+        for (const MeshHandle mesh : level) {
+            renderer.DestroyMesh(mesh);
+        }
+    }
+    if (model.impostor.id != 0) {
+        renderer.DestroyImpostor(model.impostor);
+    }
+    const auto owned = impl.model_textures.find(name);
+    if (owned != impl.model_textures.end()) {
+        for (const TextureHandle texture : owned->second.own) {
+            renderer.DestroyTexture(texture);
+        }
+        MutexLock lock(impl.requests_mutex);
+        for (const std::string& texture_name : owned->second.shared) {
+            --impl.shared_textures.at(texture_name).users;
+            impl.DropIfUnusedLocked(texture_name, &renderer);
+        }
+    }
+    if (owned != impl.model_textures.end()) {
+        impl.model_textures.erase(owned);
+    }
+    impl.models.erase(found);
+    return true;
+}
+
+ModelTextureStats AssetLibrary::GetModelTextureStats() const {
+    ModelTextureStats stats;
+    MutexLock lock(impl_->requests_mutex);
+    for (const auto& [name, texture] : impl_->shared_textures) {
+        if (texture.state != Impl::TextureState::OnCard || texture.users == 0) {
+            continue;
+        }
+        ++stats.texture_count;
+        stats.bytes += texture.image_bytes;
+        stats.uses += texture.users;
+        stats.bytes_as_copies += texture.image_bytes * static_cast<std::uint64_t>(texture.users);
+    }
+    return stats;
 }
 
 MeshLodGroup MakeMeshLodGroup(const LoadedModel& model, int instance, const std::vector<float>& distances) {

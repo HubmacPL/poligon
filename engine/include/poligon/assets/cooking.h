@@ -78,12 +78,34 @@ struct CookReport {
     // date): each is drawn one object at a time, so a leaf among them is a mistake to catch
     // here and turn into a cut-out with blend_as_cutout.
     std::vector<std::string> blended_materials;
+    // Models' textures (see CookAssets): images compressed and written now, images of the
+    // models cooked now whose texture was there already, and textures no model file of the
+    // cooked folder names any more, deleted.
+    int textures_cooked = 0;
+    int textures_reused = 0;
+    int textures_removed = 0;
+    // The textures all the list's models use (cooked now or up to date), with the bytes of
+    // their files, which is also what they take on the graphics card; and the bytes they would
+    // take with a copy for each model that uses them.
+    int shared_texture_count = 0;
+    std::uint64_t shared_texture_bytes = 0;
+    std::uint64_t texture_bytes_as_copies = 0;
 };
 
 // Cooks every asset of the list whose cooked file is missing or older than its sources
 // (or the list itself). `source_folder` holds the sources, `cooked_folder` receives one
 // file per asset, named after it ("trees/pine" becomes trees/pine.pmodel). A failed asset
 // is reported and the others go on.
+//
+// Models' images are not kept in their .pmodel files: each image is compressed once, with the
+// settings its use needs (format, color or data, cut-out coverage, the model's max_size), into
+// a texture file of its own in shared_textures/ of the cooked folder, named by hashes of the
+// pixels and those settings; the model file names the textures it uses. An image that several
+// models use, from one file or from copies under other names, or inside the model files, is
+// cooked and loaded once. A model is recooked when one of its image files changes, as when its
+// model file does. Shared textures that no model file in the cooked folder names any more are
+// deleted (several lists may be cooked into one folder; other files, such as a land's
+// patches, are left alone).
 CookReport CookAssets(const AssetList& list, const char* list_path, const char* source_folder, const char* cooked_folder);
 
 // Packs a cooked folder into one archive file: a table of hashed names (FNV-1a, 64 bits)
