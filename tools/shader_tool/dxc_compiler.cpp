@@ -7,6 +7,7 @@
 
 #include <dxcapi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 
@@ -68,8 +69,10 @@ struct DxcCompiler::Impl {
 };
 
 DxcCompiler::DxcCompiler(const std::string& folder, std::string& error) : impl_(new Impl) {
-    // DXC's libraries from `folder`, or from the program's own folder. dxil.dll first: dxcompiler.dll
-    // looks for it by name to sign what it compiles, and finds the one already loaded.
+    // DXC's library from `folder`, or from the program's own folder. DXC from 1.8.2505 signs what it
+    // compiles itself (the validator hash is open source); only an older one needs Microsoft's
+    // dxil.dll, loaded first when it is there because dxcompiler.dll looks for it by name. Compile
+    // refuses DXIL that comes out unsigned.
     std::filesystem::path from = std::filesystem::path(Wide(folder));
     if (folder.empty()) {
         wchar_t program[MAX_PATH] = {};
@@ -78,9 +81,8 @@ DxcCompiler::DxcCompiler(const std::string& folder, std::string& error) : impl_(
     }
     const std::filesystem::path dxil = from / L"dxil.dll";
     const std::filesystem::path dxcompiler = from / L"dxcompiler.dll";
-    if (LoadLibraryExW(dxil.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) == nullptr) {
-        error = "cannot load " + dxil.string() + " (DXC's signing library; give DXC's folder with --dxc, or POLIGON_DXC_DIR in CMake)";
-        return;
+    if (std::filesystem::exists(dxil)) {
+        LoadLibraryExW(dxil.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     }
     HMODULE library = LoadLibraryExW(dxcompiler.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (library == nullptr) {
@@ -157,6 +159,16 @@ CompileResult DxcCompiler::Compile(const CompileRequest& request) {
     }
     const auto* bytes = static_cast<const std::uint8_t*>(object->GetBufferPointer());
     result.code.assign(bytes, bytes + object->GetBufferSize());
+    // A DXIL container: "DXBC", then the 16-byte validator hash, all zero when nothing signed it,
+    // and Direct3D 12 refuses such a shader outside developer mode.
+    if (!request.spirv) {
+        const bool signed_code = result.code.size() >= 20 &&
+                                 std::any_of(result.code.begin() + 4, result.code.begin() + 20, [](std::uint8_t b) { return b != 0; });
+        if (!signed_code) {
+            result.messages += request.file + ": DXC gave unsigned DXIL (a DXC older than 1.8.2505 needs dxil.dll next to dxcompiler.dll)\n";
+            return result;
+        }
+    }
     result.ok = true;
     return result;
 }

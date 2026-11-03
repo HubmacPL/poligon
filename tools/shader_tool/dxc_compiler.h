@@ -27,8 +27,8 @@ struct CompileResult {
 
 class DxcCompiler {
 public:
-    // Loads DXC (dxcompiler.dll and dxil.dll) from `folder`, or from the program's folder when it
-    // is empty; IsReady is false and `error` says why when it cannot.
+    // Loads DXC (dxcompiler.dll, and dxil.dll if it is there) from `folder`, or from the program's
+    // folder when it is empty; IsReady is false and `error` says why when it cannot.
     DxcCompiler(const std::string& folder, std::string& error);
     ~DxcCompiler();
     DxcCompiler(const DxcCompiler&) = delete;

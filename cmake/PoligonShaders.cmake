@@ -13,8 +13,8 @@
 # Needs: the target poligon_shader_tool (built with the engine from source, or imported by
 # find_package(poligon) from poligon-dev) and the variables POLIGON_SHADER_LIBRARY_DIR (the
 # folder holding poligon/*.hlsli) and POLIGON_SHADER_INTERNAL_DIR (the engine's private shader
-# files), which the engine sets. With poligon-dev also POLIGON_DXC_DIR, a folder holding DXC's
-# dxcompiler.dll and dxil.dll (the package has none; built from source, the tool has its own).
+# files), which the engine sets. The tool has DXC's dxcompiler.dll next to it (built from source
+# and in poligon-dev); POLIGON_DXC_DIR, when set, names a folder with another DXC to use.
 
 function(_poligon_add_shader_package mode function_name target)
   cmake_parse_arguments(ARG "" "NAME;SOURCE;OUTPUT_DIRECTORY" "" ${ARGN})
@@ -24,16 +24,12 @@ function(_poligon_add_shader_package mode function_name target)
   if(NOT TARGET poligon_shader_tool OR NOT POLIGON_SHADER_LIBRARY_DIR OR NOT POLIGON_SHADER_INTERNAL_DIR)
     message(FATAL_ERROR "${function_name}: the engine (poligon_shader_tool and its shader folders) is not here")
   endif()
-  get_target_property(tool_is_imported poligon_shader_tool IMPORTED)
   set(dxc_option)
   if(POLIGON_DXC_DIR)
-    if(NOT EXISTS "${POLIGON_DXC_DIR}/dxcompiler.dll" OR NOT EXISTS "${POLIGON_DXC_DIR}/dxil.dll")
-      message(FATAL_ERROR "${function_name}: POLIGON_DXC_DIR (${POLIGON_DXC_DIR}) holds no dxcompiler.dll and dxil.dll")
+    if(NOT EXISTS "${POLIGON_DXC_DIR}/dxcompiler.dll")
+      message(FATAL_ERROR "${function_name}: POLIGON_DXC_DIR (${POLIGON_DXC_DIR}) holds no dxcompiler.dll")
     endif()
     set(dxc_option --dxc ${POLIGON_DXC_DIR})
-  elseif(tool_is_imported)
-    message(FATAL_ERROR "${function_name}: set POLIGON_DXC_DIR to a folder with DXC's dxcompiler.dll and dxil.dll "
-                        "(vcpkg's tools/directx-dxc, or bin/x64 of a DXC release); the poligon-dev package has no DXC")
   endif()
   get_filename_component(source ${ARG_SOURCE} ABSOLUTE)
   if(ARG_OUTPUT_DIRECTORY)

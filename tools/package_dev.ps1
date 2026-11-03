@@ -1,9 +1,9 @@
 # Builds the poligon-dev package, with which a game is built without Poligon's source or vcpkg:
 #   build\release_package\poligon-dev-VERSION-windows-x64.zip
 # holding the headers, the engine's libraries in Debug, RelWithDebInfo and with AddressSanitizer,
-# find_package(poligon), the tools and every library the engine links (deps\), without the shader
-# compiler (DXC, whose license is Microsoft's: a game points POLIGON_DXC_DIR at its own copy). Then
-# the example game, with a material shader and a render pass of its own, is built from the
+# find_package(poligon), the tools (the shader tool with DXC's dxcompiler.dll, which signs shaders
+# itself; Microsoft's dxil.dll is not used) and every library the engine links (deps\). Then the
+# example game, with a material shader and a render pass of its own, is built from the
 # package's folder in all three configurations, without vcpkg, and run.
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\package_dev.ps1 [-Version 0.1.0]
 param(
@@ -25,8 +25,8 @@ function Invoke-Step([string]$title, [scriptblock]$command) {
     }
 }
 
-# The installed libraries of vcpkg, less the shader compiler (a build tool that a game does not
-# get with this package) and the .pdb files.
+# The installed libraries of vcpkg, less the shader compiler (its dxcompiler.dll is in tools\,
+# next to the shader tool) and the .pdb files.
 function Copy-Dependencies([string]$to) {
     $from = Join-Path $root 'vcpkg_installed\x64-windows'
     New-Item -ItemType Directory -Force $to | Out-Null
@@ -61,6 +61,8 @@ try {
     Copy-Item (Join-Path $stage 'deps\bin\*.dll') (Join-Path $stage 'tools')
     Copy-Item 'LICENSE', 'THIRD_PARTY_LICENSES.md' $stage
     Copy-LicenseTexts (Join-Path $stage 'licenses')
+    Copy-Item 'vcpkg_installed\x64-windows\share\directx-dxc\copyright' (Join-Path $stage 'licenses\directx-dxc.txt')
+    if (Test-Path (Join-Path $stage 'tools\dxil.dll')) { throw 'dxil.dll must not be in the package' }
     Copy-Item 'tools\package_dev\example_game' (Join-Path $stage 'example_game') -Recurse
 
     @"
@@ -96,15 +98,15 @@ game switches by replacing that line with find_package.
 
 A game's own shaders: tools\poligon_shader_tool.exe with poligon_add_material_shader and
 poligon_add_render_pass_shader (cmake\PoligonShaders.cmake), the HLSL library in
-include\poligon\shaders and the engine's entry files in shaders\internal. Not here: DXC, whose
-license is Microsoft's; configure with -DPOLIGON_DXC_DIR=<a folder with dxcompiler.dll and
-dxil.dll>, such as vcpkg's tools\directx-dxc or bin\x64 of a DXC release.
+include\poligon\shaders and the engine's entry files in shaders\internal. The shader tool has
+DXC's dxcompiler.dll next to it (LLVM's license, licenses\directx-dxc.txt), which signs shaders
+itself; -DPOLIGON_DXC_DIR=<a folder with dxcompiler.dll> uses another DXC (1.8.2505 or newer, or an
+older one with its dxil.dll). Shaders are built with the game: a released game has no DXC.
 Documentation: docs\en\building.md in the repository.
 "@ | Out-File -Encoding utf8 (Join-Path $stage 'README.txt')
 
-    # Built as a game would be: no toolchain file and no vcpkg in the environment. Its shaders take
-    # DXC from vcpkg's folder, as the package has none.
-    $dxcFolder = Join-Path $root 'vcpkg_installed\x64-windows\tools\directx-dxc'
+    # Built as a game would be: no toolchain file and no vcpkg in the environment; its shaders use
+    # the package's DXC.
     $vcpkgRoot = $env:VCPKG_ROOT
     $env:VCPKG_ROOT = $null
     $checks = @(
@@ -118,7 +120,7 @@ Documentation: docs\en\building.md in the repository.
         if (Test-Path $build) { Remove-Item -Recurse -Force $build }
         Invoke-Step "example game configure ($($check.Name))" {
             cmake -S (Join-Path $stage 'example_game') -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$($check.Type)" `
-                "-DPOLIGON_ASAN=$($check.Asan)" "-DCMAKE_PREFIX_PATH=$stage" "-DPOLIGON_DXC_DIR=$dxcFolder"
+                "-DPOLIGON_ASAN=$($check.Asan)" "-DCMAKE_PREFIX_PATH=$stage"
         }
         Invoke-Step "example game build ($($check.Name))" { cmake --build $build }
         Invoke-Step "example game run ($($check.Name))" {

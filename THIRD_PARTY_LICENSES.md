@@ -60,7 +60,7 @@ Karis) are written in our own code and named where they are used.
 
 | Name | Version | License | Use |
 |---|---|---|---|
-| DirectX Shader Compiler (DXC) | vcpkg `directx-dxc` 2026-05-27 | University of Illinois/NCSA (LLVM release license) with notices for bundled parts | Compiles the HLSL shaders to DXIL and SPIR-V at build time; the shaders are embedded in the engine, so `dxcompiler.dll` is not needed by the programs and is not shipped. |
+| DirectX Shader Compiler (DXC) | vcpkg `directx-dxc` 2026-05-27 | University of Illinois/NCSA (LLVM release license) with notices for bundled parts | Compiles the HLSL shaders to DXIL and SPIR-V at build time; the shaders are embedded in the engine or built with the game, so `dxcompiler.dll` is not needed by the programs and is not in the program package. The development package carries `dxcompiler.dll` next to `poligon_shader_tool` (with its license text) for a game's own shaders; Microsoft's `dxil.dll` is neither used nor shipped (DXC signs shaders itself since 1.8.2505). |
 | vcpkg and its CMake helper ports | as bundled with Visual Studio 2022 Build Tools | MIT | Fetches and builds the libraries. |
 | CMake, Ninja, MSVC | as installed | their own | Build. |
 

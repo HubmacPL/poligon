@@ -5,7 +5,8 @@
 //                       --library DIR --internal DIR [--work DIR] [--depfile FILE]
 //   poligon_shader_tool pass SOURCE.pass.hlsl OUTPUT.pshader ...  (the same options)
 //
-// --dxc DIR: the folder holding DXC's dxcompiler.dll and dxil.dll (default: the program's own).
+// --dxc DIR: the folder holding DXC's dxcompiler.dll (default: the program's own; dxil.dll only
+// for a DXC older than 1.8.2505).
 //
 // --library: the folder holding poligon/*.hlsli (the public HLSL library); --internal: the
 // engine's private entry files; --work: where the generated entry files go (default: next to

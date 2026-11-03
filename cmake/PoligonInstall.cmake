@@ -33,7 +33,9 @@ if(poligon_kind STREQUAL "release")
                   poligon_shader_tool
           EXPORT poligonTools
           RUNTIME DESTINATION tools)
-  # A game's shaders: the private entry files the shader tool includes, and the CMake functions.
+  # A game's shaders: DXC's compiler next to the shader tool, the private entry files the tool
+  # includes, and the CMake functions.
+  install(FILES $<TARGET_FILE_DIR:poligon_shader_tool>/dxcompiler.dll DESTINATION tools)
   install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/src/render/shaders/internal/ DESTINATION shaders/internal)
   install(FILES ${PROJECT_SOURCE_DIR}/cmake/PoligonShaders.cmake DESTINATION cmake)
   install(EXPORT poligonTools DESTINATION cmake)
