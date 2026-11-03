@@ -54,7 +54,7 @@ void Renderer::Impl::RenderSpotShadowPass(FrameContext& frame) {
             BindMeshPipeline(pass, kShadowPass, command, bound_pipeline);
             const ObjectUniforms object_uniforms = MakeObjectUniforms(command);
             SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-            BindMaterial(commands, pass, kShadowPass, command.material, false, DrawUniforms{});
+            BindMaterial(commands, pass, kShadowPass, command.material, false, MakeDrawUniforms(command));
             DrawCommandGeometry(pass, command);
         }
         DrawInstanceBatches(commands, pass, kShadowPass, kSpotShadowList + tile, false, bound_pipeline);

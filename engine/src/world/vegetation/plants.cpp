@@ -140,6 +140,11 @@ PlantKind MakePlantKind(const LoadedModel& loaded, const PlantSettings& settings
             far.impostor = loaded.impostor;
             for (const Material& material : materials) {
                 far.occlusion_direct = std::max(far.occlusion_direct, material.occlusion_direct);
+                // The first material whose shader draws impostors lights the impostor (its leaves).
+                if (far.impostor_material.shader.id == 0 && material.shader.package != nullptr &&
+                    (material.shader.package->paths & kShaderPathImpostor) != 0) {
+                    far.impostor_material = material;
+                }
             }
             far.max_distance = distance_at(wanted_mesh_levels);
             levels.push_back(far);

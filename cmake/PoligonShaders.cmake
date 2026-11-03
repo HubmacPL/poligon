@@ -1,0 +1,49 @@
+# Building a game's shaders (docs/en/shaders.md, Build). Shaders are compiled only when the game
+# is built, by poligon_shader_tool (DXC to DXIL and SPIR-V); a game ships the packages.
+#
+#   poligon_add_material_shader(TARGET NAME name SOURCE file.material.hlsl [OUTPUT_DIRECTORY dir])
+#
+# builds SOURCE into `dir/name.pshader` (default: a `shaders` folder in the folder programs are
+# built into, CMAKE_RUNTIME_OUTPUT_DIRECTORY, else the current binary folder) before TARGET is
+# built. The folder is in the property POLIGON_SHADER_DIRECTORY of TARGET. Any file the shader
+# includes is followed: changing it builds the package again. A shader that does not compile
+# stops the build with DXC's message, which names the shader's own file and line.
+#
+# Needs: the target poligon_shader_tool (built with the engine from source, or imported by
+# find_package(poligon) from poligon-dev) and the variables POLIGON_SHADER_LIBRARY_DIR (the
+# folder holding poligon/*.hlsli) and POLIGON_SHADER_INTERNAL_DIR (the engine's private shader
+# files), which the engine sets.
+
+function(poligon_add_material_shader target)
+  cmake_parse_arguments(ARG "" "NAME;SOURCE;OUTPUT_DIRECTORY" "" ${ARGN})
+  if(NOT ARG_NAME OR NOT ARG_SOURCE)
+    message(FATAL_ERROR "poligon_add_material_shader(${target} NAME name SOURCE file) needs NAME and SOURCE")
+  endif()
+  if(NOT TARGET poligon_shader_tool OR NOT POLIGON_SHADER_LIBRARY_DIR OR NOT POLIGON_SHADER_INTERNAL_DIR)
+    message(FATAL_ERROR "poligon_add_material_shader: the engine (poligon_shader_tool and its shader folders) is not here")
+  endif()
+  get_filename_component(source ${ARG_SOURCE} ABSOLUTE)
+  if(ARG_OUTPUT_DIRECTORY)
+    set(output_dir ${ARG_OUTPUT_DIRECTORY})
+  elseif(CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(output_dir ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders)
+  else()
+    set(output_dir ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+  endif()
+  set(package ${output_dir}/${ARG_NAME}.pshader)
+  set(work ${CMAKE_CURRENT_BINARY_DIR}/poligon_shaders/${ARG_NAME})
+  add_custom_command(
+    OUTPUT ${package}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${output_dir} ${work}
+    COMMAND $<TARGET_FILE:poligon_shader_tool> material ${source} ${package} --name ${ARG_NAME}
+            --library ${POLIGON_SHADER_LIBRARY_DIR} --internal ${POLIGON_SHADER_INTERNAL_DIR}
+            --work ${work} --depfile ${work}/${ARG_NAME}.d
+    DEPENDS ${source} poligon_shader_tool
+    DEPFILE ${work}/${ARG_NAME}.d
+    COMMENT "Building material shader ${ARG_NAME}"
+    VERBATIM)
+  set(shader_target ${target}_shader_${ARG_NAME})
+  add_custom_target(${shader_target} DEPENDS ${package})
+  add_dependencies(${target} ${shader_target})
+  set_property(TARGET ${target} PROPERTY POLIGON_SHADER_DIRECTORY ${output_dir})
+endfunction()

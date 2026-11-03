@@ -20,6 +20,11 @@ poligon_add_render_test(water_render_test)
 poligon_add_render_test(water_far_test)
 poligon_add_render_test(terrain_streaming_test)
 poligon_add_render_test(height_map_land_test ${CMAKE_BINARY_DIR}/test_output)
+# A game's material shader (tests/render/shaders/test_material.material.hlsl) on Vegetation, its
+# impostors and ground cover.
+poligon_add_render_test(material_paths_test ${CMAKE_BINARY_DIR}/bin/shaders/test_material_world.pshader)
+poligon_add_material_shader(material_paths_test NAME test_material_world
+                            SOURCE ${PROJECT_SOURCE_DIR}/tests/render/shaders/test_material.material.hlsl)
 
 # The same scene at the origin and 28 km away must look the same (double world positions,
 # camera-relative drawing). Small differences come from shadow texels snapped to a world grid;

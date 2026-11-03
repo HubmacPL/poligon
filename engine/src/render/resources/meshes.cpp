@@ -45,6 +45,28 @@ MeshHandle Renderer::CreateSkinnedMesh(const MeshVertex* vertices, const SkinVer
     return handle;
 }
 
+MeshHandle Renderer::CreateMesh(const MeshVertex* vertices, const MeshVertexExtra* extra, int vertex_count,
+                                const std::uint32_t* indices, int index_count) {
+    if (extra == nullptr) {
+        FatalError("Renderer::CreateMesh: the extra vertex stream needs one MeshVertexExtra per vertex");
+    }
+    const MeshHandle handle = CreateMesh(vertices, vertex_count, indices, index_count);
+    impl_->meshes[handle.id - 1].extra_buffer = impl_->CreateBufferWithData(
+        SDL_GPU_BUFFERUSAGE_VERTEX, extra, static_cast<Uint32>(static_cast<size_t>(vertex_count) * sizeof(MeshVertexExtra)));
+    return handle;
+}
+
+MeshHandle Renderer::CreateSkinnedMesh(const MeshVertex* vertices, const SkinVertex* skin, const MeshVertexExtra* extra,
+                                       int vertex_count, const std::uint32_t* indices, int index_count) {
+    if (extra == nullptr) {
+        FatalError("Renderer::CreateSkinnedMesh: the extra vertex stream needs one MeshVertexExtra per vertex");
+    }
+    const MeshHandle handle = CreateSkinnedMesh(vertices, skin, vertex_count, indices, index_count);
+    impl_->meshes[handle.id - 1].extra_buffer = impl_->CreateBufferWithData(
+        SDL_GPU_BUFFERUSAGE_VERTEX, extra, static_cast<Uint32>(static_cast<size_t>(vertex_count) * sizeof(MeshVertexExtra)));
+    return handle;
+}
+
 MeshHandle Renderer::CreateCubeMesh() {
     // Six faces, four vertices each, so every face has its own flat normal and its own texture corners.
     struct Face {
@@ -107,6 +129,9 @@ void Renderer::DestroyMesh(MeshHandle mesh) {
     ReleaseTrackedBuffer(impl_->device, entry.index_buffer);
     if (entry.skin_buffer != nullptr) {
         ReleaseTrackedBuffer(impl_->device, entry.skin_buffer);
+    }
+    if (entry.extra_buffer != nullptr) {
+        ReleaseTrackedBuffer(impl_->device, entry.extra_buffer);
     }
     entry = Mesh{};
 }

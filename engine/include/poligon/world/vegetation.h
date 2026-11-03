@@ -51,6 +51,10 @@ struct VegetationLevel {
     // For an impostor level: how much of the occlusion baked into it also darkens direct
     // light (Material::occlusion_direct; MakePlantKind gives the largest of the model's).
     float occlusion_direct = 0.0f;
+    // For an impostor level drawn by a material shader's Light (docs/en/shaders.md): the
+    // material whose shader, parameters and textures light it. Without a shader (the default)
+    // the engine lights it as the standard material.
+    Material impostor_material;
     // This level is used up to this distance from the camera (meters). Levels are listed
     // nearest first; beyond the last level's distance the plant is not drawn at all.
     float max_distance = 0.0f;

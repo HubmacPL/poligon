@@ -2,6 +2,8 @@
 // every pass and draw path, and binding a material's values and textures for a draw. The
 // engine's standard material is one of them (material_shaders[0]).
 
+#include <cstring>
+
 #include "renderer_internal.h"
 
 namespace poligon {
@@ -60,6 +62,7 @@ void Renderer::Impl::CreateMaterialPipelines(const ShaderPackage& package, Mater
     };
 
     SDL_GPUShader* vertex_shaders[kMeshKindCount] = {shader("vertex_mesh"), shader("vertex_skinned"), shader("vertex_instanced")};
+    const SDL_GPUVertexInputState* inputs = (package.flags & kShaderVertexExtra) != 0 ? mesh_vertex_input_extra : mesh_vertex_input;
     // Only what the renderer can use: the scene pass with multisampling, the scene pass after
     // the depth pass without it (MSAA is fixed when the renderer is made).
     const MeshPass scene_pass = msaa_samples > 1 ? kScenePass : kSceneAfterDepthPass;
@@ -79,7 +82,7 @@ void Renderer::Impl::CreateMaterialPipelines(const ShaderPackage& package, Mater
                 continue;  // blended materials are never instanced
             }
             SDL_GPUGraphicsPipelineCreateInfo info = mesh_pass_infos[pass];
-            info.vertex_input_state = mesh_vertex_input[kind];
+            info.vertex_input_state = inputs[kind];
             if (pass == kShadowPass) {
                 data.mesh[pass][kind][0] = pipeline(info, vertex_shaders[kind], fragment_shaders[pass], SDL_GPU_CULLMODE_NONE);
                 data.mesh[pass][kind][1] = data.mesh[pass][kind][0];
@@ -102,8 +105,10 @@ void Renderer::Impl::CreateMaterialPipelines(const ShaderPackage& package, Mater
     // Baking impostors: two pictures, no perspective, the mesh path's vertex shader.
     SDL_GPUShader* bake_fragment = shader("fragment_bake");
     if (bake_fragment != nullptr && vertex_shaders[kRigid] != nullptr) {
-        data.bake[0] = pipeline(bake_pass_info, vertex_shaders[kRigid], bake_fragment, SDL_GPU_CULLMODE_BACK);
-        data.bake[1] = pipeline(bake_pass_info, vertex_shaders[kRigid], bake_fragment, SDL_GPU_CULLMODE_NONE);
+        SDL_GPUGraphicsPipelineCreateInfo info = bake_pass_info;
+        info.vertex_input_state = inputs[kRigid];
+        data.bake[0] = pipeline(info, vertex_shaders[kRigid], bake_fragment, SDL_GPU_CULLMODE_BACK);
+        data.bake[1] = pipeline(info, vertex_shaders[kRigid], bake_fragment, SDL_GPU_CULLMODE_NONE);
     }
     for (SDL_GPUShader* created : made) {
         SDL_ReleaseGPUShader(device, created);
@@ -165,6 +170,15 @@ void Renderer::Impl::FillMaterialTextures(const Material& material, SDL_GPUTextu
         bindings[i].texture = textures[white_texture.id - 1];
         bindings[i].sampler = texture_sampler;
     }
+    if (material.shader.id != 0) {
+        // A material shader's own, at the slots the build gave them; unset ones white.
+        if (material.shader_values != nullptr) {
+            for (int i = 0; i < kMaterialTextureSlots; ++i) {
+                bindings[i].texture = GetTexture(material.shader_values->textures[i], white_texture);
+            }
+        }
+        return;
+    }
     // The standard material's five, in standard.material.hlsl's order.
     bindings[0].texture = GetTexture(material.texture, white_texture);
     bindings[1].texture = GetTexture(material.normal_texture, flat_normal_texture);
@@ -189,13 +203,109 @@ void Renderer::Impl::FillFrameTextures(bool ao_on, SDL_GPUTextureSamplerBinding*
     bindings[5].sampler = clamp_sampler;
 }
 
+Uint32 Renderer::Impl::FillMaterialUniforms(const Material& material, float noise_offset, std::uint8_t* out) const {
+    if (material.shader.id == 0) {
+        const MaterialUniforms standard = MakeMaterialUniforms(material, noise_offset);
+        std::memcpy(out, &standard, sizeof(standard));
+        return static_cast<Uint32>(sizeof(standard));
+    }
+    // The engine's part (the cutoff and the noise offset), then the shader's MaterialParameters.
+    float alpha_cutoff = material.alpha_cutoff;
+    if (IsBlended(material)) {
+        alpha_cutoff = 0.0f;  // alpha blends instead
+    } else if (material.blend == BlendMode::Cutout && alpha_cutoff <= 0.0f) {
+        alpha_cutoff = 0.5f;
+    }
+    const glm::vec4 engine(alpha_cutoff, 0.0f, 0.0f, noise_offset);
+    std::memcpy(out, &engine, sizeof(engine));
+    const std::uint32_t size = ShaderOf(material).package.parameters.size;
+    if (material.shader_values != nullptr) {
+        std::memcpy(out + 16, material.shader_values->parameters.data(), size);
+    } else {
+        std::memset(out + 16, 0, size);
+    }
+    return 16 + size;
+}
+
+DrawUniforms Renderer::Impl::MakeDrawUniforms(const Material& material) const {
+    DrawUniforms draw;
+    const std::uint32_t size = ShaderOf(material).package.draw_data.size;
+    if (size > 0 && material.shader_values != nullptr) {
+        std::memcpy(draw.data, material.shader_values->draw_data.data(), size);
+        std::memcpy(draw.data + size, material.shader_values->draw_data.data(), size);
+    }
+    return draw;
+}
+
+DrawUniforms Renderer::Impl::MakeDrawUniforms(const DrawCommand& command) const {
+    DrawUniforms draw;
+    const std::uint32_t size = ShaderOf(command.material).package.draw_data.size;
+    if (size > 0 && command.material.shader_values != nullptr) {
+        std::memcpy(draw.data, command.material.shader_values->draw_data.data(), size);
+        std::memcpy(draw.data + size, command.previous_draw_data.data(), size);
+    }
+    return draw;
+}
+
+void Renderer::Impl::CheckMaterial(const char* caller, const Material& material, MeshKind kind, const Mesh* mesh) const {
+    if (material.shader.id >= material_shaders.size() || !material_shaders[material.shader.id].alive) {
+        FatalError((std::string(caller) + ": invalid or destroyed material shader").c_str());
+    }
+    const auto check_texture = [&](TextureHandle texture) {
+        if (texture.id > textures.size() || (texture.id != 0 && textures[texture.id - 1] == nullptr)) {
+            FatalError((std::string(caller) + ": invalid or destroyed texture handle").c_str());
+        }
+    };
+    for (const TextureHandle texture :
+         {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture, material.occlusion_texture}) {
+        check_texture(texture);
+    }
+    if (material.shader_values != nullptr) {
+        for (const TextureHandle texture : material.shader_values->textures) {
+            check_texture(texture);
+        }
+        for (const TextureHandle texture : material.shader_values->vertex_textures) {
+            check_texture(texture);
+        }
+    }
+    const MaterialShaderData& shader = ShaderOf(material);
+    const char* path_names[kMeshKindCount] = {"MATERIAL_PATH_MESH", "MATERIAL_PATH_SKINNED", "MATERIAL_PATH_INSTANCED"};
+    const std::uint32_t path_bits[kMeshKindCount] = {kShaderPathMesh, kShaderPathSkinned, kShaderPathInstanced};
+    if ((shader.package.paths & path_bits[kind]) == 0) {
+        FatalError((std::string(caller) + ": material shader '" + shader.package.name + "' was not built for this draw path (" +
+                    path_names[kind] + " in its MATERIAL_PATHS)")
+                       .c_str());
+    }
+    if (mesh != nullptr && (shader.package.flags & kShaderVertexExtra) != 0 && mesh->extra_buffer == nullptr) {
+        FatalError((std::string(caller) + ": material shader '" + shader.package.name +
+                    "' reads the extra vertex stream (MATERIAL_VERTEX_EXTRA), and this mesh was made without one")
+                       .c_str());
+    }
+}
+
 void Renderer::Impl::BindMaterial(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, MeshPass mesh_pass, const Material& material,
                                   bool ao_on, const DrawUniforms& draw, const SDL_GPUTextureSamplerBinding* pass_textures) {
-    const MaterialUniforms material_uniforms = MakeMaterialUniforms(material, temporal_noise_offset);
-    SDL_PushGPUVertexUniformData(commands, 2, &material_uniforms, sizeof(material_uniforms));
-    SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
-    SDL_PushGPUVertexUniformData(commands, 3, &draw, sizeof(draw));
-    SDL_PushGPUFragmentUniformData(commands, 2, &draw, sizeof(draw));
+    const MaterialShaderData& shader = ShaderOf(material);
+    std::uint8_t uniforms[16 + kMaterialParameterBytes] = {};
+    const Uint32 uniform_size = FillMaterialUniforms(material, temporal_noise_offset, uniforms);
+    SDL_PushGPUVertexUniformData(commands, 2, uniforms, uniform_size);
+    SDL_PushGPUFragmentUniformData(commands, 1, uniforms, uniform_size);
+    const std::uint32_t draw_size = shader.package.draw_data.size;
+    SDL_PushGPUVertexUniformData(commands, 3, &draw, 32 + 2 * draw_size);
+    SDL_PushGPUFragmentUniformData(commands, 2, &draw, 32 + draw_size);
+    if (material.shader.id != 0) {
+        // The vertex shader's textures: the material's four, then the trample map.
+        SDL_GPUTextureSamplerBinding vertex_bindings[5]{};
+        for (int i = 0; i < kMaxMaterialVertexTextures; ++i) {
+            vertex_bindings[i].texture =
+                GetTexture(material.shader_values != nullptr ? material.shader_values->vertex_textures[i] : TextureHandle{}, white_texture);
+            vertex_bindings[i].sampler = texture_sampler;
+        }
+        vertex_bindings[4].texture = trample_texture != nullptr && trample_info.w > 0.0f ? trample_texture : no_trample_texture;
+        vertex_bindings[4].sampler = linear_clamp_sampler;
+        SDL_BindGPUVertexSamplers(pass, 0, vertex_bindings, 5);
+    }
+
     SDL_GPUTextureSamplerBinding bindings[kLitTextureSlots]{};
     FillMaterialTextures(material, bindings);
     if (mesh_pass == kShadowPass || mesh_pass == kDepthPass) {
@@ -211,6 +321,12 @@ void Renderer::Impl::BindMaterial(SDL_GPUCommandBuffer* commands, SDL_GPURenderP
             bindings[i].texture = textures[white_texture.id - 1];
             bindings[i].sampler = texture_sampler;
         }
+    }
+    if ((shader.package.flags & kShaderReadsScene) != 0 && mesh_pass == kBlendPass) {
+        // The scene behind the surface takes the material's last slot: the blend pass copied it
+        // into the water's copy, which nothing reads after the water pass.
+        bindings[kMaterialTextureSlots - 1].texture = water_scene_copy;
+        bindings[kMaterialTextureSlots - 1].sampler = linear_clamp_sampler;
     }
     SDL_BindGPUFragmentSamplers(pass, 0, bindings, kLitTextureSlots);
 }

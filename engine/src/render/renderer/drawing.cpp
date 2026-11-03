@@ -18,10 +18,16 @@ void Renderer::Impl::AddLightingBindings(SDL_GPUTextureSamplerBinding* bindings)
 
 void Renderer::Impl::DrawCommandGeometry(SDL_GPURenderPass* pass, const DrawCommand& command) {
     const Mesh& mesh = meshes[command.mesh_id - 1];
-    SDL_GPUBufferBinding vertex_bindings[2]{};
-    vertex_bindings[0].buffer = mesh.vertex_buffer;
-    vertex_bindings[1].buffer = mesh.skin_buffer;
-    SDL_BindGPUVertexBuffers(pass, 0, vertex_bindings, command.skinned ? 2 : 1);
+    SDL_GPUBufferBinding vertex_bindings[3]{};
+    Uint32 buffer_count = 0;
+    vertex_bindings[buffer_count++].buffer = mesh.vertex_buffer;
+    if (command.skinned) {
+        vertex_bindings[buffer_count++].buffer = mesh.skin_buffer;
+    }
+    if (ReadsExtraStream(command.material)) {
+        vertex_bindings[buffer_count++].buffer = mesh.extra_buffer;
+    }
+    SDL_BindGPUVertexBuffers(pass, 0, vertex_bindings, buffer_count);
     SDL_GPUBufferBinding index_binding{};
     index_binding.buffer = mesh.index_buffer;
     SDL_BindGPUIndexBuffer(pass, &index_binding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -62,7 +68,7 @@ void Renderer::Impl::BindVertexTextures(SDL_GPURenderPass* pass) const {
 void Renderer::Impl::BindMeshPipeline(SDL_GPURenderPass* pass, MeshPass mesh_pass, const DrawCommand& command,
                       SDL_GPUGraphicsPipeline*& bound_pipeline) {
     SDL_GPUGraphicsPipeline* pipeline =
-        material_shaders[0].mesh[mesh_pass][command.skinned ? kSkinned : kRigid][command.material.double_sided ? 1 : 0];
+        ShaderOf(command.material).mesh[mesh_pass][command.skinned ? kSkinned : kRigid][command.material.double_sided ? 1 : 0];
     if (pipeline != bound_pipeline) {
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
         bound_pipeline = pipeline;
@@ -84,7 +90,7 @@ void Renderer::Impl::DrawDepthGeometry(SDL_GPUCommandBuffer* commands, SDL_GPURe
         BindMeshPipeline(pass, kDepthPass, command, bound_pipeline);
         const ObjectUniforms object_uniforms = MakeObjectUniforms(command);
         SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-        BindMaterial(commands, pass, kDepthPass, command.material, false, DrawUniforms{});
+        BindMaterial(commands, pass, kDepthPass, command.material, false, MakeDrawUniforms(command));
         DrawCommandGeometry(pass, command);
     }
     DrawInstanceBatches(commands, pass, kDepthPass, 0, false, bound_pipeline, filter);
@@ -129,7 +135,7 @@ void Renderer::Impl::DrawInstanceBatches(SDL_GPUCommandBuffer* commands, SDL_GPU
             continue;
         }
         const Material& material = batch.material;
-        SDL_GPUGraphicsPipeline* pipeline = material_shaders[0].mesh[mesh_pass][kInstanced][material.double_sided ? 1 : 0];
+        SDL_GPUGraphicsPipeline* pipeline = ShaderOf(material).mesh[mesh_pass][kInstanced][material.double_sided ? 1 : 0];
         if (pipeline != bound_pipeline) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             bound_pipeline = pipeline;
@@ -147,14 +153,15 @@ void Renderer::Impl::DrawInstanceBatches(SDL_GPUCommandBuffer* commands, SDL_GPU
         SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
 
         if (bound_material == nullptr || !SameFragmentBindings(*bound_material, material)) {
-            BindMaterial(commands, pass, mesh_pass, material, ao_on, DrawUniforms{});
+            BindMaterial(commands, pass, mesh_pass, material, ao_on, MakeDrawUniforms(material));
             bound_material = &material;
         }
 
         const Mesh& mesh = meshes[batch.mesh_id - 1];
-        SDL_GPUBufferBinding vertex_binding{};
-        vertex_binding.buffer = mesh.vertex_buffer;
-        SDL_BindGPUVertexBuffers(pass, 0, &vertex_binding, 1);
+        SDL_GPUBufferBinding vertex_bindings[2]{};
+        vertex_bindings[0].buffer = mesh.vertex_buffer;
+        vertex_bindings[1].buffer = mesh.extra_buffer;
+        SDL_BindGPUVertexBuffers(pass, 0, vertex_bindings, ReadsExtraStream(material) ? 2 : 1);
         SDL_GPUBufferBinding index_binding{};
         index_binding.buffer = mesh.index_buffer;
         SDL_BindGPUIndexBuffer(pass, &index_binding, SDL_GPU_INDEXELEMENTSIZE_32BIT);
@@ -270,7 +277,7 @@ void Renderer::Impl::DrawTerrainBatch(SDL_GPUCommandBuffer* commands, SDL_GPURen
 void Renderer::Impl::DrawImpostorBatch(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, MeshPass mesh_pass, int list, bool ao_on,
                        const InstanceBatch& batch, SDL_GPUGraphicsPipeline*& bound_pipeline) {
     SDL_GPUGraphicsPipeline* pipeline =
-        mesh_pass == kDepthPass ? impostor_pipelines[kDepthPass] : material_shaders[0].impostor[mesh_pass];
+        mesh_pass == kDepthPass ? impostor_pipelines[kDepthPass] : ShaderOf(batch.material).impostor[mesh_pass];
     if (pipeline == nullptr) {
         return;  // the shadow pass
     }
@@ -286,7 +293,7 @@ void Renderer::Impl::DrawImpostorBatch(SDL_GPUCommandBuffer* commands, SDL_GPURe
     vertex_uniforms.batch = glm::vec4(static_cast<float>(batch.list_first[list]), 0.0f, 0.0f, 0.0f);
     SDL_PushGPUVertexUniformData(commands, 1, &vertex_uniforms, sizeof(vertex_uniforms));
     // The impostor's own values (entry_impostor.hlsli, impostor_depth.frag.hlsl).
-    DrawUniforms draw;
+    DrawUniforms draw = MakeDrawUniforms(batch.material);
     draw.engine = glm::vec4(kImpostorAlphaCutoff, kImpostorRoughness, temporal_noise_offset, impostor.has_occlusion ? 1.0f : 0.0f);
     draw.engine_more = glm::vec4(glm::clamp(batch.options.occlusion_direct, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
 
@@ -404,7 +411,7 @@ void Renderer::Impl::CullInstances(const glm::mat4& view_projection, const Casca
 }
 
 void Renderer::Impl::AddDrawCommand(const DrawCommand& command) {
-    if (command.material.blend == BlendMode::Blend) {
+    if (IsBlended(command.material)) {
         blended_commands.push_back(command);
     } else {
         draw_commands.push_back(command);

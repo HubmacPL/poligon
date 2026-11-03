@@ -229,6 +229,42 @@ void Renderer::Impl::CreatePipelines() {
     mesh_vertex_input[kSkinned].num_vertex_buffers = 2;
     mesh_vertex_input[kSkinned].vertex_attributes = skinned_attributes;
     mesh_vertex_input[kSkinned].num_vertex_attributes = 6;
+    // The extra vertex stream (MeshVertexExtra) of material shaders with MATERIAL_VERTEX_EXTRA:
+    // a buffer after the mesh's own, its four values at the next locations (entry_vertex.hlsli).
+    rigid_extra_buffers[0] = mesh_vertex_buffers[0];
+    rigid_extra_buffers[1].slot = 1;
+    rigid_extra_buffers[1].pitch = sizeof(MeshVertexExtra);
+    rigid_extra_buffers[1].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    skinned_extra_buffers[0] = mesh_vertex_buffers[0];
+    skinned_extra_buffers[1] = mesh_vertex_buffers[1];
+    skinned_extra_buffers[2] = rigid_extra_buffers[1];
+    skinned_extra_buffers[2].slot = 2;
+    const Uint32 extra_offsets[4] = {offsetof(MeshVertexExtra, color), offsetof(MeshVertexExtra, tangent),
+                                     offsetof(MeshVertexExtra, data0), offsetof(MeshVertexExtra, data1)};
+    for (int i = 0; i < 4; ++i) {
+        rigid_extra_attributes[i] = rigid_attributes[i];
+        rigid_extra_attributes[4 + i].location = static_cast<Uint32>(4 + i);
+        rigid_extra_attributes[4 + i].buffer_slot = 1;
+        rigid_extra_attributes[4 + i].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+        rigid_extra_attributes[4 + i].offset = extra_offsets[i];
+    }
+    for (int i = 0; i < 6; ++i) {
+        skinned_extra_attributes[i] = skinned_attributes[i];
+    }
+    for (int i = 0; i < 4; ++i) {
+        skinned_extra_attributes[6 + i] = rigid_extra_attributes[4 + i];
+        skinned_extra_attributes[6 + i].location = static_cast<Uint32>(6 + i);
+        skinned_extra_attributes[6 + i].buffer_slot = 2;
+    }
+    mesh_vertex_input_extra[kRigid].vertex_buffer_descriptions = rigid_extra_buffers;
+    mesh_vertex_input_extra[kRigid].num_vertex_buffers = 2;
+    mesh_vertex_input_extra[kRigid].vertex_attributes = rigid_extra_attributes;
+    mesh_vertex_input_extra[kRigid].num_vertex_attributes = 8;
+    mesh_vertex_input_extra[kInstanced] = mesh_vertex_input_extra[kRigid];
+    mesh_vertex_input_extra[kSkinned].vertex_buffer_descriptions = skinned_extra_buffers;
+    mesh_vertex_input_extra[kSkinned].num_vertex_buffers = 3;
+    mesh_vertex_input_extra[kSkinned].vertex_attributes = skinned_extra_attributes;
+    mesh_vertex_input_extra[kSkinned].num_vertex_attributes = 10;
 
     scene_target_description.format = kSceneFormat;
     SDL_GPUColorTargetDescription output_color_description{};

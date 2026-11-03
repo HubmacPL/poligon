@@ -158,7 +158,7 @@ void Renderer::Impl::RenderScenePass(FrameContext& frame) {
 
             const ObjectUniforms object_uniforms = Impl::MakeObjectUniforms(command);
             SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-            impl.BindMaterial(commands, pass, scene_after_depth ? kSceneAfterDepthPass : kScenePass, material, ao_on, DrawUniforms{});
+            impl.BindMaterial(commands, pass, scene_after_depth ? kSceneAfterDepthPass : kScenePass, material, ao_on, impl.MakeDrawUniforms(command));
             impl.DrawCommandGeometry(pass, command);
         }
         impl.DrawInstanceBatches(commands, pass, scene_after_depth ? kSceneAfterDepthPass : kScenePass, 0, ao_on,

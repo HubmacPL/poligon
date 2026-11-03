@@ -46,9 +46,17 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     const float radius = glm::length(high - low) * 0.5f * 1.02f;
 
     Impl& impl = *impl_;
-    // The standard material's baking pipelines (CreateMaterialPipelines): base color and normal
-    // into two images.
-    SDL_GPUGraphicsPipeline* const* pipelines = impl.material_shaders[0].bake;
+    // Each part's material shader bakes it (its baking pipelines, CreateMaterialPipelines): base
+    // color and normal into two images.
+    for (int i = 0; i < count; ++i) {
+        const ImpostorPart& part = parts[i];
+        impl.CheckMaterial("Renderer::BakeImpostor", part.material, kRigid, &impl.meshes[part.mesh.id - 1]);
+        if (part.material.blend != BlendMode::Blend && impl.ShaderOf(part.material).bake[0] == nullptr) {
+            FatalError(("Renderer::BakeImpostor: material shader '" + impl.ShaderOf(part.material).package.name +
+                        "' was not built for impostors (MATERIAL_PATH_IMPOSTOR)")
+                           .c_str());
+        }
+    }
 
     const int size = frames_per_side * frame_size;
     const SDL_FColor transparent{0.0f, 0.0f, 0.0f, 0.0f};
@@ -118,7 +126,7 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
                 if (part.material.blend == BlendMode::Blend) {
                     continue;
                 }
-                SDL_GPUGraphicsPipeline* pipeline = pipelines[part.material.double_sided ? 1 : 0];
+                SDL_GPUGraphicsPipeline* pipeline = impl.ShaderOf(part.material).bake[part.material.double_sided ? 1 : 0];
                 if (pipeline != bound_pipeline) {
                     SDL_BindGPUGraphicsPipeline(pass, pipeline);
                     bound_pipeline = pipeline;
@@ -129,10 +137,11 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
                 object_uniforms.color = ToVec4(part.material.color);
                 object_uniforms.uv_scale = glm::vec4(part.material.uv_scale, 0.0f, 0.0f);
                 SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-                const MaterialUniforms material_uniforms = Impl::MakeMaterialUniforms(part.material);
-                SDL_PushGPUVertexUniformData(commands, 2, &material_uniforms, sizeof(material_uniforms));
-                SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
-                const DrawUniforms draw{};
+                std::uint8_t material_uniforms[16 + kMaterialParameterBytes] = {};
+                const Uint32 uniform_size = impl.FillMaterialUniforms(part.material, 0.0f, material_uniforms);
+                SDL_PushGPUVertexUniformData(commands, 2, material_uniforms, uniform_size);
+                SDL_PushGPUFragmentUniformData(commands, 1, material_uniforms, uniform_size);
+                const DrawUniforms draw = impl.MakeDrawUniforms(part.material);
                 SDL_PushGPUVertexUniformData(commands, 3, &draw, sizeof(draw));
                 SDL_PushGPUFragmentUniformData(commands, 2, &draw, sizeof(draw));
                 SDL_GPUTextureSamplerBinding bindings[kMaterialTextureSlots]{};
@@ -140,9 +149,10 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
                 SDL_BindGPUFragmentSamplers(pass, 0, bindings, kMaterialTextureSlots);
 
                 const Mesh& mesh = impl.meshes[part.mesh.id - 1];
-                SDL_GPUBufferBinding vertex_binding{};
-                vertex_binding.buffer = mesh.vertex_buffer;
-                SDL_BindGPUVertexBuffers(pass, 0, &vertex_binding, 1);
+                SDL_GPUBufferBinding vertex_bindings[2]{};
+                vertex_bindings[0].buffer = mesh.vertex_buffer;
+                vertex_bindings[1].buffer = mesh.extra_buffer;
+                SDL_BindGPUVertexBuffers(pass, 0, vertex_bindings, impl.ReadsExtraStream(part.material) ? 2 : 1);
                 SDL_GPUBufferBinding index_binding{};
                 index_binding.buffer = mesh.index_buffer;
                 SDL_BindGPUIndexBuffer(pass, &index_binding, SDL_GPU_INDEXELEMENTSIZE_32BIT);

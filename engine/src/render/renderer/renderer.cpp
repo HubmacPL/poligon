@@ -372,6 +372,9 @@ void Renderer::BeginFrame(const Camera& camera, const DirectionalLight& light, c
 void Renderer::Impl::MatchPreviousDraw(std::uint64_t object_id, DrawCommand& command, int joint_count) {
     command.previous_transform = command.transform;
     command.previous_first_joint = command.first_joint;
+    if (command.material.shader_values != nullptr) {
+        command.previous_draw_data = command.material.shader_values->draw_data;
+    }
     if (object_id == 0) {
         return;
     }
@@ -383,6 +386,7 @@ void Renderer::Impl::MatchPreviousDraw(std::uint64_t object_id, DrawCommand& com
         // positions relative to this one.
         command.previous_transform = previous.transform;
         command.previous_transform[3] += glm::vec4(glm::vec3(previous_camera_position - origin), 0.0f);
+        command.previous_draw_data = previous.draw_data;
         if (command.skinned && previous.joint_count == joint_count &&
             previous.first_joint + static_cast<std::uint32_t>(joint_count) <= previous_joint_palette.size()) {
             // The previous pose joins this frame's joint matrices.
@@ -391,7 +395,11 @@ void Renderer::Impl::MatchPreviousDraw(std::uint64_t object_id, DrawCommand& com
             joint_palette.insert(joint_palette.end(), first, first + joint_count);
         }
     }
-    drawn_objects[key] = DrawnObject{command.transform, command.first_joint, joint_count};
+    DrawnObject drawn{command.transform, command.first_joint, joint_count, {}};
+    if (command.material.shader_values != nullptr) {
+        drawn.draw_data = command.material.shader_values->draw_data;
+    }
+    drawn_objects[key] = drawn;
 }
 
 void Renderer::DrawMesh(MeshHandle mesh, const Transform& transform, const Material& material, std::uint64_t object_id) {
@@ -418,15 +426,11 @@ void Renderer::DrawMeshRelative(MeshHandle mesh_handle, const glm::mat4& transfo
         impl_->meshes[mesh_handle.id - 1].vertex_buffer == nullptr) {
         FatalError("Renderer::DrawMesh: invalid or destroyed mesh handle");
     }
-    for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture, material.occlusion_texture}) {
-        if (texture.id > impl_->textures.size() || (texture.id != 0 && impl_->textures[texture.id - 1] == nullptr)) {
-            FatalError("Renderer::DrawMesh: invalid or destroyed texture handle");
-        }
-    }
     const Mesh& mesh = impl_->meshes[mesh_handle.id - 1];
     if (mesh.skin_buffer != nullptr) {
         FatalError("Renderer::DrawMesh: this mesh is skinned, draw it with DrawSkinnedMesh");
     }
+    impl_->CheckMaterial("Renderer::DrawMesh", material, kRigid, &mesh);
     DrawCommand command;
     command.mesh_id = mesh_handle.id;
     command.transform = transform;
@@ -450,17 +454,13 @@ void Renderer::DrawMeshInstances(MeshHandle mesh_handle, const Material& materia
     if (impl_->meshes[mesh_handle.id - 1].skin_buffer != nullptr) {
         FatalError("Renderer::DrawMeshInstances: skinned meshes cannot be instanced");
     }
-    if (material.blend == BlendMode::Blend) {
+    if (material.shader.id < impl_->material_shaders.size() && impl_->IsBlended(material)) {
         FatalError("Renderer::DrawMeshInstances: blended materials are drawn with DrawMesh, one object at a time (sorted); Vegetation does this for its parts");
     }
     if (count < 0 || (count > 0 && transforms == nullptr)) {
         FatalError("Renderer::DrawMeshInstances: needs one transform per instance");
     }
-    for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture, material.occlusion_texture}) {
-        if (texture.id > impl_->textures.size() || (texture.id != 0 && impl_->textures[texture.id - 1] == nullptr)) {
-            FatalError("Renderer::DrawMeshInstances: invalid or destroyed texture handle");
-        }
-    }
+    impl_->CheckMaterial("Renderer::DrawMeshInstances", material, kInstanced, &impl_->meshes[mesh_handle.id - 1]);
     if (count == 0) {
         return;
     }
@@ -508,6 +508,65 @@ void Renderer::DrawImpostorInstances(ImpostorHandle impostor, const glm::dvec3& 
     batch.options.shadow_cascades = 0;
     impl_->AddInstanceSources(origin, transforms, count);
     impl_->instance_batches.push_back(batch);
+}
+
+void Renderer::DrawImpostorInstances(ImpostorHandle impostor, const glm::dvec3& origin, const glm::mat4* transforms, int count,
+                                     const InstanceOptions& options, const Material& material) {
+    impl_->CheckMaterial("Renderer::DrawImpostorInstances", material, kInstanced, nullptr);
+    if (impl_->ShaderOf(material).impostor[impl_->msaa_samples > 1 ? kScenePass : kSceneAfterDepthPass] == nullptr) {
+        FatalError(("Renderer::DrawImpostorInstances: material shader '" + impl_->ShaderOf(material).package.name +
+                    "' was not built for impostors (MATERIAL_PATH_IMPOSTOR)").c_str());
+    }
+    const size_t first = impl_->instance_batches.size();
+    DrawImpostorInstances(impostor, origin, transforms, count, options);
+    if (impl_->instance_batches.size() > first) {
+        impl_->instance_batches.back().material = material;
+    }
+}
+
+MaterialShaderHandle Renderer::CreateMaterialShader(const ShaderPackage& package, std::string& error) {
+    if (impl_->in_frame) {
+        FatalError("Renderer::CreateMaterialShader: call it outside BeginFrame/EndFrame");
+    }
+    if (package.kind != ShaderPackageKind::Material) {
+        error = "shader package '" + package.name + "' is not a material shader";
+        return MaterialShaderHandle{};
+    }
+    if (package.contract_major != kShaderContractMajor) {
+        error = "shader package '" + package.name + "' was built for shader contract " + std::to_string(package.contract_major) +
+                ", this engine has " + std::to_string(kShaderContractMajor);
+        return MaterialShaderHandle{};
+    }
+    const auto start = std::chrono::steady_clock::now();
+    impl_->material_shaders.push_back(MaterialShaderData{});
+    MaterialShaderData& data = impl_->material_shaders.back();
+    impl_->CreateMaterialPipelines(package, data);
+    data.create_milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    MaterialShaderHandle handle;
+    handle.id = static_cast<std::uint32_t>(impl_->material_shaders.size() - 1);
+    handle.package = &impl_->material_shader_packages.emplace_back(data.package);
+    return handle;
+}
+
+void Renderer::DestroyMaterialShader(MaterialShaderHandle shader) {
+    if (impl_->in_frame) {
+        FatalError("Renderer::DestroyMaterialShader: call it outside BeginFrame/EndFrame");
+    }
+    if (shader.id == 0 || shader.id >= impl_->material_shaders.size() || !impl_->material_shaders[shader.id].alive) {
+        FatalError("Renderer::DestroyMaterialShader: invalid, destroyed or the standard material's handle");
+    }
+    // Frames still on their way may use its pipelines.
+    SDL_WaitForGPUIdle(impl_->device);
+    impl_->ReleaseMaterialShader(impl_->material_shaders[shader.id]);
+}
+
+Renderer::MaterialShaderInfo Renderer::GetMaterialShaderInfo(MaterialShaderHandle shader) const {
+    MaterialShaderInfo info;
+    if (shader.id < impl_->material_shaders.size()) {
+        info.pipeline_count = impl_->material_shaders[shader.id].pipeline_count;
+        info.create_milliseconds = impl_->material_shaders[shader.id].create_milliseconds;
+    }
+    return info;
 }
 
 void Renderer::DrawTerrain(TerrainHandle terrain, const TerrainMaterial& material, const TerrainPatch* patches, int count,
@@ -618,11 +677,7 @@ void Renderer::DrawSkinnedMeshRelative(MeshHandle mesh_handle, const glm::mat4& 
     if (joint_matrices == nullptr || joint_count < 1 || joint_count > kMaxJoints) {
         FatalError("Renderer::DrawSkinnedMesh: needs between 1 and 256 joint matrices");
     }
-    for (const TextureHandle texture : {material.texture, material.normal_texture, material.orm_texture, material.emissive_texture, material.occlusion_texture}) {
-        if (texture.id > impl_->textures.size() || (texture.id != 0 && impl_->textures[texture.id - 1] == nullptr)) {
-            FatalError("Renderer::DrawSkinnedMesh: invalid or destroyed texture handle");
-        }
-    }
+    impl_->CheckMaterial("Renderer::DrawSkinnedMesh", material, kSkinned, &impl_->meshes[mesh_handle.id - 1]);
     const Mesh& mesh = impl_->meshes[mesh_handle.id - 1];
 
     DrawCommand command;

@@ -385,6 +385,8 @@ struct Mesh {
     Uint32 index_count = 0;
     // Joints and weights per vertex; null for a mesh that does not bend.
     SDL_GPUBuffer* skin_buffer = nullptr;
+    // The extra vertex stream (MeshVertexExtra); null for a mesh without one.
+    SDL_GPUBuffer* extra_buffer = nullptr;
     // Box around all vertices, in the mesh's own coordinates.
     glm::vec3 bounds_min;
     glm::vec3 bounds_max;
@@ -423,6 +425,8 @@ struct DrawCommand {
     // its transform and, for skinned meshes, where that pose's joint matrices start.
     glm::mat4 previous_transform{1.0f};
     std::uint32_t previous_first_joint = 0;
+    // The material shader's draw data in the previous frame (the same as now without an id).
+    std::array<std::uint8_t, kMaterialDrawDataBytes> previous_draw_data{};
     // Dithered fade between levels of detail (KeptByFade in common.hlsli): 1 = drawn whole.
     float fade = 1.0f;
     glm::vec3 noise_shift{0.0f};  // see NoiseShift
@@ -449,6 +453,7 @@ struct DrawnObject {
     glm::mat4 transform{1.0f};  // relative to that frame's camera
     std::uint32_t first_joint = 0;  // in that frame's joint_palette
     int joint_count = 0;
+    std::array<std::uint8_t, kMaterialDrawDataBytes> draw_data{};
 };
 
 // The three passes that draw meshes.
@@ -476,6 +481,9 @@ constexpr int kLitTextureSlots = kMaterialTextureSlots + kFrameTextureSlots + kP
 struct DrawUniforms {
     glm::vec4 engine{0.0f};
     glm::vec4 engine_more{0.0f};
+    // MaterialDrawData, then (vertex stage) the previous frame's: material_bindings.hlsli.
+    // Only as much is pushed as the material shader's draw data takes.
+    std::uint8_t data[2 * kMaterialDrawDataBytes] = {};
 };
 
 // A material shader on the graphics card: its package's reflection and its pipelines, per pass,
@@ -486,6 +494,7 @@ struct MaterialShaderData {
     SDL_GPUGraphicsPipeline* impostor[kMeshPassCount] = {};
     SDL_GPUGraphicsPipeline* bake[2] = {};
     int pipeline_count = 0;
+    double create_milliseconds = 0.0;
     bool alive = false;
 };
 
@@ -637,6 +646,22 @@ struct InstanceBatch {
     std::uint32_t list_count[kInstanceListCount];
 };
 
+// True when two materials hold the same material shader values (shared, or equal).
+inline bool SameShaderValues(const Material& a, const Material& b) {
+    if (a.shader_values == b.shader_values) {
+        return true;
+    }
+    if (a.shader_values == nullptr || b.shader_values == nullptr) {
+        return false;
+    }
+    const MaterialShaderValues& x = *a.shader_values;
+    const MaterialShaderValues& y = *b.shader_values;
+    const auto same_handle = [](TextureHandle p, TextureHandle q) { return p.id == q.id; };
+    return x.parameters == y.parameters && x.draw_data == y.draw_data &&
+           std::equal(x.textures.begin(), x.textures.end(), y.textures.begin(), same_handle) &&
+           std::equal(x.vertex_textures.begin(), x.vertex_textures.end(), y.vertex_textures.begin(), same_handle);
+}
+
 // True when two materials need the same fragment-shader uniforms and textures, so that a
 // draw following another with such a material can skip binding them again.
 inline bool SameFragmentBindings(const Material& a, const Material& b) {
@@ -647,7 +672,8 @@ inline bool SameFragmentBindings(const Material& a, const Material& b) {
            a.emissive_texture.id == b.emissive_texture.id && a.emissive.r == b.emissive.r && a.emissive.g == b.emissive.g &&
            a.emissive.b == b.emissive.b && a.emissive_strength == b.emissive_strength &&
            a.occlusion_texture.id == b.occlusion_texture.id && a.occlusion_uv_set == b.occlusion_uv_set &&
-           a.occlusion_direct == b.occlusion_direct;
+           a.occlusion_direct == b.occlusion_direct && a.shader.id == b.shader.id && a.color.r == b.color.r &&
+           a.color.g == b.color.g && a.color.b == b.color.b && a.color.a == b.color.a && SameShaderValues(a, b);
 }
 
 // A plane as (normal, distance): points with dot(normal, p) + distance >= 0 are inside.
@@ -874,9 +900,17 @@ struct Renderer::Impl {
     // Material shaders (renderer/material_shaders.cpp). material_shaders[0] is the standard
     // material, made from the engine's own package in CreatePipelines.
     std::vector<MaterialShaderData> material_shaders;
+    // What MaterialShaderHandle::package points at: one copy per shader made, never moved.
+    std::deque<ShaderPackage> material_shader_packages;
     SDL_GPUShader* CreateShaderFromVariant(const ShaderVariant& variant) const;
     void CreateMaterialPipelines(const ShaderPackage& package, MaterialShaderData& data);
     void ReleaseMaterialShader(MaterialShaderData& data);
+    // A material's uniform buffer (the engine's part, then its parameters) into `out` (at least
+    // 16 + kMaterialParameterBytes); returns its size.
+    Uint32 FillMaterialUniforms(const Material& material, float noise_offset, std::uint8_t* out) const;
+    // A draw's own values: the material's draw data now and in the previous frame.
+    DrawUniforms MakeDrawUniforms(const DrawCommand& command) const;
+    DrawUniforms MakeDrawUniforms(const Material& material) const;
     // Slots 0 to 7: the material's textures; 8 to 13: the frame's.
     void FillMaterialTextures(const Material& material, SDL_GPUTextureSamplerBinding* bindings) const;
     void FillFrameTextures(bool ao_on, SDL_GPUTextureSamplerBinding* bindings) const;
@@ -889,9 +923,26 @@ struct Renderer::Impl {
     // cull mode filled per material), the vertex inputs of each kind of mesh, and baking.
     SDL_GPUGraphicsPipelineCreateInfo mesh_pass_infos[kMeshPassCount] = {};
     SDL_GPUVertexInputState mesh_vertex_input[kMeshKindCount] = {};
+    // The same with the extra vertex stream (MATERIAL_VERTEX_EXTRA): after the mesh's own buffers.
+    SDL_GPUVertexInputState mesh_vertex_input_extra[kMeshKindCount] = {};
     SDL_GPUVertexBufferDescription mesh_vertex_buffers[2] = {};
+    SDL_GPUVertexBufferDescription rigid_extra_buffers[2] = {};
+    SDL_GPUVertexBufferDescription skinned_extra_buffers[3] = {};
     SDL_GPUVertexAttribute rigid_attributes[4] = {};
     SDL_GPUVertexAttribute skinned_attributes[6] = {};
+    SDL_GPUVertexAttribute rigid_extra_attributes[8] = {};
+    SDL_GPUVertexAttribute skinned_extra_attributes[10] = {};
+    // The material shader a material is drawn with, and whether it reads the extra stream.
+    const MaterialShaderData& ShaderOf(const Material& material) const { return material_shaders[material.shader.id]; }
+    bool ReadsExtraStream(const Material& material) const {
+        return (ShaderOf(material).package.flags & kShaderVertexExtra) != 0;
+    }
+    bool IsBlended(const Material& material) const {
+        return material.blend == BlendMode::Blend || (ShaderOf(material).package.flags & kShaderBlend) != 0;
+    }
+    // Fatal errors for a material that cannot be drawn the way it is asked to be: a destroyed
+    // shader or texture, a path the shader was not built for, a mesh without the extra stream.
+    void CheckMaterial(const char* caller, const Material& material, MeshKind kind, const Mesh* mesh) const;
     SDL_GPUColorTargetDescription scene_target_description{};
     SDL_GPUColorTargetDescription motion_target_description{};
     SDL_GPUColorTargetDescription blend_target_description{};

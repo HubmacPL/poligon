@@ -116,19 +116,27 @@ bool WriteText(const fs::path& path, const std::string& text) {
     return static_cast<bool>(file);
 }
 
-// DXC's messages as they are, with a hint after every error placed in a generated entry
-// file: that is where the engine calls the material's functions, so the material's signature
-// is wrong (DXC's note on the next lines points at the material's own line).
-std::string ExplainMessages(const std::string& messages, const fs::path& work) {
-    const std::string generated = HlslPath(work);
+// DXC's messages as they are, with a hint after every error placed in a file of the engine (a
+// generated entry or the engine's private shader files): that is where the engine calls the
+// material's functions or reads its structs, so the material does not match the contract
+// (DXC's note on the next lines points at the material's own line).
+std::string ExplainMessages(const std::string& messages, const std::vector<std::string>& engine_folders) {
     std::istringstream lines(messages);
     std::string line;
     std::string result;
     while (std::getline(lines, line)) {
         result += line + "\n";
-        if (line.find(": error:") != std::string::npos && line.find(generated) != std::string::npos) {
-            result += "  (this line is in a file the engine generated: a function, struct or switch of the material does not "
-                      "match the shader contract, docs/en/shaders.md; DXC's note below names the material's own line)\n";
+        if (line.find(": error:") == std::string::npos) {
+            continue;
+        }
+        std::string normalized = line;
+        std::replace(normalized.begin(), normalized.end(), '\\', '/');
+        for (const std::string& folder : engine_folders) {
+            if (normalized.find(folder) != std::string::npos) {
+                result += "  (this line is the engine's: a function, struct or switch of the material does not match the shader "
+                          "contract, docs/en/shaders.md; DXC's note below names the material's own line)\n";
+                break;
+            }
         }
     }
     return result;
@@ -327,7 +335,7 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         CompileResult result = compiler.Compile(request);
         built.files.insert(result.files.begin(), result.files.end());
         if (!result.messages.empty()) {
-            std::fputs(ExplainMessages(result.messages, work).c_str(), stderr);
+            std::fputs(ExplainMessages(result.messages, {HlslPath(work), HlslPath(options.internal)}).c_str(), stderr);
         }
         code = std::move(result.code);
         return result.ok;

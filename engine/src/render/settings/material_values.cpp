@@ -1,0 +1,202 @@
+// Setting a material shader's parameters, textures and draw data by name (Material in
+// poligon/render/renderer.h), checked against what the shader's package declares.
+
+#include <algorithm>
+#include <cstring>
+#include <memory>
+
+#include "poligon/render/renderer.h"
+
+namespace poligon {
+
+namespace {
+
+// The values to change: copied first when another Material shares them.
+MaterialShaderValues& Writable(std::shared_ptr<const MaterialShaderValues>& values) {
+    if (values == nullptr) {
+        values = std::make_shared<MaterialShaderValues>();
+    } else if (values.use_count() > 1) {
+        values = std::make_shared<MaterialShaderValues>(*values);
+    }
+    return const_cast<MaterialShaderValues&>(*values);
+}
+
+void Report(std::string* error, const std::string& message) {
+    if (error != nullptr) {
+        *error = message;
+    }
+}
+
+// What a value given from C++ is: its type and how many rows and columns.
+struct GivenValue {
+    ShaderValueType type;
+    int rows;
+    int columns;
+    const void* data;
+};
+
+std::string GivenName(const GivenValue& value) {
+    ShaderParameter as_parameter;
+    as_parameter.type = value.type;
+    as_parameter.rows = static_cast<std::uint8_t>(value.rows);
+    as_parameter.columns = static_cast<std::uint8_t>(value.columns);
+    return ShaderValueTypeName(as_parameter);
+}
+
+const ShaderParameter* FindIn(const ShaderParameterBlock& block, const char* name) {
+    for (const ShaderParameter& parameter : block.parameters) {
+        if (parameter.name == name) {
+            return &parameter;
+        }
+    }
+    return nullptr;
+}
+
+// Writes `value` into `bytes` where the block keeps `name` (element `index` of an array, or -1).
+bool WriteValue(const MaterialShaderHandle& shader, bool draw_data, std::shared_ptr<const MaterialShaderValues>& values,
+                const char* name, int index, const GivenValue& value, std::string* error) {
+    if (shader.package == nullptr) {
+        Report(error, std::string("the material has no material shader, so it has no ") + (draw_data ? "draw data" : "parameter") +
+                          " '" + name + "'");
+        return false;
+    }
+    const ShaderParameterBlock& block = draw_data ? shader.package->draw_data : shader.package->parameters;
+    const ShaderParameter* parameter = FindIn(block, name);
+    const char* what = draw_data ? "MaterialDrawData" : "MaterialParameters";
+    if (parameter == nullptr) {
+        Report(error, "material shader '" + shader.package->name + "' has no " + what + " member '" + name + "'");
+        return false;
+    }
+    if (parameter->type != value.type || parameter->rows != value.rows || parameter->columns != value.columns) {
+        Report(error, "material shader '" + shader.package->name + "': '" + name + "' is " + ShaderValueTypeName(*parameter) +
+                          ", given " + GivenName(value));
+        return false;
+    }
+    if ((index >= 0) != (parameter->array_count > 0) || (index >= 0 && static_cast<std::uint32_t>(index) >= parameter->array_count)) {
+        Report(error, "material shader '" + shader.package->name + "': '" + name + "' is " + ShaderValueTypeName(*parameter) +
+                          (index >= 0 ? ", element " + std::to_string(index) + " given" : ", set it element by element"));
+        return false;
+    }
+    MaterialShaderValues& writable = Writable(values);
+    std::uint8_t* bytes = draw_data ? writable.draw_data.data() : writable.parameters.data();
+    const size_t byte_count = draw_data ? writable.draw_data.size() : writable.parameters.size();
+    size_t offset = parameter->offset + (index >= 0 ? static_cast<size_t>(index) * parameter->array_stride : 0);
+    if (value.rows > 1) {
+        // A float4x4: column by column (as glm keeps it), matrix_stride apart.
+        const auto* columns = static_cast<const std::uint8_t*>(value.data);
+        for (int column = 0; column < 4; ++column) {
+            if (offset + column * parameter->matrix_stride + 16 > byte_count) {
+                return false;
+            }
+            std::memcpy(bytes + offset + column * parameter->matrix_stride, columns + column * 16, 16);
+        }
+        return true;
+    }
+    const size_t size = 4u * static_cast<size_t>(value.columns);
+    if (offset + size > byte_count) {
+        return false;
+    }
+    std::memcpy(bytes + offset, value.data, size);
+    return true;
+}
+
+} // namespace
+
+void Material::SetShader(MaterialShaderHandle material_shader) {
+    shader = material_shader;
+    shader_values.reset();
+    if (shader.package != nullptr) {
+        auto values = std::make_shared<MaterialShaderValues>();
+        const std::vector<std::uint8_t>& defaults = shader.package->parameters.defaults;
+        std::memcpy(values->parameters.data(), defaults.data(), std::min(defaults.size(), values->parameters.size()));
+        const std::vector<std::uint8_t>& draw_defaults = shader.package->draw_data.defaults;
+        std::memcpy(values->draw_data.data(), draw_defaults.data(), std::min(draw_defaults.size(), values->draw_data.size()));
+        shader_values = std::move(values);
+    }
+}
+
+
+
+bool Material::SetParameter(const char* name, float value, std::string* error) {
+    return WriteValue(shader, false, shader_values, name, -1, {ShaderValueType::Float, 1, 1, &value}, error);
+}
+bool Material::SetParameter(const char* name, glm::vec2 value, std::string* error) {
+    return WriteValue(shader, false, shader_values, name, -1, {ShaderValueType::Float, 1, 2, &value}, error);
+}
+bool Material::SetParameter(const char* name, glm::vec3 value, std::string* error) {
+    return WriteValue(shader, false, shader_values, name, -1, {ShaderValueType::Float, 1, 3, &value}, error);
+}
+bool Material::SetParameter(const char* name, glm::vec4 value, std::string* error) {
+    return WriteValue(shader, false, shader_values, name, -1, {ShaderValueType::Float, 1, 4, &value}, error);
+}
+bool Material::SetParameter(const char* name, int value, std::string* error) {
+    return WriteValue(shader, false, shader_values, name, -1, {ShaderValueType::Int, 1, 1, &value}, error);
+}
+bool Material::SetParameter(const char* name, unsigned int value, std::string* error) {
+    return WriteValue(shader, false, shader_values, name, -1, {ShaderValueType::Uint, 1, 1, &value}, error);
+}
+bool Material::SetParameter(const char* name, const glm::mat4& value, std::string* error) {
+    return WriteValue(shader, false, shader_values, name, -1, {ShaderValueType::Float, 4, 4, &value}, error);
+}
+bool Material::SetParameter(const char* name, int index, glm::vec4 value, std::string* error) {
+    return WriteValue(shader, false, shader_values, name, index, {ShaderValueType::Float, 1, 4, &value}, error);
+}
+bool Material::SetParameter(const char* name, int index, float value, std::string* error) {
+    return WriteValue(shader, false, shader_values, name, index, {ShaderValueType::Float, 1, 1, &value}, error);
+}
+bool Material::SetDrawData(const char* name, float value, std::string* error) {
+    return WriteValue(shader, true, shader_values, name, -1, {ShaderValueType::Float, 1, 1, &value}, error);
+}
+bool Material::SetDrawData(const char* name, glm::vec4 value, std::string* error) {
+    return WriteValue(shader, true, shader_values, name, -1, {ShaderValueType::Float, 1, 4, &value}, error);
+}
+bool Material::SetDrawData(const char* name, int index, glm::vec4 value, std::string* error) {
+    return WriteValue(shader, true, shader_values, name, index, {ShaderValueType::Float, 1, 4, &value}, error);
+}
+
+bool Material::SetParameterWords(const char* name, const std::uint32_t* words, int count, std::string* error) {
+    if (shader.package == nullptr) {
+        Report(error, std::string("the material has no material shader, so it has no parameter '") + name + "'");
+        return false;
+    }
+    const ShaderParameter* parameter = FindIn(shader.package->parameters, name);
+    if (parameter == nullptr) {
+        Report(error, "material shader '" + shader.package->name + "' has no MaterialParameters member '" + name + "'");
+        return false;
+    }
+    if (parameter->array_count > 0) {
+        Report(error, "material shader '" + shader.package->name + "': '" + name + "' is an array (" +
+                          ShaderValueTypeName(*parameter) + "); set it from code, element by element");
+        return false;
+    }
+    const int expected = parameter->rows * parameter->columns;
+    if (count != expected) {
+        Report(error, "material shader '" + shader.package->name + "': '" + name + "' is " + ShaderValueTypeName(*parameter) +
+                          ", which takes " + std::to_string(expected) + " values, given " + std::to_string(count));
+        return false;
+    }
+    GivenValue value{parameter->type, parameter->rows, parameter->columns, words};
+    return WriteValue(shader, false, shader_values, name, -1, value, error);
+}
+
+bool Material::SetTexture(const char* name, TextureHandle value, std::string* error) {
+    if (shader.package == nullptr) {
+        Report(error, std::string("the material has no material shader, so it has no texture '") + name + "'");
+        return false;
+    }
+    for (const ShaderTexture& slot : shader.package->textures) {
+        if (slot.name == name) {
+            MaterialShaderValues& writable = Writable(shader_values);
+            if (slot.vertex) {
+                writable.vertex_textures[slot.slot] = value;
+            } else {
+                writable.textures[slot.slot] = value;
+            }
+            return true;
+        }
+    }
+    Report(error, "material shader '" + shader.package->name + "' has no texture '" + name + "'");
+    return false;
+}
+
+} // namespace poligon

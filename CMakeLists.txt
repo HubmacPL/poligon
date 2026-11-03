@@ -26,6 +26,7 @@ option(POLIGON_ANALYZE "Run MSVC static analysis (/analyze) on Poligon targets" 
 option(POLIGON_INSTALL "Add the install rules of the poligon-dev package" OFF)
 
 include(cmake/PoligonBuildOptions.cmake)
+include(cmake/PoligonShaders.cmake)
 
 if(POLIGON_BUILD_TESTS OR POLIGON_BUILD_EXAMPLES OR POLIGON_BUILD_TOY)
   enable_testing()

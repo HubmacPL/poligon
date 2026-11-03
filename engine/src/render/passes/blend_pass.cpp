@@ -37,6 +37,22 @@ void Renderer::Impl::RenderBlendPass(FrameContext& frame) {
     std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
 
     SDL_GPUCommandBuffer* commands = frame.commands;
+    // Materials that read the scene behind them (MATERIAL_READS_SCENE: refraction) get it as it
+    // is before this pass, copied into the water's copy (free once water is drawn).
+    bool reads_scene = false;
+    for (const auto& entry : order) {
+        reads_scene = reads_scene || (ShaderOf(blended_commands[entry.second].material).package.flags & kShaderReadsScene) != 0;
+    }
+    if (reads_scene) {
+        SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
+        SDL_GPUTextureLocation source{};
+        source.texture = frame.scene_image;
+        SDL_GPUTextureLocation destination{};
+        destination.texture = water_scene_copy;
+        SDL_CopyGPUTextureToTexture(copy_pass, &source, &destination, static_cast<Uint32>(render_width),
+                                    static_cast<Uint32>(render_height), 1, false);
+        SDL_EndGPUCopyPass(copy_pass);
+    }
     SDL_GPUColorTargetInfo color_info{};
     color_info.texture = frame.scene_image;
     color_info.load_op = SDL_GPU_LOADOP_LOAD;
@@ -74,7 +90,7 @@ void Renderer::Impl::RenderBlendPass(FrameContext& frame) {
         BindMeshPipeline(pass, kBlendPass, command, bound_pipeline);
         const ObjectUniforms object_uniforms = MakeObjectUniforms(command);
         SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-        BindMaterial(commands, pass, kBlendPass, command.material, false, DrawUniforms{}, pass_textures);
+        BindMaterial(commands, pass, kBlendPass, command.material, false, MakeDrawUniforms(command), pass_textures);
         DrawCommandGeometry(pass, command);
     }
     SDL_EndGPURenderPass(pass);

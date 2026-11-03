@@ -43,6 +43,26 @@ poligon_add_render_test(sky_brightness_test ${CMAKE_BINARY_DIR}/test_output)
 # Color lookup tables: identity, a red-blue swap, read from .cube files and the settings file.
 poligon_add_render_test(color_lut_test ${CMAKE_BINARY_DIR}/test_output)
 
+# A game's material shader (docs/en/shaders.md), built by poligon_shader_tool like a game's.
+poligon_add_render_test(material_shader_test ${CMAKE_BINARY_DIR}/bin/shaders/test_material.pshader
+                        ${CMAKE_BINARY_DIR}/bin/shaders/test_extra.pshader)
+poligon_add_material_shader(material_shader_test NAME test_material SOURCE shaders/test_material.material.hlsl)
+poligon_add_material_shader(material_shader_test NAME test_extra SOURCE shaders/test_extra.material.hlsl)
+# Shaders that do not compile stop the build with a message naming the shader's own file and line.
+foreach(broken body signature)
+  add_test(NAME shader_tool_reports_${broken}
+           COMMAND poligon_shader_tool material ${CMAKE_CURRENT_SOURCE_DIR}/shaders/broken_${broken}.material.hlsl
+                   ${CMAKE_BINARY_DIR}/test_output/broken_${broken}.pshader --name broken_${broken}
+                   --library ${POLIGON_SHADER_LIBRARY_DIR} --internal ${POLIGON_SHADER_INTERNAL_DIR}
+                   --work ${CMAKE_BINARY_DIR}/test_output/broken_${broken}_variants)
+  set_tests_properties(shader_tool_reports_${broken} PROPERTIES LABELS render)
+endforeach()
+# The output decides (the tool's own exit code is 1 in both).
+set_tests_properties(shader_tool_reports_body PROPERTIES
+  PASS_REGULAR_EXPRESSION "broken_body[.]material[.]hlsl:9:[0-9]+: error: use of undeclared identifier 'no_such_value'")
+set_tests_properties(shader_tool_reports_signature PROPERTIES
+  PASS_REGULAR_EXPRESSION "shader contract.*broken_signature[.]material[.]hlsl:6:[0-9]+: note")
+
 # How SDL changes descriptor heaps within a command buffer; drives SDL GPU directly with these shaders,
 # compiled and embedded as the engine's are (poligon_embed_shader in engine/src/render).
 find_package(SDL3 CONFIG REQUIRED)

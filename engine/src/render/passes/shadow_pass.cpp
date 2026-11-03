@@ -151,7 +151,7 @@ void Renderer::Impl::RenderShadowPass(FrameContext& frame) {
                 impl.BindMeshPipeline(pass, kShadowPass, command, bound_pipeline);
                 const ObjectUniforms object_uniforms = Impl::MakeObjectUniforms(command);
                 SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-                impl.BindMaterial(commands, pass, kShadowPass, command.material, false, DrawUniforms{});
+                impl.BindMaterial(commands, pass, kShadowPass, command.material, false, impl.MakeDrawUniforms(command));
                 impl.DrawCommandGeometry(pass, command);
             }
             impl.DrawInstanceBatches(commands, pass, kShadowPass, 1 + cascade, false, bound_pipeline);

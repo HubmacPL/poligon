@@ -51,6 +51,7 @@ add_library(poligon_render STATIC
   resources/uploads.cpp
   settings/color_lut.cpp
   settings/graphics_quality.cpp
+  settings/material_values.cpp
   settings/render_settings.cpp
   sky/sky.cpp
 )
@@ -66,8 +67,9 @@ target_include_directories(poligon_render PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/ge
 # The public HLSL library (engine/include/poligon/shaders/poligon, installed with the engine
 # for games' shaders) and the engine's private shader files (shaders/internal); both on the
 # include path of every shader, as "poligon/..." and "poligon_internal/...".
-set(POLIGON_SHADER_LIBRARY_DIR ${POLIGON_INCLUDE_DIR}/poligon/shaders)
-set(POLIGON_SHADER_INTERNAL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders/internal)
+# Cached so that poligon_add_material_shader (cmake/PoligonShaders.cmake) finds them anywhere.
+set(POLIGON_SHADER_LIBRARY_DIR ${POLIGON_INCLUDE_DIR}/poligon/shaders CACHE INTERNAL "The engine's public HLSL library")
+set(POLIGON_SHADER_INTERNAL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders/internal CACHE INTERNAL "The engine's private shader files")
 file(GLOB POLIGON_SHADER_LIBRARY CONFIGURE_DEPENDS ${POLIGON_SHADER_LIBRARY_DIR}/poligon/*.hlsli
      ${POLIGON_SHADER_INTERNAL_DIR}/poligon_internal/*.hlsli)
 set(POLIGON_SHADER_SHARED

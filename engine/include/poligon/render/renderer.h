@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <iterator>
 #include <memory>
@@ -13,6 +14,7 @@
 #include "poligon/core/math.h"
 #include "poligon/render/overlay.h"
 #include "poligon/render/particles.h"
+#include "poligon/render/shader_package.h"
 
 namespace poligon {
 
@@ -362,10 +364,34 @@ struct SkinVertex {
     float weights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
 
+// The extra vertex stream (docs/en/shaders.md): what a material shader with
+// MATERIAL_VERTEX_EXTRA reads per vertex besides MeshVertex, in a second buffer, so that meshes
+// of other materials do not carry it. From glTF: COLOR_0, TANGENT, TEXCOORD_2 (data0.xy) and
+// TEXCOORD_3 (data0.zw); data1 is for code.
+struct MeshVertexExtra {
+    glm::vec4 color{1.0f, 1.0f, 1.0f, 1.0f};
+    glm::vec4 tangent{0.0f, 0.0f, 0.0f, 0.0f};  // xyz: direction, w: the bitangent's sign (0: none)
+    glm::vec4 data0{0.0f};
+    glm::vec4 data1{0.0f};
+};
+
 // Identifies a mesh created by Renderer. An id of 0 is never a valid mesh.
 struct MeshHandle {
     std::uint32_t id = 0;
 };
+
+// Identifies a material shader made by Renderer::CreateMaterialShader. An id of 0 is the
+// engine's standard material. `package` is what the shader declares (its parameters, draw
+// data and textures by name), kept by the renderer until DestroyMaterialShader.
+struct MaterialShaderHandle {
+    std::uint32_t id = 0;
+    const ShaderPackage* package = nullptr;
+};
+// The limits of a material shader (docs/en/shaders.md, Limits).
+inline constexpr int kMaxMaterialTextures = 8;
+inline constexpr int kMaxMaterialVertexTextures = 4;
+inline constexpr int kMaterialParameterBytes = 256;
+inline constexpr int kMaterialDrawDataBytes = 512;
 
 struct CompressedImage;  // poligon/core/texture_compression.h
 struct ColorLut;         // poligon/render/color_lut.h
@@ -581,6 +607,16 @@ enum class BlendMode {
     Blend,
 };
 
+// A material shader's values in a Material: its MaterialParameters and MaterialDrawData as the
+// shader reads them, and its textures by slot.
+struct MaterialShaderValues {
+    std::array<std::uint8_t, kMaterialParameterBytes> parameters{};
+    std::array<TextureHandle, kMaxMaterialTextures> textures{};
+    std::array<TextureHandle, kMaxMaterialVertexTextures> vertex_textures{};
+    std::array<std::uint8_t, kMaterialDrawDataBytes> draw_data{};
+};
+
+
 // How a surface looks. This is the metallic-roughness material model of glTF.
 struct Material {
     // Base color; multiplied by `texture` when there is one.
@@ -651,6 +687,41 @@ struct Material {
     // grass blades). The model's origin counts as the plant's foot.
     float wind_bend = 0.0f;
     float wind_flutter = 0.0f;
+
+    // --- A material shader (docs/en/shaders.md) ---
+    // None (id 0): the standard material, set by the fields above. Otherwise the shader's own
+    // Surface, Vertex and Light decide the look; of the fields above these still apply: color
+    // and texture coordinates (SurfaceInput::color, uv0 times uv_scale), alpha_cutoff, blend,
+    // double_sided, casts_ambient_occlusion and the wind's response. The shader's parameters,
+    // textures and draw data are set by name: SetShader fills the parameters' and draw data's
+    // defaults, SetParameter, SetTexture and SetDrawData change one (false, and `error` when
+    // given, for a name the shader does not have or a value of the wrong type). A texture left
+    // unset is plain white.
+    // The values live in one block shared by copies of the Material, and copied on the first
+    // change (so a Material stays cheap to copy and pass by value). Draw data (MaterialDrawData)
+    // is what changes per draw rather than per material: copy the Material and set it, or set
+    // it per Vegetation level or ground cover layer.
+    MaterialShaderHandle shader;
+    std::shared_ptr<const MaterialShaderValues> shader_values;
+
+    void SetShader(MaterialShaderHandle material_shader);
+    bool SetParameter(const char* name, float value, std::string* error = nullptr);
+    bool SetParameter(const char* name, glm::vec2 value, std::string* error = nullptr);
+    bool SetParameter(const char* name, glm::vec3 value, std::string* error = nullptr);
+    bool SetParameter(const char* name, glm::vec4 value, std::string* error = nullptr);
+    bool SetParameter(const char* name, int value, std::string* error = nullptr);
+    bool SetParameter(const char* name, unsigned int value, std::string* error = nullptr);
+    bool SetParameter(const char* name, const glm::mat4& value, std::string* error = nullptr);
+    // One element of an array parameter.
+    bool SetParameter(const char* name, int index, glm::vec4 value, std::string* error = nullptr);
+    bool SetParameter(const char* name, int index, float value, std::string* error = nullptr);
+    bool SetTexture(const char* name, TextureHandle value, std::string* error = nullptr);
+    bool SetDrawData(const char* name, float value, std::string* error = nullptr);
+    bool SetDrawData(const char* name, glm::vec4 value, std::string* error = nullptr);
+    bool SetDrawData(const char* name, int index, glm::vec4 value, std::string* error = nullptr);
+    // Sets a value of either block from 32-bit words (a loader that reads values as text: the
+    // asset list). `words` must be as many as the value's components.
+    bool SetParameterWords(const char* name, const std::uint32_t* words, int count, std::string* error = nullptr);
 };
 
 struct DecalMaterial;  // poligon/render/decal.h
@@ -804,6 +875,13 @@ public:
     // A mesh that bends with a skeleton: `skin` holds one entry per vertex. A skeleton can
     // have at most 256 joints. Draw it with DrawSkinnedMesh.
     MeshHandle CreateSkinnedMesh(const MeshVertex* vertices, const SkinVertex* skin, int vertex_count,
+                                 const std::uint32_t* indices, int index_count);
+    // The same two with the extra vertex stream (MeshVertexExtra, one per vertex), for material
+    // shaders with MATERIAL_VERTEX_EXTRA. A mesh without it drawn with such a material is a
+    // fatal error naming both.
+    MeshHandle CreateMesh(const MeshVertex* vertices, const MeshVertexExtra* extra, int vertex_count, const std::uint32_t* indices,
+                          int index_count);
+    MeshHandle CreateSkinnedMesh(const MeshVertex* vertices, const SkinVertex* skin, const MeshVertexExtra* extra, int vertex_count,
                                  const std::uint32_t* indices, int index_count);
     // Cube with edge length 1, centered at the origin. Every face shows the whole texture.
     MeshHandle CreateCubeMesh();
@@ -978,6 +1056,27 @@ public:
     // The transforms are relative to `origin`, as for DrawMeshInstances.
     void DrawImpostorInstances(ImpostorHandle impostor, const glm::dvec3& origin, const glm::mat4* transforms, int count,
                                const InstanceOptions& options = InstanceOptions{});
+    // The same, lit by a material's shader (its Light and Ambient, its parameters and textures)
+    // as the meshes the impostor was baked from: a material shader with MATERIAL_PATH_IMPOSTOR.
+    // Of `material` only the shader and its values are used.
+    void DrawImpostorInstances(ImpostorHandle impostor, const glm::dvec3& origin, const glm::mat4* transforms, int count,
+                               const InstanceOptions& options, const Material& material);
+
+    // Material shaders (docs/en/shaders.md): a package built by poligon_shader_tool becomes
+    // pipelines for every pass and draw path it was built for, here, never at a first draw.
+    // Returns an invalid handle (id 0) and fills `error` for a package that is not a material
+    // shader or was built for another major version of the shader contract. Outside
+    // BeginFrame and EndFrame.
+    MaterialShaderHandle CreateMaterialShader(const ShaderPackage& package, std::string& error);
+    // Frees its pipelines. Materials that use it must not be drawn afterwards. Outside
+    // BeginFrame and EndFrame.
+    void DestroyMaterialShader(MaterialShaderHandle shader);
+    // How many pipelines a material shader made and how long that took.
+    struct MaterialShaderInfo {
+        int pipeline_count = 0;
+        double create_milliseconds = 0.0;
+    };
+    MaterialShaderInfo GetMaterialShaderInfo(MaterialShaderHandle shader) const;
     void EndFrame();
 
     // Copies the last finished frame from the graphics card into `image`.
