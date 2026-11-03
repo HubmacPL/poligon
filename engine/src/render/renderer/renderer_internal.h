@@ -97,6 +97,11 @@ struct FragmentFrameUniforms {
     glm::vec4 sky_radiance;  // x: the sky light map's level for roughness 1, y: 1 = in use, z: its level for ambient light
     glm::vec4 cascade_depth;  // meters across each cascade's depth range
     glm::vec4 shadow_soft;    // x: penumbra width per meter from the caster (0 = fixed filter), y: widest filter, in filter widths
+    // The blend pass's values (mesh.frag.hlsl, BLENDED): how to work out the volumetric fog in
+    // front of a blended surface from the fog of the scene behind it; zero elsewhere.
+    glm::vec4 blend_fog{0.0f};     // x: 1 = volumetric fog image bound, y: density at the base height, z: height falloff, w: base height relative to the camera
+    glm::vec4 blend_screen{0.0f};  // xy: scene image size in pixels, z: how far the fog was walked (kFogWalkDistance)
+    glm::mat4 blend_inverse_view_projection{1.0f};
 };
 
 // The sky light map (RenderSkyLightPass): the captured sky, faces kSkyCaptureSize pixels wide
@@ -152,15 +157,6 @@ struct MaterialUniforms {
     glm::vec4 flags;
     glm::vec4 shading;  // x: Material::normal_up, y: has occlusion texture, z: occlusion reads uv1, w: Material::occlusion_direct.
     glm::vec4 emissive;  // rgb: emitted light (Material::emissive times its strength), w: 1 = has an emissive texture
-};
-
-// What the blend pass's fragment shader adds to MaterialUniforms (mesh.frag.hlsl, BLENDED):
-// how to work out the volumetric fog in front of a blended surface from the fog of the scene
-// behind it.
-struct BlendUniforms {
-    glm::vec4 fog;      // x: 1 = volumetric fog image bound, y: density at the base height, z: height falloff, w: base height relative to the camera
-    glm::vec4 screen;   // xy: scene image size in pixels, z: how far the fog was walked (kFogWalkDistance)
-    glm::mat4 inverse_view_projection;
 };
 
 struct ImpostorUniforms {

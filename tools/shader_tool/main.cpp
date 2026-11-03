@@ -1,0 +1,593 @@
+// poligon_shader_tool: builds a shader package (.pshader) from one material shader of a game or
+// of the engine (docs/en/shaders.md, Build).
+//
+//   poligon_shader_tool material SOURCE.material.hlsl OUTPUT.pshader --name NAME
+//                       --library DIR --internal DIR [--work DIR] [--depfile FILE]
+//
+// --library: the folder holding poligon/*.hlsli (the public HLSL library); --internal: the
+// engine's private entry files; --work: where the generated entry files go (default: next to
+// the output). The depfile, in Make's syntax, lists every file read, for Ninja's DEPFILE.
+//
+// Steps: (1) a reflection compile of the material to SPIR-V with every binding kept, which
+// gives the parameters' and draw data's members with their offsets and the textures in their
+// order; (2) a probe compile of a compute shader that stores the switches and the defaults
+// into a buffer, which DXC folds into constants that are read back from the SPIR-V (DXC drops
+// initializers of constant buffer members, so a default cannot come from reflection);
+// (3) every variant the material's switches ask for, to DXIL and SPIR-V.
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <cctype>
+#include <map>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "dxc_compiler.h"
+#include "poligon/render/shader_package.h"
+#include "spirv_reader.h"
+
+namespace fs = std::filesystem;
+using namespace poligon;
+using shader_tool::CompileRequest;
+using shader_tool::CompileResult;
+using shader_tool::DxcCompiler;
+using shader_tool::SpirvModule;
+using shader_tool::SpirvType;
+
+namespace {
+
+// SPIR-V storage classes (specification, section 3.7).
+constexpr std::uint32_t kStorageUniformConstant = 0;
+constexpr std::uint32_t kStorageUniform = 2;
+// Descriptor sets the reflection mode of POLIGON_MATERIAL_TEXTURE puts textures in (see
+// poligon/material.hlsli): fragment, vertex.
+constexpr std::int64_t kReflectFragmentTextureSet = 8;
+constexpr std::int64_t kReflectVertexTextureSet = 9;
+
+constexpr std::uint32_t kMaxMaterialTextures = 8;
+constexpr std::uint32_t kMaxVertexTextures = 4;
+constexpr std::uint32_t kMaxParameterBytes = 256;
+constexpr std::uint32_t kMaxDrawDataBytes = 512;
+
+struct Options {
+    std::string mode;
+    std::string source;
+    std::string output;
+    std::string name;
+    std::string library;
+    std::string internal;
+    std::string work;
+    std::string depfile;
+};
+
+// One variant the engine knows how to build: its entry file in the internal folder, the stage,
+// what SDL GPU is told about it, and when a material needs it.
+struct VariantTemplate {
+    const char* name;
+    ShaderStage stage;
+    const char* entry;
+    std::uint32_t samplers;          // kVertexMaterialSamplers: the material's vertex textures
+    std::uint32_t storage_textures;
+    std::uint32_t storage_buffers;
+    std::uint32_t uniform_buffers;
+    std::uint32_t paths;             // needed when the material has any of these paths
+    int blend;                       // 1: only blended materials, 0: only opaque ones, -1: both
+};
+constexpr std::uint32_t kVertexMaterialSamplers = 0xffffffffu;
+
+// Fragment variants that light (scene, blend, impostor): 8 material textures, 5 frame ones, 3
+// of the pass, ambient occlusion as a storage texture, the lights' buffer. Depth-only ones:
+// the material's textures alone. The instanced vertex shader keeps the trample map at slot 4.
+const VariantTemplate kVariants[] = {
+    {"vertex_mesh", ShaderStage::Vertex, "entry_vertex.hlsli", kVertexMaterialSamplers, 0, 0, 4, kShaderPathMesh, -1},
+    {"vertex_skinned", ShaderStage::Vertex, "entry_vertex.hlsli", kVertexMaterialSamplers, 0, 1, 4, kShaderPathSkinned, -1},
+    {"vertex_instanced", ShaderStage::Vertex, "entry_vertex.hlsli", 5, 0, 1, 4, kShaderPathInstanced, -1},
+    {"fragment_shadow", ShaderStage::Fragment, "entry_depth_only.hlsli", 8, 0, 0, 4,
+     kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 0},
+    {"fragment_depth", ShaderStage::Fragment, "entry_depth_only.hlsli", 8, 0, 0, 4,
+     kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 0},
+    {"fragment_scene", ShaderStage::Fragment, "entry_lit.hlsli", 16, 1, 1, 4, kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 0},
+    {"fragment_scene_after_depth", ShaderStage::Fragment, "entry_lit.hlsli", 16, 1, 1, 4,
+     kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 0},
+    {"fragment_blend", ShaderStage::Fragment, "entry_lit.hlsli", 16, 1, 1, 4, kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 1},
+    {"fragment_bake", ShaderStage::Fragment, "entry_bake.hlsli", 8, 0, 0, 4, kShaderPathImpostor, 0},
+    {"fragment_impostor", ShaderStage::Fragment, "entry_impostor.hlsli", 16, 1, 1, 4, kShaderPathImpostor, 0},
+    {"fragment_impostor_after_depth", ShaderStage::Fragment, "entry_impostor.hlsli", 16, 1, 1, 4, kShaderPathImpostor, 0},
+};
+
+std::string Upper(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    return text;
+}
+
+std::string HlslPath(const fs::path& path) { return fs::absolute(path).lexically_normal().generic_string(); }
+
+bool WriteText(const fs::path& path, const std::string& text) {
+    std::ofstream file(path, std::ios::binary);
+    file << text;
+    return static_cast<bool>(file);
+}
+
+// DXC's messages as they are, with a hint after every error placed in a generated entry
+// file: that is where the engine calls the material's functions, so the material's signature
+// is wrong (DXC's note on the next lines points at the material's own line).
+std::string ExplainMessages(const std::string& messages, const fs::path& work) {
+    const std::string generated = HlslPath(work);
+    std::istringstream lines(messages);
+    std::string line;
+    std::string result;
+    while (std::getline(lines, line)) {
+        result += line + "\n";
+        if (line.find(": error:") != std::string::npos && line.find(generated) != std::string::npos) {
+            result += "  (this line is in a file the engine generated: a function, struct or switch of the material does not "
+                      "match the shader contract, docs/en/shaders.md; DXC's note below names the material's own line)\n";
+        }
+    }
+    return result;
+}
+
+bool Fail(const std::string& message) {
+    std::fprintf(stderr, "poligon_shader_tool: %s\n", message.c_str());
+    return false;
+}
+
+// The members of a parameter struct as the package lists them.
+bool ReflectBlock(const SpirvModule& module, const std::string& block_name, const char* what, std::uint32_t max_bytes,
+                  ShaderParameterBlock& block) {
+    for (const auto& variable : module.Variables()) {
+        if (variable.storage_class != kStorageUniform || module.Name(variable.id) != block_name) {
+            continue;
+        }
+        const SpirvType* pointer = module.Type(variable.type);
+        const SpirvType* wrapper = pointer != nullptr ? module.Type(pointer->element) : nullptr;
+        if (wrapper == nullptr || wrapper->kind != SpirvType::Struct || wrapper->members.size() != 1) {
+            return Fail(std::string("cannot read the layout of ") + what);
+        }
+        const std::uint32_t struct_id = wrapper->members[0];
+        const SpirvType* structure = module.Type(struct_id);
+        if (structure == nullptr || structure->kind != SpirvType::Struct) {
+            return Fail(std::string("cannot read the layout of ") + what);
+        }
+        std::uint32_t end = 0;
+        for (std::uint32_t m = 0; m < structure->members.size(); ++m) {
+            ShaderParameter parameter;
+            parameter.name = module.MemberName(struct_id, m);
+            const std::int64_t offset = module.MemberOffset(struct_id, m);
+            std::uint32_t type_id = structure->members[m];
+            const SpirvType* type = module.Type(type_id);
+            if (type != nullptr && type->kind == SpirvType::Array) {
+                parameter.array_count = type->count;
+                const std::int64_t stride = module.ArrayStride(type_id);
+                parameter.array_stride = stride > 0 ? static_cast<std::uint32_t>(stride) : 16u;
+                type_id = type->element;
+                type = module.Type(type_id);
+            }
+            if (type != nullptr && type->kind == SpirvType::Matrix) {
+                const SpirvType* column = module.Type(type->element);
+                if (column == nullptr || column->count != 4 || type->count != 4 || parameter.array_count > 0) {
+                    return Fail(std::string(what) + " member '" + parameter.name + "': of matrices only float4x4 is supported");
+                }
+                parameter.rows = 4;
+                parameter.columns = 4;
+                const std::int64_t stride = module.MemberMatrixStride(struct_id, m);
+                parameter.matrix_stride = stride > 0 ? static_cast<std::uint32_t>(stride) : 16u;
+                type = module.Type(column->element);
+            } else if (type != nullptr && type->kind == SpirvType::Vector) {
+                parameter.columns = static_cast<std::uint8_t>(type->count);
+                type = module.Type(type->element);
+            }
+            if (type == nullptr || offset < 0 ||
+                !(type->kind == SpirvType::Float || type->kind == SpirvType::Int || type->kind == SpirvType::Bool) ||
+                type->width != 32 && type->kind != SpirvType::Bool) {
+                return Fail(std::string(what) + " member '" + parameter.name +
+                            "': only 32-bit float, int, uint and bool, their vectors, float4x4 and arrays of them are supported");
+            }
+            parameter.type = type->kind == SpirvType::Float ? ShaderValueType::Float
+                             : type->kind == SpirvType::Int && type->is_signed ? ShaderValueType::Int
+                                                                                : ShaderValueType::Uint;
+            parameter.offset = static_cast<std::uint32_t>(offset);
+            const std::uint32_t element_size = parameter.rows > 1 ? parameter.matrix_stride * 4u : 4u * parameter.columns;
+            const std::uint32_t size =
+                parameter.array_count > 0 ? parameter.array_stride * (parameter.array_count - 1) + element_size : element_size;
+            end = std::max(end, parameter.offset + size);
+            block.parameters.push_back(parameter);
+        }
+        block.size = (end + 15u) / 16u * 16u;
+        if (block.size > max_bytes) {
+            return Fail(std::string(what) + " takes " + std::to_string(block.size) + " bytes; at most " + std::to_string(max_bytes) +
+                        " are allowed");
+        }
+        block.defaults.assign(block.size, 0);
+        return true;
+    }
+    return Fail(std::string("the reflection compile has no ") + what);
+}
+
+// Every 32-bit value of a block, as HLSL names it and as the probe stores it.
+struct ProbeValue {
+    std::string expression;  // for example kMaterialDefaults.tint[2] or kMaterialDefaults.m[1][3]
+    std::uint32_t byte_offset;
+};
+
+std::vector<ProbeValue> ProbeValues(const ShaderParameterBlock& block, const std::string& defaults_name) {
+    std::vector<ProbeValue> values;
+    for (const ShaderParameter& parameter : block.parameters) {
+        const std::uint32_t elements = parameter.array_count > 0 ? parameter.array_count : 1u;
+        for (std::uint32_t e = 0; e < elements; ++e) {
+            std::string base = defaults_name + "." + parameter.name;
+            if (parameter.array_count > 0) {
+                base += "[" + std::to_string(e) + "]";
+            }
+            const std::uint32_t element_offset = parameter.offset + e * parameter.array_stride;
+            if (parameter.rows > 1) {
+                // HLSL's m[row][column]; stored column by column (column-major, as glm).
+                for (std::uint32_t column = 0; column < 4; ++column) {
+                    for (std::uint32_t row = 0; row < 4; ++row) {
+                        values.push_back({base + "[" + std::to_string(row) + "][" + std::to_string(column) + "]",
+                                          element_offset + column * parameter.matrix_stride + row * 4u});
+                    }
+                }
+            } else if (parameter.columns > 1) {
+                for (std::uint32_t c = 0; c < parameter.columns; ++c) {
+                    values.push_back({base + "[" + std::to_string(c) + "]", element_offset + c * 4u});
+                }
+            } else {
+                values.push_back({base, element_offset});
+            }
+        }
+    }
+    return values;
+}
+
+std::string ProbeStore(const ShaderParameter* parameter, const std::string& expression, std::uint32_t index) {
+    const bool is_float = parameter == nullptr || parameter->type == ShaderValueType::Float;
+    const bool is_int = parameter != nullptr && parameter->type == ShaderValueType::Int;
+    const std::string value = is_float || is_int ? "asuint(" + expression + ")" : "(uint)(" + expression + ")";
+    return "    poligon_probe.Store(" + std::to_string(index * 4u) + ", " + value + ");\n";
+}
+
+const ShaderParameter* ParameterOf(const ShaderParameterBlock& block, const std::string& expression, const std::string& defaults) {
+    for (const ShaderParameter& parameter : block.parameters) {
+        const std::string prefix = defaults + "." + parameter.name;
+        if (expression.compare(0, prefix.size(), prefix) == 0 &&
+            (expression.size() == prefix.size() || expression[prefix.size()] == '[')) {
+            return &parameter;
+        }
+    }
+    return nullptr;
+}
+
+// Writes `bits` into a block's defaults at `offset`.
+void SetDefault(ShaderParameterBlock& block, std::uint32_t offset, std::uint32_t bits) {
+    if (offset + 4u <= block.defaults.size()) {
+        std::memcpy(block.defaults.data() + offset, &bits, 4);
+    }
+}
+
+struct Built {
+    ShaderPackage package;
+    std::set<std::string> files;
+};
+
+bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) {
+    const fs::path source = fs::absolute(options.source).lexically_normal();
+    const fs::path work = fs::absolute(options.work).lexically_normal();
+    std::error_code error_code;
+    fs::create_directories(work, error_code);
+    const std::vector<std::string> includes = {HlslPath(options.library), HlslPath(options.internal), HlslPath(source.parent_path())};
+    ShaderPackage& package = built.package;
+    package.name = options.name;
+    package.kind = ShaderPackageKind::Material;
+
+    const auto compile = [&](const fs::path& file, const char* profile, bool spirv, std::vector<std::string> extra,
+                             std::vector<std::uint8_t>& code) {
+        CompileRequest request;
+        request.file = HlslPath(file);
+        request.profile = profile;
+        request.spirv = spirv;
+        request.include_dirs = includes;
+        request.extra_arguments = std::move(extra);
+        CompileResult result = compiler.Compile(request);
+        built.files.insert(result.files.begin(), result.files.end());
+        if (!result.messages.empty()) {
+            std::fputs(ExplainMessages(result.messages, work).c_str(), stderr);
+        }
+        code = std::move(result.code);
+        return result.ok;
+    };
+
+    // --- 1: reflection ---
+    const fs::path reflect_file = work / "reflect.frag.hlsl";
+    WriteText(reflect_file, "// Generated by poligon_shader_tool: what the material declares, for reflection.\n"
+                            "#define POLIGON_REFLECTION 1\n"
+                            "#include \"" + HlslPath(source) + "\"\n"
+                            "cbuffer PoligonReflectedParameters : register(b0, space9) { MaterialParameters poligon_reflected_parameters; };\n"
+                            "cbuffer PoligonReflectedDrawData : register(b1, space9) { MaterialDrawData poligon_reflected_draw_data; };\n"
+                            "float4 main() : SV_Target0 { return 0.0; }\n");
+    std::vector<std::uint8_t> reflect_code;
+    if (!compile(reflect_file, "ps_6_0", true, {"-fspv-preserve-bindings"}, reflect_code)) {
+        return Fail(source.generic_string() + ": the material does not compile");
+    }
+    SpirvModule reflected;
+    std::string spirv_error;
+    if (!reflected.Parse(reflect_code, spirv_error)) {
+        return Fail(spirv_error);
+    }
+    if (!ReflectBlock(reflected, "PoligonReflectedParameters", "MaterialParameters", kMaxParameterBytes, package.parameters) ||
+        !ReflectBlock(reflected, "PoligonReflectedDrawData", "MaterialDrawData", kMaxDrawDataBytes, package.draw_data)) {
+        return false;
+    }
+    struct FoundTexture {
+        std::int64_t order;
+        ShaderTexture texture;
+    };
+    std::vector<FoundTexture> found;
+    for (const auto& variable : reflected.Variables()) {
+        if (variable.storage_class != kStorageUniformConstant) {
+            continue;
+        }
+        const std::int64_t set = reflected.DescriptorSet(variable.id);
+        if (set != kReflectFragmentTextureSet && set != kReflectVertexTextureSet) {
+            continue;
+        }
+        const SpirvType* pointer = reflected.Type(variable.type);
+        const SpirvType* type = pointer != nullptr ? reflected.Type(pointer->element) : nullptr;
+        if (type != nullptr && type->kind == SpirvType::SampledImage) {
+            type = reflected.Type(type->element);
+        }
+        if (type == nullptr || type->kind != SpirvType::Image) {
+            continue;  // the texture's sampler
+        }
+        ShaderTexture texture;
+        texture.name = reflected.Name(variable.id);
+        texture.vertex = set == kReflectVertexTextureSet;
+        if (type->dim == 1) {
+            texture.kind = type->arrayed ? ShaderTextureKind::Texture2DArray : ShaderTextureKind::Texture2D;
+        } else if (type->dim == 2 && !type->arrayed) {
+            texture.kind = ShaderTextureKind::Texture3D;
+        } else if (type->dim == 3 && !type->arrayed) {
+            texture.kind = ShaderTextureKind::TextureCube;
+        } else {
+            return Fail("texture '" + texture.name + "': only Texture2D, Texture2DArray, TextureCube and Texture3D are supported");
+        }
+        found.push_back({reflected.Binding(variable.id), texture});
+    }
+    std::sort(found.begin(), found.end(), [](const FoundTexture& a, const FoundTexture& b) { return a.order < b.order; });
+    std::uint8_t fragment_slot = 0;
+    std::uint8_t vertex_slot = 0;
+    for (FoundTexture& entry : found) {
+        entry.texture.slot = entry.texture.vertex ? vertex_slot++ : fragment_slot++;
+        package.textures.push_back(entry.texture);
+    }
+    if (fragment_slot > kMaxMaterialTextures) {
+        return Fail("the material declares " + std::to_string(fragment_slot) + " textures; at most " +
+                    std::to_string(kMaxMaterialTextures) + " are allowed (a Texture2DArray counts as one)");
+    }
+    if (vertex_slot > kMaxVertexTextures) {
+        return Fail("the material declares " + std::to_string(vertex_slot) + " vertex textures; at most " +
+                    std::to_string(kMaxVertexTextures) + " are allowed");
+    }
+
+    // --- 2: the probe ---
+    const std::vector<ProbeValue> parameter_values = ProbeValues(package.parameters, "kMaterialDefaults");
+    const std::vector<ProbeValue> draw_values = ProbeValues(package.draw_data, "kDrawDataDefaults");
+    std::string probe = "// Generated by poligon_shader_tool: the material's switches and defaults as constants.\n"
+                        "#define POLIGON_REFLECTION 1\n"
+                        "#include \"" + HlslPath(source) + "\"\n"
+                        "RWByteAddressBuffer poligon_probe : register(u0);\n"
+                        "[numthreads(1, 1, 1)] void main() {\n"
+                        "    poligon_probe.Store(0, (uint)POLIGON_SHADER_CONTRACT_VERSION_MAJOR);\n"
+                        "    poligon_probe.Store(4, (uint)POLIGON_SHADER_CONTRACT_VERSION_MINOR);\n"
+                        "    poligon_probe.Store(8, (uint)(MATERIAL_PATHS));\n"
+                        "    uint flags = 0u;\n";
+    const std::pair<const char*, std::uint32_t> switches[] = {
+        {"MATERIAL_HAS_VERTEX", kShaderHasVertex}, {"MATERIAL_HAS_LIGHT", kShaderHasLight},
+        {"MATERIAL_HAS_AMBIENT", kShaderHasAmbient}, {"MATERIAL_BLEND", kShaderBlend},
+        {"MATERIAL_READS_SCENE", kShaderReadsScene}, {"MATERIAL_VERTEX_EXTRA", kShaderVertexExtra},
+        {"MATERIAL_OWN_FOG", kShaderOwnFog}};
+    for (const auto& [switch_name, bit] : switches) {
+        probe += std::string("#ifdef ") + switch_name + "\n    flags |= " + std::to_string(bit) + "u;\n#endif\n";
+    }
+    probe += "    poligon_probe.Store(12, flags);\n";
+    std::uint32_t index = 4;
+    for (const ProbeValue& value : parameter_values) {
+        probe += ProbeStore(ParameterOf(package.parameters, value.expression, "kMaterialDefaults"), value.expression, index++);
+    }
+    for (const ProbeValue& value : draw_values) {
+        probe += ProbeStore(ParameterOf(package.draw_data, value.expression, "kDrawDataDefaults"), value.expression, index++);
+    }
+    probe += "}\n";
+    const fs::path probe_file = work / "probe.comp.hlsl";
+    WriteText(probe_file, probe);
+    std::vector<std::uint8_t> probe_code;
+    if (!compile(probe_file, "cs_6_0", true, {}, probe_code)) {
+        return Fail(source.generic_string() + ": the material's switches or defaults (kMaterialDefaults, kDrawDataDefaults) are "
+                                              "not constants the compiler can work out");
+    }
+    SpirvModule probed;
+    if (!probed.Parse(probe_code, spirv_error)) {
+        return Fail(spirv_error);
+    }
+    std::uint32_t probe_variable = 0;
+    for (const auto& variable : probed.Variables()) {
+        if (probed.Name(variable.id) == "poligon_probe") {
+            probe_variable = variable.id;
+        }
+    }
+    const std::map<std::uint32_t, std::uint32_t> stored = probed.ConstantStores(probe_variable);
+    const auto read = [&](std::uint32_t slot, std::uint32_t& value) {
+        const auto found_value = stored.find(slot);
+        if (found_value == stored.end()) {
+            return false;
+        }
+        value = found_value->second;
+        return true;
+    };
+    if (!read(0, package.contract_major) || !read(1, package.contract_minor) || !read(2, package.paths) || !read(3, package.flags)) {
+        return Fail(source.generic_string() + ": MATERIAL_PATHS or a switch is not a constant");
+    }
+    if (package.contract_major != kShaderContractMajor) {
+        return Fail(source.generic_string() + ": built against shader contract " + std::to_string(package.contract_major) +
+                    ", this engine has " + std::to_string(kShaderContractMajor));
+    }
+    index = 4;
+    for (const ProbeValue& value : parameter_values) {
+        std::uint32_t bits = 0;
+        if (!read(index++, bits)) {
+            return Fail(source.generic_string() + ": " + value.expression + " is not a constant the compiler can work out");
+        }
+        SetDefault(package.parameters, value.byte_offset, bits);
+    }
+    for (const ProbeValue& value : draw_values) {
+        std::uint32_t bits = 0;
+        if (!read(index++, bits)) {
+            return Fail(source.generic_string() + ": " + value.expression + " is not a constant the compiler can work out");
+        }
+        SetDefault(package.draw_data, value.byte_offset, bits);
+    }
+    if ((package.paths & kShaderPathImpostor) != 0 && (package.paths & kShaderPathInstanced) == 0) {
+        return Fail(source.generic_string() + ": MATERIAL_PATH_IMPOSTOR needs MATERIAL_PATH_INSTANCED (impostors are baked from it)");
+    }
+    if ((package.flags & kShaderReadsScene) != 0 && (package.flags & kShaderBlend) == 0) {
+        return Fail(source.generic_string() + ": MATERIAL_READS_SCENE is for blended materials (MATERIAL_BLEND)");
+    }
+
+    // --- 3: the variants ---
+    std::string slots;
+    for (const ShaderTexture& texture : package.textures) {
+        const std::string slot = std::to_string(texture.slot);
+        slots += "#define POLIGON_TEXTURE_SLOT_" + texture.name + " " + slot + "\n";
+        slots += "#define POLIGON_TEXTURE_T_" + texture.name + " t" + slot + "\n";
+        slots += "#define POLIGON_TEXTURE_S_" + texture.name + " s" + slot + "\n";
+    }
+    std::uint32_t vertex_textures = 0;
+    for (const ShaderTexture& texture : package.textures) {
+        vertex_textures += texture.vertex ? 1u : 0u;
+    }
+    const bool blended = (package.flags & kShaderBlend) != 0;
+    for (const VariantTemplate& entry : kVariants) {
+        if ((entry.paths & package.paths) == 0 || (entry.blend == 0 && blended) || (entry.blend == 1 && !blended)) {
+            continue;
+        }
+        const std::string variant_name = entry.name;
+        std::string text = "// Generated by poligon_shader_tool for " + options.name + ": variant " + variant_name + ".\n";
+        text += "#define POLIGON_VARIANT_" + Upper(variant_name) + " 1\n";
+        text += entry.stage == ShaderStage::Vertex ? "#define POLIGON_STAGE_VERTEX 1\n" : "#define POLIGON_STAGE_FRAGMENT 1\n";
+        text += slots;
+        text += "#include \"" + HlslPath(source) + "\"\n";
+        text += std::string("#include \"") + entry.entry + "\"\n";
+        const fs::path file = work / (variant_name + ".hlsl");
+        WriteText(file, text);
+        ShaderVariant variant;
+        variant.name = variant_name;
+        variant.stage = entry.stage;
+        variant.sampler_count = entry.samplers == kVertexMaterialSamplers ? vertex_textures : entry.samplers;
+        variant.storage_texture_count = entry.storage_textures;
+        variant.storage_buffer_count = entry.storage_buffers;
+        variant.uniform_buffer_count = entry.uniform_buffers;
+        const char* profile = entry.stage == ShaderStage::Vertex ? "vs_6_0" : entry.stage == ShaderStage::Fragment ? "ps_6_0" : "cs_6_0";
+        if (!compile(file, profile, false, {}, variant.dxil) || !compile(file, profile, true, {}, variant.spirv)) {
+            return Fail(source.generic_string() + ": variant " + variant_name + " does not compile");
+        }
+        package.variants.push_back(std::move(variant));
+    }
+    return true;
+}
+
+bool WriteDepfile(const fs::path& depfile, const fs::path& output, const std::set<std::string>& files) {
+    // Make's syntax: spaces in paths are escaped with a backslash.
+    const auto escape = [](std::string path) {
+        std::string escaped;
+        for (char c : path) {
+            if (c == ' ') {
+                escaped += '\\';
+            }
+            escaped += c;
+        }
+        return escaped;
+    };
+    std::string text = escape(fs::absolute(output).lexically_normal().generic_string()) + ":";
+    for (const std::string& file : files) {
+        text += " \\\n  " + escape(file);
+    }
+    text += "\n";
+    return WriteText(depfile, text);
+}
+
+int Usage() {
+    std::fprintf(stderr,
+                 "usage: poligon_shader_tool material SOURCE OUTPUT --name NAME --library DIR --internal DIR [--work DIR] "
+                 "[--depfile FILE]\n");
+    return 2;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    Options options;
+    std::vector<std::string> positional;
+    for (int i = 1; i < argc; ++i) {
+        const std::string argument = argv[i];
+        const auto value = [&](std::string& target) {
+            if (i + 1 >= argc) {
+                return false;
+            }
+            target = argv[++i];
+            return true;
+        };
+        if (argument == "--name") {
+            if (!value(options.name)) return Usage();
+        } else if (argument == "--library") {
+            if (!value(options.library)) return Usage();
+        } else if (argument == "--internal") {
+            if (!value(options.internal)) return Usage();
+        } else if (argument == "--work") {
+            if (!value(options.work)) return Usage();
+        } else if (argument == "--depfile") {
+            if (!value(options.depfile)) return Usage();
+        } else if (argument.rfind("--", 0) == 0) {
+            return Usage();
+        } else {
+            positional.push_back(argument);
+        }
+    }
+    if (positional.size() != 3 || positional[0] != "material" || options.name.empty() || options.library.empty() ||
+        options.internal.empty()) {
+        return Usage();
+    }
+    options.mode = positional[0];
+    options.source = positional[1];
+    options.output = positional[2];
+    if (options.work.empty()) {
+        options.work = (fs::path(options.output).parent_path() / (fs::path(options.output).stem().string() + "_variants")).string();
+    }
+
+    DxcCompiler compiler;
+    if (!compiler.IsReady()) {
+        std::fprintf(stderr, "poligon_shader_tool: cannot start the shader compiler (dxcompiler.dll)\n");
+        return 1;
+    }
+    Built built;
+    if (!BuildMaterial(options, compiler, built)) {
+        return 1;
+    }
+    const std::vector<std::uint8_t> bytes = WriteShaderPackage(built.package);
+    {
+        std::ofstream file(options.output, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        if (!file) {
+            std::fprintf(stderr, "poligon_shader_tool: cannot write %s\n", options.output.c_str());
+            return 1;
+        }
+    }
+    if (!options.depfile.empty() && !WriteDepfile(options.depfile, options.output, built.files)) {
+        std::fprintf(stderr, "poligon_shader_tool: cannot write %s\n", options.depfile.c_str());
+        return 1;
+    }
+    return 0;
+}

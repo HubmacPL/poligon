@@ -82,12 +82,6 @@ Texture2D<float> scene_depth_texture : register(t12, space2);
 [[vk::combinedImageSampler]][[vk::binding(12, 2)]]
 SamplerState scene_depth_sampler : register(s12, space2);
 
-cbuffer BlendUniforms : register(b2, space3) {
-    float4 blend_fog;     // x: 1 = volumetric fog, y: density at the base height, z: height falloff, w: base height relative to the camera
-    float4 blend_screen;  // xy: scene image size in pixels, z: how far the fog was walked
-    float4x4 blend_inverse_view_projection;
-};
-
 // How much fog lies between the camera (at 0) and `distance` along `direction`: the
 // density of fog.frag.hlsl summed in eight steps.
 float FogOpticalDepth(float3 direction, float distance) {

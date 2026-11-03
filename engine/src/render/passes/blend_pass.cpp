@@ -51,17 +51,16 @@ void Renderer::Impl::RenderBlendPass(FrameContext& frame) {
     vertex_frame_uniforms.wind = WindUniform();
     vertex_frame_uniforms.trample = trample_info;
     SDL_PushGPUVertexUniformData(commands, 0, &vertex_frame_uniforms, sizeof(vertex_frame_uniforms));
-    // The scene pass's frame values, without ambient occlusion: its image belongs to what lies behind.
+    // The scene pass's frame values, without ambient occlusion (its image belongs to what lies
+    // behind), with the blend pass's own: how to work out the volumetric fog in front of a surface.
     FragmentFrameUniforms frame_uniforms = frame.frame_uniforms;
     frame_uniforms.screen.x = 0.0f;
+    frame_uniforms.blend_fog = glm::vec4(frame.fog_on ? 1.0f : 0.0f, environment.fog_density, environment.fog_height_falloff,
+                                         static_cast<float>(static_cast<double>(environment.fog_base_height) - camera.position.y));
+    frame_uniforms.blend_screen = glm::vec4(frame.width, frame.height, glm::min(kFogWalkDistance, camera.far_plane), 0.0f);
+    frame_uniforms.blend_inverse_view_projection = glm::inverse(view_projection);
     SDL_PushGPUFragmentUniformData(commands, 0, &frame_uniforms, sizeof(frame_uniforms));
     PushLightUniforms(commands, pass, frame.width, frame.height);
-    BlendUniforms blend_uniforms;
-    blend_uniforms.fog = glm::vec4(frame.fog_on ? 1.0f : 0.0f, environment.fog_density, environment.fog_height_falloff,
-                                   static_cast<float>(static_cast<double>(environment.fog_base_height) - camera.position.y));
-    blend_uniforms.screen = glm::vec4(frame.width, frame.height, glm::min(kFogWalkDistance, camera.far_plane), 0.0f);
-    blend_uniforms.inverse_view_projection = glm::inverse(view_projection);
-    SDL_PushGPUFragmentUniformData(commands, 2, &blend_uniforms, sizeof(blend_uniforms));
 
     SDL_GPUGraphicsPipeline* bound_pipeline = nullptr;
     for (const auto& entry : order) {

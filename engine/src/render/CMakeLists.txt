@@ -42,6 +42,8 @@ add_library(poligon_render STATIC
   resources/meshes.cpp
   resources/overlay.cpp
   resources/particles.cpp
+  resources/shader_package.cpp
+  resources/shader_package_file.cpp
   resources/terrain.cpp
   resources/textures.cpp
   resources/gpu_memory.cpp
@@ -60,7 +62,15 @@ target_include_directories(poligon_render PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/ge
 # Shaders are grouped by what they draw: mesh, terrain, vegetation (impostors), sky (sky and
 # clouds), water, post (full-screen passes), overlay (2D over the picture), decals,
 # particles; shaders/common holds what several include.
+# The public HLSL library (engine/include/poligon/shaders/poligon, installed with the engine
+# for games' shaders) and the engine's private shader files (shaders/internal); both on the
+# include path of every shader, as "poligon/..." and "poligon_internal/...".
+set(POLIGON_SHADER_LIBRARY_DIR ${POLIGON_INCLUDE_DIR}/poligon/shaders)
+set(POLIGON_SHADER_INTERNAL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders/internal)
+file(GLOB POLIGON_SHADER_LIBRARY CONFIGURE_DEPENDS ${POLIGON_SHADER_LIBRARY_DIR}/poligon/*.hlsli
+     ${POLIGON_SHADER_INTERNAL_DIR}/poligon_internal/*.hlsli)
 set(POLIGON_SHADER_SHARED
+  ${POLIGON_SHADER_LIBRARY}
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/common.hlsli
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/lighting.hlsli
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common/impostor.hlsli
@@ -102,8 +112,8 @@ function(poligon_embed_shader source stage symbol header)
     COMMAND ${CMAKE_COMMAND} -E make_directory ${output_dir}
     # Shaders carry [[vk::...]] attributes that only matter for SPIR-V; the DXIL compile would
     # report them as ignored, so that one warning is off here.
-    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -Wno-ignored-attributes -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common -T ${profile} -E main -Fo ${dxil} ${input}
-    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -spirv -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common -T ${profile} -E main -Fo ${spirv} ${input}
+    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -Wno-ignored-attributes -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common -I ${POLIGON_SHADER_LIBRARY_DIR} -I ${POLIGON_SHADER_INTERNAL_DIR} -T ${profile} -E main -Fo ${dxil} ${input}
+    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -spirv -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common -I ${POLIGON_SHADER_LIBRARY_DIR} -I ${POLIGON_SHADER_INTERNAL_DIR} -T ${profile} -E main -Fo ${spirv} ${input}
     COMMAND ${CMAKE_COMMAND} -DINPUT=${dxil} -DOUTPUT=${output_dir}/${header}_dxil.h -DSYMBOL=${symbol}Dxil -P ${embed}
     COMMAND ${CMAKE_COMMAND} -DINPUT=${spirv} -DOUTPUT=${output_dir}/${header}_spirv.h -DSYMBOL=${symbol}Spirv -P ${embed}
     # Every shader may include the shared files (shaders/common, and the two fragment shaders

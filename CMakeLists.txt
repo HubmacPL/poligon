@@ -31,6 +31,9 @@ if(POLIGON_BUILD_TESTS OR POLIGON_BUILD_EXAMPLES OR POLIGON_BUILD_TOY)
   enable_testing()
 endif()
 
+# Builds the shader packages of the engine and of games (docs/en/shaders.md); before the engine,
+# whose own shaders go through it.
+add_subdirectory(tools/shader_tool)
 # Dependency direction: game -> engine. The engine must never include game code.
 add_subdirectory(engine)
 # The image and state comparers are what the tests and the toy's checks run.
