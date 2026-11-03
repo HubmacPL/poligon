@@ -110,6 +110,35 @@ void Renderer::Impl::CreateMaterialPipelines(const ShaderPackage& package, Mater
         data.bake[0] = pipeline(info, vertex_shaders[kRigid], bake_fragment, SDL_GPU_CULLMODE_BACK);
         data.bake[1] = pipeline(info, vertex_shaders[kRigid], bake_fragment, SDL_GPU_CULLMODE_NONE);
     }
+    // The water path: the mesh path's vertex shader over the single-sample scene, testing and
+    // writing depth.
+    SDL_GPUShader* water_fragment = shader("fragment_water");
+    if (water_fragment != nullptr && vertex_shaders[kRigid] != nullptr) {
+        SDL_GPUGraphicsPipelineCreateInfo info = mesh_pass_infos[kScenePass];
+        info.vertex_input_state = inputs[kRigid];
+        info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        info.multisample_state.enable_alpha_to_coverage = false;
+        data.water = pipeline(info, vertex_shaders[kRigid], water_fragment, SDL_GPU_CULLMODE_BACK);
+    }
+    // The terrain path: the grid mesh's position, normal and uv; one-sided ground, shadows
+    // without culling (the skirts must cast none of their own: their vertices stay up there).
+    SDL_GPUShader* terrain_vertex = shader("vertex_terrain");
+    if (terrain_vertex != nullptr) {
+        SDL_GPUShader* terrain_fragments[kMeshPassCount] = {};
+        terrain_fragments[scene_pass] = shader(msaa_samples > 1 ? "fragment_scene_terrain" : "fragment_scene_after_depth_terrain");
+        terrain_fragments[kShadowPass] = shader("fragment_shadow_terrain");
+        terrain_fragments[kDepthPass] = shader("fragment_depth_terrain");
+        for (int pass = 0; pass < kMeshPassCount; ++pass) {
+            if (terrain_fragments[pass] == nullptr) {
+                continue;
+            }
+            SDL_GPUGraphicsPipelineCreateInfo info = mesh_pass_infos[pass];
+            info.vertex_input_state = mesh_vertex_input[kRigid];
+            info.vertex_input_state.num_vertex_attributes = 3;
+            data.terrain[pass] = pipeline(info, terrain_vertex, terrain_fragments[pass],
+                                          pass == kShadowPass ? SDL_GPU_CULLMODE_NONE : SDL_GPU_CULLMODE_BACK);
+        }
+    }
     for (SDL_GPUShader* created : made) {
         SDL_ReleaseGPUShader(device, created);
     }
@@ -139,6 +168,10 @@ void Renderer::Impl::ReleaseMaterialShader(MaterialShaderData& data) {
     }
     release(data.bake[0]);
     release(data.bake[1]);
+    for (SDL_GPUGraphicsPipeline* pipeline : data.terrain) {
+        release(pipeline);
+    }
+    release(data.water);
     data = MaterialShaderData{};
 }
 
@@ -248,6 +281,23 @@ DrawUniforms Renderer::Impl::MakeDrawUniforms(const DrawCommand& command) const 
 }
 
 void Renderer::Impl::CheckMaterial(const char* caller, const Material& material, MeshKind kind, const Mesh* mesh) const {
+    CheckMaterialValues(caller, material);
+    const MaterialShaderData& shader = ShaderOf(material);
+    const char* path_names[kMeshKindCount] = {"MATERIAL_PATH_MESH", "MATERIAL_PATH_SKINNED", "MATERIAL_PATH_INSTANCED"};
+    const std::uint32_t path_bits[kMeshKindCount] = {kShaderPathMesh, kShaderPathSkinned, kShaderPathInstanced};
+    if ((shader.package.paths & path_bits[kind]) == 0) {
+        FatalError((std::string(caller) + ": material shader '" + shader.package.name + "' was not built for this draw path (" +
+                    path_names[kind] + " in its MATERIAL_PATHS)")
+                       .c_str());
+    }
+    if (mesh != nullptr && (shader.package.flags & kShaderVertexExtra) != 0 && mesh->extra_buffer == nullptr) {
+        FatalError((std::string(caller) + ": material shader '" + shader.package.name +
+                    "' reads the extra vertex stream (MATERIAL_VERTEX_EXTRA), and this mesh was made without one")
+                       .c_str());
+    }
+}
+
+void Renderer::Impl::CheckMaterialValues(const char* caller, const Material& material) const {
     if (material.shader.id >= material_shaders.size() || !material_shaders[material.shader.id].alive) {
         FatalError((std::string(caller) + ": invalid or destroyed material shader").c_str());
     }
@@ -267,19 +317,6 @@ void Renderer::Impl::CheckMaterial(const char* caller, const Material& material,
         for (const TextureHandle texture : material.shader_values->vertex_textures) {
             check_texture(texture);
         }
-    }
-    const MaterialShaderData& shader = ShaderOf(material);
-    const char* path_names[kMeshKindCount] = {"MATERIAL_PATH_MESH", "MATERIAL_PATH_SKINNED", "MATERIAL_PATH_INSTANCED"};
-    const std::uint32_t path_bits[kMeshKindCount] = {kShaderPathMesh, kShaderPathSkinned, kShaderPathInstanced};
-    if ((shader.package.paths & path_bits[kind]) == 0) {
-        FatalError((std::string(caller) + ": material shader '" + shader.package.name + "' was not built for this draw path (" +
-                    path_names[kind] + " in its MATERIAL_PATHS)")
-                       .c_str());
-    }
-    if (mesh != nullptr && (shader.package.flags & kShaderVertexExtra) != 0 && mesh->extra_buffer == nullptr) {
-        FatalError((std::string(caller) + ": material shader '" + shader.package.name +
-                    "' reads the extra vertex stream (MATERIAL_VERTEX_EXTRA), and this mesh was made without one")
-                       .c_str());
     }
 }
 

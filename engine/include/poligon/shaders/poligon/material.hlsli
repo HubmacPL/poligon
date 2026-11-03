@@ -15,13 +15,14 @@
 // functions it defines), MATERIAL_HAS_PARAMETERS, MATERIAL_HAS_DRAW_DATA, MATERIAL_HAS_VARYINGS,
 // MATERIAL_HAS_CUSTOM (the structs it defines, before this file), MATERIAL_BLEND (always
 // blended), MATERIAL_BLEND_OPTIONAL (solid, cut out or blended, as the Material says when drawn),
-// MATERIAL_READS_SCENE, MATERIAL_VERTEX_EXTRA, MATERIAL_OWN_FOG.
+// MATERIAL_READS_SCENE, MATERIAL_VERTEX_EXTRA, MATERIAL_OWN_FOG, MATERIAL_HAS_WATER (defines Water, for
+// the water path: poligon/water.hlsli). The terrain path's ground is in poligon/terrain.hlsli.
 // Part of the engine's public HLSL library.
 #ifndef POLIGON_MATERIAL_HLSLI
 #define POLIGON_MATERIAL_HLSLI
 
 #define POLIGON_SHADER_CONTRACT_VERSION_MAJOR 1
-#define POLIGON_SHADER_CONTRACT_VERSION_MINOR 0
+#define POLIGON_SHADER_CONTRACT_VERSION_MINOR 1
 
 #define MATERIAL_PATH_MESH 1
 #define MATERIAL_PATH_SKINNED 2
@@ -129,6 +130,7 @@ MaterialSurface DefaultSurface(SurfaceInput input) {
     surface.direct_occlusion = 1.0;
     surface.emission = float3(0.0, 0.0, 0.0);
     surface.translucent = false;
+    surface.normal_variance = 0.0;
     surface.custom = (MaterialCustom)0;
     return surface;
 }
@@ -149,5 +151,8 @@ float3 ApplyNormalMap(SurfaceInput input, float3 normal, float2 encoded, float2 
     }
     return derived;
 }
+
+#include "poligon/terrain.hlsli"
+#include "poligon/water.hlsli"
 
 #endif  // POLIGON_MATERIAL_HLSLI

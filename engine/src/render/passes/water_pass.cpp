@@ -1,5 +1,8 @@
 // Pass 4b: water surfaces over the finished scene.
 
+#include <cstddef>
+#include <cstring>
+
 #include "../renderer/renderer_internal.h"
 
 namespace poligon {
@@ -47,7 +50,6 @@ void Renderer::Impl::RenderWaterPass(FrameContext& frame) {
         if (pass == nullptr) {
             FatalSdlError("cannot begin water pass");
         }
-        SDL_BindGPUGraphicsPipeline(pass, impl.water_pipeline);
         VertexFrameUniforms vertex_frame_uniforms;
         vertex_frame_uniforms.view_projection = view_projection;
         vertex_frame_uniforms.wind = impl.WindUniform();
@@ -55,35 +57,63 @@ void Renderer::Impl::RenderWaterPass(FrameContext& frame) {
         SDL_PushGPUVertexUniformData(commands, 0, &vertex_frame_uniforms, sizeof(vertex_frame_uniforms));
         SDL_PushGPUFragmentUniformData(commands, 0, &frame_uniforms, sizeof(frame_uniforms));
         impl.PushLightUniforms(commands, pass, width, height);
-        SDL_GPUTextureSamplerBinding bindings[10]{};
-        bindings[0].texture = impl.water_scene_copy;
-        bindings[0].sampler = impl.linear_clamp_sampler;
-        bindings[1].texture = impl.water_depth_copy;
-        bindings[1].sampler = impl.clamp_sampler;
-        bindings[2].texture = impl.shadow_atlas;
-        bindings[2].sampler = impl.shadow_sampler;
-        bindings[3].texture = white;
-        bindings[3].sampler = impl.clamp_sampler;
-        impl.AddLightingBindings(&bindings[4]);
-        // The sky as drawn, with its brightness on screen (Environment::sky_brightness).
-        bindings[8].texture = frame.sky.luminance;
-        bindings[8].sampler = impl.clamp_sampler;
-        bindings[9].texture = impl.sky_mirror;
-        bindings[9].sampler = impl.cube_sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 10);
         const glm::mat4 inverse_view_projection = glm::inverse(view_projection);
+        SDL_GPUGraphicsPipeline* bound_pipeline = nullptr;
         for (const WaterCommand& command : impl.water_commands) {
             const Mesh& mesh = impl.meshes[command.mesh_id - 1];
             if (IsBoxOutside(view_projection * command.transform, mesh.bounds_min, mesh.bounds_max, true)) {
                 continue;
             }
+            const WaterMaterial& look = command.material;
+            const Material& shading = look.shader_material;
+            const MaterialShaderData& shader = impl.WaterShaderOf(look);
+            const bool own_values = shading.shader.id != 0 && shading.shader_values != nullptr;
+            if (shader.water != bound_pipeline) {
+                SDL_BindGPUGraphicsPipeline(pass, shader.water);
+                bound_pipeline = shader.water;
+            }
+
+            // The vertex shader's: the material's four textures and the trample map.
+            SDL_GPUTextureSamplerBinding vertex_bindings[5]{};
+            for (int i = 0; i < kMaxMaterialVertexTextures; ++i) {
+                vertex_bindings[i].texture = impl.GetTexture(own_values ? shading.shader_values->vertex_textures[i] : TextureHandle{},
+                                                             impl.white_texture);
+                vertex_bindings[i].sampler = impl.texture_sampler;
+            }
+            vertex_bindings[4].texture = impl.no_trample_texture;
+            vertex_bindings[4].sampler = impl.linear_clamp_sampler;
+            SDL_BindGPUVertexSamplers(pass, 0, vertex_bindings, 5);
             ObjectUniforms object_uniforms;
             object_uniforms.model = command.transform;
-            object_uniforms.color = glm::vec4(1.0f);
+            object_uniforms.color = ToVec4(shading.color);
             object_uniforms.uv_scale = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
+            object_uniforms.previous_model = command.transform;
+            object_uniforms.normal_matrix = glm::mat4(glm::transpose(glm::inverse(glm::mat3(command.transform))));
+            object_uniforms.noise_shift = glm::vec4(command.noise_shift, 0.0f);
             SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-            const WaterMaterial& look = command.material;
-            WaterUniforms water_uniforms;
+
+            // The material's values (none for the engine's own), then the draw's: the water's
+            // look before the material's draw data in the fragment stage.
+            std::uint8_t uniforms[16 + kMaterialParameterBytes] = {};
+            const glm::vec4 engine(0.0f, 0.0f, 0.0f, impl.temporal_noise_offset);
+            std::memcpy(uniforms, &engine, sizeof(engine));
+            const std::uint32_t parameter_size = shader.package.parameters.size;
+            if (own_values) {
+                std::memcpy(uniforms + 16, shading.shader_values->parameters.data(), parameter_size);
+            }
+            SDL_PushGPUVertexUniformData(commands, 2, uniforms, 16 + parameter_size);
+            SDL_PushGPUFragmentUniformData(commands, 1, uniforms, 16 + parameter_size);
+            const std::uint32_t draw_size = shader.package.draw_data.size;
+            DrawUniforms vertex_draw;
+            WaterDrawUniforms fragment_draw;
+            if (draw_size > 0 && own_values) {
+                std::memcpy(vertex_draw.data, shading.shader_values->draw_data.data(), draw_size);
+                std::memcpy(vertex_draw.data + draw_size, shading.shader_values->draw_data.data(), draw_size);
+                std::memcpy(fragment_draw.data, shading.shader_values->draw_data.data(), draw_size);
+            }
+            SDL_PushGPUVertexUniformData(commands, 3, &vertex_draw, 32 + 2 * draw_size);
+
+            WaterUniforms& water_uniforms = fragment_draw.water;
             water_uniforms.view_projection = view_projection;
             water_uniforms.inverse_view_projection = inverse_view_projection;
             water_uniforms.absorption = glm::vec4(look.absorption, look.scattering);
@@ -100,10 +130,37 @@ void Renderer::Impl::RenderWaterPass(FrameContext& frame) {
                                                   static_cast<float>(kSkyCaptureLevels - 1), look.far_waves_as_roughness ? 1.0f : 0.0f);
             water_uniforms.screen = glm::vec4(width, height, static_cast<float>(glm::clamp(environment.water_reflection_steps, 0, 128)),
                                               environment.water_reflection_distance);
-            SDL_PushGPUFragmentUniformData(commands, 1, &water_uniforms, sizeof(water_uniforms));
-            SDL_GPUBufferBinding vertex_binding{};
-            vertex_binding.buffer = mesh.vertex_buffer;
-            SDL_BindGPUVertexBuffers(pass, 0, &vertex_binding, 1);
+            SDL_PushGPUFragmentUniformData(commands, 2, &fragment_draw,
+                                           static_cast<Uint32>(offsetof(WaterDrawUniforms, data) + draw_size));
+
+            // The material's six textures, the water's (water_bindings.hlsli) and the frame's,
+            // ambient occlusion white (the water is not in the depth it was computed from).
+            SDL_GPUTextureSamplerBinding bindings[kLitTextureSlots]{};
+            for (int i = 0; i < kLitTextureSlots; ++i) {
+                bindings[i].texture = white;
+                bindings[i].sampler = impl.texture_sampler;
+            }
+            if (own_values) {
+                for (int i = 0; i < kWaterPathTextures; ++i) {
+                    bindings[i].texture = impl.GetTexture(shading.shader_values->textures[i], impl.white_texture);
+                }
+            }
+            // The sky as drawn, with its brightness on screen (Environment::sky_brightness).
+            bindings[6].texture = frame.sky.luminance;
+            bindings[6].sampler = impl.clamp_sampler;
+            bindings[7].texture = impl.sky_mirror;
+            bindings[7].sampler = impl.cube_sampler;
+            impl.FillFrameTextures(false, &bindings[kMaterialTextureSlots]);
+            bindings[14].texture = impl.water_scene_copy;
+            bindings[14].sampler = impl.linear_clamp_sampler;
+            bindings[15].texture = impl.water_depth_copy;
+            bindings[15].sampler = impl.clamp_sampler;
+            SDL_BindGPUFragmentSamplers(pass, 0, bindings, kLitTextureSlots);
+
+            SDL_GPUBufferBinding vertex_bindings_buffers[2]{};
+            vertex_bindings_buffers[0].buffer = mesh.vertex_buffer;
+            vertex_bindings_buffers[1].buffer = mesh.extra_buffer;
+            SDL_BindGPUVertexBuffers(pass, 0, vertex_bindings_buffers, (shader.package.flags & kShaderVertexExtra) != 0 ? 2 : 1);
             SDL_GPUBufferBinding index_binding{};
             index_binding.buffer = mesh.index_buffer;
             SDL_BindGPUIndexBuffer(pass, &index_binding, SDL_GPU_INDEXELEMENTSIZE_32BIT);

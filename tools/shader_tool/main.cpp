@@ -101,7 +101,8 @@ constexpr std::uint32_t kMeshPaths = kShaderPathMesh | kShaderPathSkinned | kSha
 // textures, 6 frame ones (ambient occlusion last), 2 of the pass, the lights' buffer. Depth-only ones: the material's textures alone. Impostors are baked with the mesh
 // path's vertex shader.
 const VariantTemplate kVariants[] = {
-    {"vertex_mesh", ShaderStage::Vertex, "entry_vertex.hlsli", 5, 0, 0, 4, kShaderPathMesh | kShaderPathImpostor, BlendUse::Any, ""},
+    {"vertex_mesh", ShaderStage::Vertex, "entry_vertex.hlsli", 5, 0, 0, 4, kShaderPathMesh | kShaderPathImpostor | kShaderPathWater,
+     BlendUse::Any, ""},
     {"vertex_skinned", ShaderStage::Vertex, "entry_vertex.hlsli", 5, 0, 1, 4, kShaderPathSkinned, BlendUse::Any, ""},
     {"vertex_instanced", ShaderStage::Vertex, "entry_vertex.hlsli", 5, 0, 1, 4, kShaderPathInstanced, BlendUse::Any, ""},
     {"fragment_shadow", ShaderStage::Fragment, "entry_depth_only.hlsli", 8, 0, 0, 4, kMeshPaths, BlendUse::Opaque, ""},
@@ -114,7 +115,31 @@ const VariantTemplate kVariants[] = {
     {"fragment_impostor", ShaderStage::Fragment, "entry_impostor.hlsli", 16, 0, 1, 4, kShaderPathImpostor, BlendUse::Opaque, ""},
     {"fragment_impostor_after_depth", ShaderStage::Fragment, "entry_impostor.hlsli", 16, 0, 1, 4, kShaderPathImpostor,
      BlendUse::Opaque, ""},
+    // The terrain path: the heights in vertex slot 5 and the patches after them; every fragment
+    // variant has the lit layout, the terrain's textures in slots 5 to 7, 14 and 15 and its
+    // layers' buffer after the lights' (poligon_internal/terrain_bindings.hlsli).
+    {"vertex_terrain", ShaderStage::Vertex, "entry_vertex_terrain.hlsli", 6, 0, 1, 4, kShaderPathTerrain, BlendUse::Opaque,
+     "#define POLIGON_PATH_TERRAIN 1\n"},
+    {"fragment_shadow_terrain", ShaderStage::Fragment, "entry_depth_only.hlsli", 16, 0, 2, 4, kShaderPathTerrain, BlendUse::Opaque,
+     "#define POLIGON_PATH_TERRAIN 1\n#define POLIGON_VARIANT_FRAGMENT_SHADOW 1\n"},
+    {"fragment_depth_terrain", ShaderStage::Fragment, "entry_depth_only.hlsli", 16, 0, 2, 4, kShaderPathTerrain, BlendUse::Opaque,
+     "#define POLIGON_PATH_TERRAIN 1\n#define POLIGON_VARIANT_FRAGMENT_DEPTH 1\n"},
+    {"fragment_scene_terrain", ShaderStage::Fragment, "entry_lit.hlsli", 16, 0, 2, 4, kShaderPathTerrain, BlendUse::Opaque,
+     "#define POLIGON_PATH_TERRAIN 1\n#define POLIGON_VARIANT_FRAGMENT_SCENE 1\n"},
+    {"fragment_scene_after_depth_terrain", ShaderStage::Fragment, "entry_lit.hlsli", 16, 0, 2, 4, kShaderPathTerrain,
+     BlendUse::Opaque, "#define POLIGON_PATH_TERRAIN 1\n#define POLIGON_VARIANT_FRAGMENT_SCENE_AFTER_DEPTH 1\n"},
+    // The water path: the mesh path's vertex shader, one fragment variant drawn after the scene
+    // with the lit layout and the water's textures in slots 6, 7, 14 and 15
+    // (poligon_internal/water_bindings.hlsli).
+    {"fragment_water", ShaderStage::Fragment, "entry_water.hlsli", 16, 0, 1, 4, kShaderPathWater, BlendUse::Opaque,
+     "#define POLIGON_PATH_WATER 1\n"},
 };
+
+// A material on the terrain path has five fragment textures of its own: the terrain's take
+// slots 5 to 7 (docs/en/shaders.md, Bindings).
+constexpr std::uint8_t kMaxTerrainPathTextures = 5;
+// On the water path six: the water's take slots 6 and 7.
+constexpr std::uint8_t kMaxWaterPathTextures = 6;
 
 std::string Upper(std::string text) {
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
@@ -451,7 +476,7 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         {"MATERIAL_HAS_AMBIENT", kShaderHasAmbient}, {"MATERIAL_BLEND", kShaderBlend},
         {"MATERIAL_READS_SCENE", kShaderReadsScene}, {"MATERIAL_VERTEX_EXTRA", kShaderVertexExtra},
         {"MATERIAL_OWN_FOG", kShaderOwnFog}, {"MATERIAL_HAS_SURFACE", kShaderHasSurface},
-        {"MATERIAL_BLEND_OPTIONAL", kShaderBlendOptional}};
+        {"MATERIAL_BLEND_OPTIONAL", kShaderBlendOptional}, {"MATERIAL_HAS_WATER", kShaderHasWater}};
     for (const auto& [switch_name, bit] : switches) {
         probe += std::string("#ifdef ") + switch_name + "\n    flags |= " + std::to_string(bit) + "u;\n#endif\n";
     }
@@ -518,6 +543,30 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
     if ((package.flags & kShaderReadsScene) != 0 && (package.flags & kShaderBlend) == 0) {
         return Fail(source.generic_string() + ": MATERIAL_READS_SCENE is for blended materials (MATERIAL_BLEND)");
     }
+    if ((package.paths & kShaderPathTerrain) != 0) {
+        if ((package.flags & kShaderBlend) != 0) {
+            return Fail(source.generic_string() + ": MATERIAL_PATH_TERRAIN cannot be blended (MATERIAL_BLEND): the ground is solid");
+        }
+        if (fragment_slot > kMaxTerrainPathTextures) {
+            return Fail(source.generic_string() + ": the material declares " + std::to_string(fragment_slot) +
+                        " textures; with MATERIAL_PATH_TERRAIN at most " + std::to_string(kMaxTerrainPathTextures) +
+                        " are allowed (the terrain's own take slots 5 to 7)");
+        }
+    }
+    if ((package.paths & kShaderPathWater) != 0) {
+        if ((package.flags & kShaderBlend) != 0) {
+            return Fail(source.generic_string() + ": MATERIAL_PATH_WATER cannot be blended (MATERIAL_BLEND): water is drawn over "
+                                                  "the scene by its own pass");
+        }
+        if (fragment_slot > kMaxWaterPathTextures) {
+            return Fail(source.generic_string() + ": the material declares " + std::to_string(fragment_slot) +
+                        " textures; with MATERIAL_PATH_WATER at most " + std::to_string(kMaxWaterPathTextures) +
+                        " are allowed (the water's own take slots 6 and 7)");
+        }
+    }
+    if ((package.flags & kShaderHasWater) != 0 && (package.paths & kShaderPathWater) == 0) {
+        return Fail(source.generic_string() + ": MATERIAL_HAS_WATER without MATERIAL_PATH_WATER in MATERIAL_PATHS");
+    }
 
     // --- 3: the variants ---
     std::string slots;
@@ -539,6 +588,7 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         std::string text = "// Generated by poligon_shader_tool for " + options.name + ": variant " + variant_name + ".\n";
         text += "#define POLIGON_VARIANT_" + Upper(variant_name) + " 1\n";
         text += entry.stage == ShaderStage::Vertex ? "#define POLIGON_STAGE_VERTEX 1\n" : "#define POLIGON_STAGE_FRAGMENT 1\n";
+        text += entry.defines;
         text += slots;
         text += "#include \"" + HlslPath(source) + "\"\n";
         text += std::string("#include \"") + entry.entry + "\"\n";

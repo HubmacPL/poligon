@@ -1,5 +1,5 @@
-// Lighting shared by every fragment shader that draws a lit surface (mesh.frag.hlsl,
-// terrain.frag.hlsl, impostor.frag.hlsl, water.frag.hlsl): the frame's uniforms, the sun with
+// Lighting shared by the engine's fragment shaders that draw a lit surface outside the material
+// shaders (decals, ground strips, particles, the fog and the sky passes): the frame's uniforms, the sun with
 // its shadows and the shadows of clouds, ambient light from the sky (darkened where hills
 // and tree crowns hide it) and the ground, light shining through thin leaves, a faint
 // reflection of the sky, fog and the haze of distance (aerial perspective).

@@ -1,5 +1,8 @@
 // Drawing recorded meshes, instance batches, terrain and impostors inside a pass; culling instances.
 
+#include <cstddef>
+#include <cstring>
+
 #include "renderer_internal.h"
 
 namespace poligon {
@@ -173,95 +176,130 @@ void Renderer::Impl::DrawInstanceBatches(SDL_GPUCommandBuffer* commands, SDL_GPU
 void Renderer::Impl::DrawTerrainBatch(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, MeshPass mesh_pass, int list, bool ao_on,
                       const InstanceBatch& batch, SDL_GPUGraphicsPipeline*& bound_pipeline) {
     const TerrainData& terrain = terrains[batch.terrain_id - 1];
-    SDL_GPUGraphicsPipeline* pipeline = terrain_pipelines[mesh_pass];
+    const TerrainMaterial& look = terrain_materials[batch.terrain_material];
+    const Material& shading = look.shader_material;
+    const MaterialShaderData& shader = TerrainShaderOf(look);
+    SDL_GPUGraphicsPipeline* pipeline = shader.terrain[mesh_pass];
+    if (pipeline == nullptr) {
+        return;  // the blend pass
+    }
     if (pipeline != bound_pipeline) {
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
         bound_pipeline = pipeline;
-        SDL_BindGPUVertexStorageBuffers(pass, 0, &instance_buffer, 1);
     }
-    // The vertex shader reads exact points, the fragment shader blends between them.
-    SDL_GPUTextureSamplerBinding height_binding{};
-    height_binding.texture = terrain.height_texture;
-    height_binding.sampler = clamp_sampler;
-    SDL_BindGPUVertexSamplers(pass, 0, &height_binding, 1);
+    SDL_BindGPUVertexStorageBuffers(pass, 0, &instance_buffer, 1);
 
+    // The vertex shader's textures: the material's four, the trample map, the heights (read
+    // point by point; the fragment shader blends between them).
+    SDL_GPUTextureSamplerBinding vertex_bindings[6]{};
+    for (int i = 0; i < kMaxMaterialVertexTextures; ++i) {
+        vertex_bindings[i].texture =
+            GetTexture(shading.shader.id != 0 && shading.shader_values != nullptr ? shading.shader_values->vertex_textures[i] : TextureHandle{},
+                       white_texture);
+        vertex_bindings[i].sampler = texture_sampler;
+    }
+    vertex_bindings[4].texture = no_trample_texture;
+    vertex_bindings[4].sampler = linear_clamp_sampler;
+    vertex_bindings[5].texture = terrain.height_texture;
+    vertex_bindings[5].sampler = clamp_sampler;
+    SDL_BindGPUVertexSamplers(pass, 0, vertex_bindings, 6);
+
+    // The terrain's values ride in the model's place (vertex_resources.hlsli).
     ObjectUniforms object_uniforms;
-    object_uniforms.model = glm::mat4(1.0f);
-    object_uniforms.color = glm::vec4(1.0f);
-    object_uniforms.uv_scale = glm::vec4(1.0f, 1.0f, static_cast<float>(batch.list_first[list]), 0.0f);
-    SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-    TerrainVertexUniforms vertex_uniforms;
+    object_uniforms.model = glm::mat4(0.0f);
     // Where each page lies comes with each patch (DrawTerrain); these are shared by all pages.
-    vertex_uniforms.map = glm::vec4(0.0f, 0.0f, terrain.spacing, mesh_pass == kShadowPass ? 0.0f : 1.0f);
-    vertex_uniforms.map_heights = glm::vec4(0.0f, 0.0f, static_cast<float>(terrain.width - 1), static_cast<float>(terrain.depth - 1));
-    SDL_PushGPUVertexUniformData(commands, 2, &vertex_uniforms, sizeof(vertex_uniforms));
+    object_uniforms.model[0] = glm::vec4(0.0f, 0.0f, terrain.spacing, mesh_pass == kShadowPass ? 0.0f : 1.0f);
+    object_uniforms.model[1] =
+        glm::vec4(0.0f, 0.0f, static_cast<float>(terrain.width - 1), static_cast<float>(terrain.depth - 1));
+    object_uniforms.color = ToVec4(shading.color);
+    object_uniforms.uv_scale = glm::vec4(1.0f, 1.0f, static_cast<float>(batch.list_first[list]), 0.0f);
+    object_uniforms.noise_shift = glm::vec4(batch.noise_shift, 0.0f);
+    SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
 
-    if (IsScenePass(mesh_pass)) {
-        const TerrainMaterial& look = terrain_materials[batch.terrain_material];
-        TerrainMaterialUniforms material_uniforms;
-        material_uniforms.map = vertex_uniforms.map;
-        // x: 1 = each page has its own weights (read the page's layer), 0 = one weight image for
-        // all; y: 1 = the weights are layer indices and their weights (TerrainMaterial::layer_indices).
-        const bool layer_indices = terrain.paged_weights && terrain.page_ground_set ? terrain.page_indices : look.layer_indices.id != 0;
-        material_uniforms.map_heights = glm::vec4(terrain.paged_weights ? 1.0f : 0.0f, layer_indices ? 1.0f : 0.0f,
-                                                  1.0f / static_cast<float>(terrain.width), 1.0f / static_cast<float>(terrain.depth));
-        const bool textured = look.colors.id != 0 && look.layer_count > 0;
-        material_uniforms.steep = glm::vec4(std::cos(glm::radians(look.steep_start_degrees)),
-                                            std::cos(glm::radians(look.steep_end_degrees)),
-                                            textured ? static_cast<float>(look.layer_count) : 1.0f, textured ? 1.0f : 0.0f);
-        material_uniforms.steep_color = glm::vec4(look.steep_color.r, look.steep_color.g, look.steep_color.b, look.roughness);
-        material_uniforms.layers =
-            glm::vec4(static_cast<float>(batch.terrain_layer_first), glm::max(look.far_tile_scale, 0.01f), 0.0f, 0.0f);
-        // The mottling of steep ground is fixed to the land: to a terrain of one map's first
-        // point, or for a paged terrain (whose pages come and go) to the 4096 m grid.
-        const glm::dvec3 noise_anchor = terrain.paged
-                                            ? glm::round(origin / 4096.0) * 4096.0
-                                            : terrain.pages.front().origin;
-        material_uniforms.noise_shift =
-            glm::vec4(glm::vec2(glm::dvec2(origin.x, origin.z) - glm::dvec2(noise_anchor.x, noise_anchor.z)), 0.0f, 0.0f);
-        // Height map point -> weight image coordinates: the corner pixels' centers lie on
-        // the map's (or page's) first and last points.
-        const glm::vec2 weight_size =
-            terrain.paged_weights ? glm::vec2(static_cast<float>(terrain.weight_points))
-                                  : layer_indices ? texture_sizes[look.layer_indices.id - 1]
-                                  : (look.weights[0].id != 0 ? texture_sizes[look.weights[0].id - 1] : glm::vec2(1.0f));
-        // A page's weights leave out its rim of border points.
-        const float border = static_cast<float>(terrain.border_points);
-        const glm::vec2 weight_scale((weight_size.x - 1.0f) / (weight_size.x * (static_cast<float>(terrain.width - 1) - 2.0f * border)),
-                                     (weight_size.y - 1.0f) / (weight_size.y * (static_cast<float>(terrain.depth - 1) - 2.0f * border)));
-        material_uniforms.weight_map = glm::vec4(weight_scale, 0.5f / weight_size.x - border * weight_scale.x,
-                                                 0.5f / weight_size.y - border * weight_scale.y);
-        SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
-
-        SDL_GPUTextureSamplerBinding bindings[11]{};
-        bindings[0].texture = terrain.height_texture;
-        bindings[0].sampler = linear_clamp_sampler;
-        bindings[1].texture = GetTexture(textured ? look.colors : white_array_texture, white_array_texture);
-        bindings[1].sampler = texture_sampler;
-        bindings[2].texture = GetTexture(textured && look.normals.id != 0 ? look.normals : flat_normal_array_texture,
-                                         flat_normal_array_texture);
-        bindings[2].sampler = texture_sampler;
-        bindings[3].texture = terrain.low_weights != nullptr ? terrain.low_weights : GetTexture(first_layer_weights_array, first_layer_weights_array);
-        bindings[3].sampler = linear_clamp_sampler;
-        bindings[4].texture = terrain.high_weights != nullptr ? terrain.high_weights : GetTexture(no_weights_array, no_weights_array);
-        bindings[4].sampler = linear_clamp_sampler;
-        bindings[5].texture = shadow_atlas;
-        bindings[5].sampler = shadow_sampler;
-        bindings[6].texture = ao_on ? ao_target : textures[white_texture.id - 1];
-        bindings[6].sampler = clamp_sampler;
-        AddLightingBindings(&bindings[7]);
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 11);
-        // After the lights' buffer (storage buffer 0, bound with the pass).
-        SDL_BindGPUFragmentStorageBuffers(pass, 1, &terrain_layer_buffer.buffer, 1);
-    } else {
-        // The depth-only passes use the leaf-cutting shader with nothing to cut.
-        MaterialUniforms material_uniforms{};
-        SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
-        SDL_GPUTextureSamplerBinding binding{};
-        binding.texture = textures[white_texture.id - 1];
-        binding.sampler = texture_sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+    // The material's values (none for the engine's own), then the draw's: the terrain's look
+    // before the material's draw data in the fragment stage.
+    std::uint8_t uniforms[16 + kMaterialParameterBytes] = {};
+    const glm::vec4 engine(0.0f, 0.0f, 0.0f, temporal_noise_offset);
+    std::memcpy(uniforms, &engine, sizeof(engine));
+    const std::uint32_t parameter_size = shader.package.parameters.size;
+    if (shading.shader.id != 0 && shading.shader_values != nullptr) {
+        std::memcpy(uniforms + 16, shading.shader_values->parameters.data(), parameter_size);
     }
+    SDL_PushGPUVertexUniformData(commands, 2, uniforms, 16 + parameter_size);
+    SDL_PushGPUFragmentUniformData(commands, 1, uniforms, 16 + parameter_size);
+    const std::uint32_t draw_size = shader.package.draw_data.size;
+    DrawUniforms vertex_draw;
+    TerrainDrawUniforms fragment_draw;
+    if (draw_size > 0 && shading.shader_values != nullptr) {
+        std::memcpy(vertex_draw.data, shading.shader_values->draw_data.data(), draw_size);
+        std::memcpy(vertex_draw.data + draw_size, shading.shader_values->draw_data.data(), draw_size);
+        std::memcpy(fragment_draw.data, shading.shader_values->draw_data.data(), draw_size);
+    }
+    SDL_PushGPUVertexUniformData(commands, 3, &vertex_draw, 32 + 2 * draw_size);
+
+    TerrainMaterialUniforms& material_uniforms = fragment_draw.terrain;
+    material_uniforms.map = object_uniforms.model[0];
+    // x: 1 = each page has its own weights (read the page's layer), 0 = one weight image for
+    // all; y: 1 = the weights are layer indices and their weights (TerrainMaterial::layer_indices).
+    const bool layer_indices = terrain.paged_weights && terrain.page_ground_set ? terrain.page_indices : look.layer_indices.id != 0;
+    material_uniforms.map_heights = glm::vec4(terrain.paged_weights ? 1.0f : 0.0f, layer_indices ? 1.0f : 0.0f,
+                                              1.0f / static_cast<float>(terrain.width), 1.0f / static_cast<float>(terrain.depth));
+    const bool textured = look.colors.id != 0 && look.layer_count > 0;
+    material_uniforms.steep = glm::vec4(std::cos(glm::radians(look.steep_start_degrees)),
+                                        std::cos(glm::radians(look.steep_end_degrees)),
+                                        textured ? static_cast<float>(look.layer_count) : 1.0f, textured ? 1.0f : 0.0f);
+    material_uniforms.steep_color = glm::vec4(look.steep_color.r, look.steep_color.g, look.steep_color.b, look.roughness);
+    material_uniforms.layers =
+        glm::vec4(static_cast<float>(batch.terrain_layer_first), glm::max(look.far_tile_scale, 0.01f), 0.0f, 0.0f);
+    // The mottling of steep ground is fixed to the land: to a terrain of one map's first
+    // point, or for a paged terrain (whose pages come and go) to the 4096 m grid.
+    const glm::dvec3 noise_anchor = terrain.paged
+                                        ? glm::round(origin / 4096.0) * 4096.0
+                                        : terrain.pages.front().origin;
+    material_uniforms.noise_shift =
+        glm::vec4(glm::vec2(glm::dvec2(origin.x, origin.z) - glm::dvec2(noise_anchor.x, noise_anchor.z)), 0.0f, 0.0f);
+    // Height map point -> weight image coordinates: the corner pixels' centers lie on
+    // the map's (or page's) first and last points.
+    const glm::vec2 weight_size =
+        terrain.paged_weights ? glm::vec2(static_cast<float>(terrain.weight_points))
+                              : layer_indices ? texture_sizes[look.layer_indices.id - 1]
+                              : (look.weights[0].id != 0 ? texture_sizes[look.weights[0].id - 1] : glm::vec2(1.0f));
+    // A page's weights leave out its rim of border points.
+    const float border = static_cast<float>(terrain.border_points);
+    const glm::vec2 weight_scale((weight_size.x - 1.0f) / (weight_size.x * (static_cast<float>(terrain.width - 1) - 2.0f * border)),
+                                 (weight_size.y - 1.0f) / (weight_size.y * (static_cast<float>(terrain.depth - 1) - 2.0f * border)));
+    material_uniforms.weight_map = glm::vec4(weight_scale, 0.5f / weight_size.x - border * weight_scale.x,
+                                             0.5f / weight_size.y - border * weight_scale.y);
+    SDL_PushGPUFragmentUniformData(commands, 2, &fragment_draw,
+                                   static_cast<Uint32>(offsetof(TerrainDrawUniforms, data) + draw_size));
+
+    // The material's five textures, the terrain's (terrain_bindings.hlsli) and the frame's.
+    SDL_GPUTextureSamplerBinding bindings[kLitTextureSlots]{};
+    for (int i = 0; i < kLitTextureSlots; ++i) {
+        bindings[i].texture = textures[white_texture.id - 1];
+        bindings[i].sampler = texture_sampler;
+    }
+    if (shading.shader.id != 0 && shading.shader_values != nullptr) {
+        for (int i = 0; i < kTerrainPathTextures; ++i) {
+            bindings[i].texture = GetTexture(shading.shader_values->textures[i], white_texture);
+        }
+    }
+    bindings[5].texture = terrain.height_texture;
+    bindings[5].sampler = linear_clamp_sampler;
+    bindings[6].texture = GetTexture(textured ? look.colors : white_array_texture, white_array_texture);
+    bindings[7].texture = GetTexture(textured && look.normals.id != 0 ? look.normals : flat_normal_array_texture,
+                                     flat_normal_array_texture);
+    if (IsScenePass(mesh_pass)) {
+        FillFrameTextures(ao_on, &bindings[kMaterialTextureSlots]);
+    }
+    bindings[14].texture = terrain.low_weights != nullptr ? terrain.low_weights : GetTexture(first_layer_weights_array, first_layer_weights_array);
+    bindings[14].sampler = linear_clamp_sampler;
+    bindings[15].texture = terrain.high_weights != nullptr ? terrain.high_weights : GetTexture(no_weights_array, no_weights_array);
+    bindings[15].sampler = linear_clamp_sampler;
+    SDL_BindGPUFragmentSamplers(pass, 0, bindings, kLitTextureSlots);
+    // After the lights' buffer (bound with the scene pass; here too for the passes that write depth).
+    SDL_GPUBuffer* storage[2] = {lights.buffer.buffer, terrain_layer_buffer.buffer};
+    SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 2);
 
     const Mesh& mesh = meshes[batch.mesh_id - 1];
     SDL_GPUBufferBinding vertex_binding{};

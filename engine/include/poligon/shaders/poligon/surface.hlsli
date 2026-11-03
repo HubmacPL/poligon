@@ -29,6 +29,10 @@ struct MaterialSurface {
     float direct_occlusion;  // what multiplies direct light (sun, point and spot lights): 1 = nothing
     float3 emission;         // light the surface gives off itself, added after lighting
     bool translucent;        // thin leaves: sunlight shines through to the far side
+    // The variance per axis of the slopes of relief too fine for a pixel to show (waves
+    // smaller than a pixel): it blurs reflections like roughness. 0 for most surfaces; the
+    // water path reads it (WaterSurface, contract 1.1).
+    float normal_variance;
     MaterialCustom custom;
 };
 

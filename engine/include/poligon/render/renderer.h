@@ -474,127 +474,6 @@ struct RenderTargetHandle {
     std::uint32_t id = 0;
 };
 
-// Identifies a terrain created by Renderer. An id of 0 is never a valid terrain.
-struct TerrainHandle {
-    std::uint32_t id = 0;
-};
-
-// Most ground textures a terrain can mix (TerrainMaterial::layer_count): a layer index is a byte.
-constexpr int kMaxTerrainLayers = 256;
-// Of those, how many the weight images can cover (TerrainMaterial::weights: layers 0 to 7).
-constexpr int kMaxTerrainWeightLayers = 8;
-
-// How a terrain looks: up to 256 ground textures (layers), each covering the land where the
-// material's maps say, and a plain color on slopes too steep for anything to grow.
-//
-// The layers' textures are two texture arrays of equal-sized images
-// (Renderer::CreateTextureArray): image i of `colors` and of `normals` is layer i. Which layer
-// lies where comes in one of two ways, both stretched over the whole height map (the first
-// corner pixel on its first point, the last on its last):
-//
-// - Weights (the default): `weights` are two images (is_color = false) whose red, green, blue
-//   and alpha hold the weights of layers 0 to 3 (first image) and 4 to 7 (second). Blended
-//   smoothly between pixels. MakeTerrainLayerWeights (poligon/world/terrain.h) makes them
-//   from the generator's maps and rules. Choose it for up to eight layers.
-// - Layer indices: `layer_indices` and `layer_weights` are two images (is_color = false) of the
-//   same size; at each pixel the four channels of `layer_indices` are the numbers of four
-//   layers (bytes 0 to 255), and the same channels of `layer_weights` how much of each shows
-//   (scaled in the shader to add up to 1; a channel of weight 0 adds nothing, whatever its
-//   number). Choose it for more than eight layers, or for maps
-//   made elsewhere that store ground as "material number per point". Neighboring pixels may
-//   name other layers, or the same ones in other channels: the four pixels around a spot
-//   are merged by layer and the four strongest layers drawn, so borders stay smooth. Used
-//   whenever `layer_indices` is set; `weights` are then ignored.
-//
-// Where layers meet, the brighter (higher) texture wins over a short distance, as stones poke
-// out of sand. A streamed terrain (Renderer::CreateTerrainPages) takes the same two kinds of
-// maps per page (Renderer::SetTerrainPage) instead of from the material.
-//
-// Without weights or indices layer 0 covers everything; without textures the ground is white.
-struct TerrainMaterial {
-    TerrainMaterial() { std::fill(std::begin(tile_sizes), std::end(tile_sizes), 3.0f); }
-
-    TextureHandle colors;
-    TextureHandle normals;  // created with TextureOptions::is_color = false
-    int layer_count = 0;
-    // Meters after which each layer's texture repeats (3 for every layer by default).
-    float tile_sizes[kMaxTerrainLayers];
-    // Each texture is also read this many times larger, which takes over with distance and
-    // hides the repetition of the near reading.
-    float far_tile_scale = 7.0f;
-    TextureHandle weights[2];
-    // The layer index mode (see above): both set, or neither.
-    TextureHandle layer_indices;
-    TextureHandle layer_weights;
-    // Bare ground on steep slopes, in the weight mode only: in the layer index mode the maps
-    // say what lies on steep ground too, and this color is not laid over it.
-    Color steep_color{0.42f, 0.34f, 0.22f, 1.0f};
-    // The steep color starts to show at the first slope and is all there is at the second;
-    // a start of 90 turns it off (when a rock layer covers steep ground instead).
-    float steep_start_degrees = 30.0f;
-    float steep_end_degrees = 42.0f;
-    float roughness = 0.95f;
-};
-
-// The ground layers of one patch of a streamed terrain (Renderer::SetTerrainPage,
-// Terrain::SetPatch), over the patch's weight points: either two weight images
-// (TerrainMaterial::weights' layout) or layer indices with their weights
-// (TerrainMaterial::layer_indices' layout). Leave the pointers of the other way nullptr; all
-// four nullptr: the page keeps no ground of its own.
-struct TerrainPatchGround {
-    const Image* low_weights = nullptr;   // layers 0 to 3
-    const Image* high_weights = nullptr;  // layers 4 to 7
-    const Image* layer_indices = nullptr;
-    const Image* layer_weights = nullptr;
-};
-
-// How a water surface looks (Renderer::DrawWater). The defaults are clear lake water.
-struct WaterMaterial {
-    // Share of light lost per meter it travels through the water, per color: red goes
-    // first, so deep water turns blue-green and the bottom fades out.
-    glm::vec3 absorption{0.45f, 0.12f, 0.08f};
-    // How fast, per meter, the water's own color takes over from what lies under it.
-    float scattering = 0.35f;
-    // Color of the light the water scatters back, lit by the sky and the sun.
-    Color color{0.03f, 0.07f, 0.06f, 1.0f};
-    // 0 = mirror, larger = blurrier highlight of the sun.
-    float roughness = 0.05f;
-    // Size of the small waves in meters, and how strongly they tilt the surface. They drift
-    // with Environment::wind_direction, faster in a stronger wind.
-    float wave_size = 2.0f;
-    float wave_strength = 0.1f;
-    // How far waves bend the view of what lies under the water (share of the picture).
-    float refraction = 0.03f;
-    // Water depth in meters over which the surface fades in at the shore.
-    float shore_fade = 0.15f;
-    // Waves smaller than a pixel become roughness (Toksvig- or LEAN-style): far water at a
-    // grazing angle then reflects a blurred, higher and darker sky and less of it, as a real
-    // sea does, instead of mirroring the bright sky just over the horizon. Off by default:
-    // a calm lake then keeps mirroring its far shore sharply.
-    bool far_waves_as_roughness = false;
-    // Multiplies everything the water reflects (the sky, what the screen shows, the sun's
-    // highlight): 1 = as Fresnel's law gives it, 0 = no reflection at all.
-    float reflection = 1.0f;
-    // The color of deep water far away, lit as `color` is, taking over from what lies under
-    // the water and its own color from far_distance meters out, in full at twice that.
-    // far_color.a is how much it takes over in full: 0 = off.
-    Color far_color{0.0f, 0.0f, 0.0f, 0.0f};
-    float far_distance = 500.0f;
-};
-
-// A square piece of a terrain to draw: (x, z) is its corner with the smallest
-// coordinates, in world meters. min_height and max_height enclose the land inside it
-// (world heights); they are used for culling. `page` is the page of a paged terrain
-// (CreateTerrainPages) whose heights it shows; 0 for a terrain of one map.
-struct TerrainPatch {
-    double x = 0.0;
-    double z = 0.0;
-    float size = 0.0f;
-    float min_height = 0.0f;
-    float max_height = 0.0f;
-    int page = 0;
-};
-
 // How a material covers what lies behind it (Material::blend), as glTF's alpha modes.
 enum class BlendMode {
     // Solid; alpha is ignored (unless alpha_cutoff is set, which cuts as Cutout does).
@@ -722,6 +601,142 @@ struct Material {
     // Sets a value of either block from 32-bit words (a loader that reads values as text: the
     // asset list). `words` must be as many as the value's components.
     bool SetParameterWords(const char* name, const std::uint32_t* words, int count, std::string* error = nullptr);
+};
+
+// Identifies a terrain created by Renderer. An id of 0 is never a valid terrain.
+struct TerrainHandle {
+    std::uint32_t id = 0;
+};
+
+// Most ground textures a terrain can mix (TerrainMaterial::layer_count): a layer index is a byte.
+constexpr int kMaxTerrainLayers = 256;
+// Of those, how many the weight images can cover (TerrainMaterial::weights: layers 0 to 7).
+constexpr int kMaxTerrainWeightLayers = 8;
+
+// How a terrain looks: up to 256 ground textures (layers), each covering the land where the
+// material's maps say, and a plain color on slopes too steep for anything to grow.
+//
+// The layers' textures are two texture arrays of equal-sized images
+// (Renderer::CreateTextureArray): image i of `colors` and of `normals` is layer i. Which layer
+// lies where comes in one of two ways, both stretched over the whole height map (the first
+// corner pixel on its first point, the last on its last):
+//
+// - Weights (the default): `weights` are two images (is_color = false) whose red, green, blue
+//   and alpha hold the weights of layers 0 to 3 (first image) and 4 to 7 (second). Blended
+//   smoothly between pixels. MakeTerrainLayerWeights (poligon/world/terrain.h) makes them
+//   from the generator's maps and rules. Choose it for up to eight layers.
+// - Layer indices: `layer_indices` and `layer_weights` are two images (is_color = false) of the
+//   same size; at each pixel the four channels of `layer_indices` are the numbers of four
+//   layers (bytes 0 to 255), and the same channels of `layer_weights` how much of each shows
+//   (scaled in the shader to add up to 1; a channel of weight 0 adds nothing, whatever its
+//   number). Choose it for more than eight layers, or for maps
+//   made elsewhere that store ground as "material number per point". Neighboring pixels may
+//   name other layers, or the same ones in other channels: the four pixels around a spot
+//   are merged by layer and the four strongest layers drawn, so borders stay smooth. Used
+//   whenever `layer_indices` is set; `weights` are then ignored.
+//
+// Where layers meet, the brighter (higher) texture wins over a short distance, as stones poke
+// out of sand. A streamed terrain (Renderer::CreateTerrainPages) takes the same two kinds of
+// maps per page (Renderer::SetTerrainPage) instead of from the material.
+//
+// Without weights or indices layer 0 covers everything; without textures the ground is white.
+struct TerrainMaterial {
+    TerrainMaterial() { std::fill(std::begin(tile_sizes), std::end(tile_sizes), 3.0f); }
+
+    TextureHandle colors;
+    TextureHandle normals;  // created with TextureOptions::is_color = false
+    int layer_count = 0;
+    // Meters after which each layer's texture repeats (3 for every layer by default).
+    float tile_sizes[kMaxTerrainLayers];
+    // Each texture is also read this many times larger, which takes over with distance and
+    // hides the repetition of the near reading.
+    float far_tile_scale = 7.0f;
+    TextureHandle weights[2];
+    // The layer index mode (see above): both set, or neither.
+    TextureHandle layer_indices;
+    TextureHandle layer_weights;
+    // Bare ground on steep slopes, in the weight mode only: in the layer index mode the maps
+    // say what lies on steep ground too, and this color is not laid over it.
+    Color steep_color{0.42f, 0.34f, 0.22f, 1.0f};
+    // The steep color starts to show at the first slope and is all there is at the second;
+    // a start of 90 turns it off (when a rock layer covers steep ground instead).
+    float steep_start_degrees = 30.0f;
+    float steep_end_degrees = 42.0f;
+    float roughness = 0.95f;
+
+    // A material shader for the ground (docs/en/shaders.md, Terrain path): shader_material.shader
+    // built with MATERIAL_PATH_TERRAIN, its parameters, textures (at most five) and draw data set
+    // on shader_material as on any Material. Its Surface usually starts from TerrainSurface, the
+    // ground of the fields above. Of shader_material's other fields only `color` applies
+    // (SurfaceInput::color). No shader (id 0): the engine's terrain shader.
+    Material shader_material;
+};
+
+// The ground layers of one patch of a streamed terrain (Renderer::SetTerrainPage,
+// Terrain::SetPatch), over the patch's weight points: either two weight images
+// (TerrainMaterial::weights' layout) or layer indices with their weights
+// (TerrainMaterial::layer_indices' layout). Leave the pointers of the other way nullptr; all
+// four nullptr: the page keeps no ground of its own.
+struct TerrainPatchGround {
+    const Image* low_weights = nullptr;   // layers 0 to 3
+    const Image* high_weights = nullptr;  // layers 4 to 7
+    const Image* layer_indices = nullptr;
+    const Image* layer_weights = nullptr;
+};
+
+// How a water surface looks (Renderer::DrawWater). The defaults are clear lake water.
+struct WaterMaterial {
+    // Share of light lost per meter it travels through the water, per color: red goes
+    // first, so deep water turns blue-green and the bottom fades out.
+    glm::vec3 absorption{0.45f, 0.12f, 0.08f};
+    // How fast, per meter, the water's own color takes over from what lies under it.
+    float scattering = 0.35f;
+    // Color of the light the water scatters back, lit by the sky and the sun.
+    Color color{0.03f, 0.07f, 0.06f, 1.0f};
+    // 0 = mirror, larger = blurrier highlight of the sun.
+    float roughness = 0.05f;
+    // Size of the small waves in meters, and how strongly they tilt the surface. They drift
+    // with Environment::wind_direction, faster in a stronger wind.
+    float wave_size = 2.0f;
+    float wave_strength = 0.1f;
+    // How far waves bend the view of what lies under the water (share of the picture).
+    float refraction = 0.03f;
+    // Water depth in meters over which the surface fades in at the shore.
+    float shore_fade = 0.15f;
+    // Waves smaller than a pixel become roughness (Toksvig- or LEAN-style): far water at a
+    // grazing angle then reflects a blurred, higher and darker sky and less of it, as a real
+    // sea does, instead of mirroring the bright sky just over the horizon. Off by default:
+    // a calm lake then keeps mirroring its far shore sharply.
+    bool far_waves_as_roughness = false;
+    // Multiplies everything the water reflects (the sky, what the screen shows, the sun's
+    // highlight): 1 = as Fresnel's law gives it, 0 = no reflection at all.
+    float reflection = 1.0f;
+    // The color of deep water far away, lit as `color` is, taking over from what lies under
+    // the water and its own color from far_distance meters out, in full at twice that.
+    // far_color.a is how much it takes over in full: 0 = off.
+    Color far_color{0.0f, 0.0f, 0.0f, 0.0f};
+    float far_distance = 500.0f;
+
+    // A material shader for the water (docs/en/shaders.md, Water path): shader_material.shader
+    // built with MATERIAL_PATH_WATER, its parameters, textures (at most six) and draw data set on
+    // shader_material as on any Material. Its Surface usually starts from WaterSurface (the waves
+    // and the fields above) and its Water, when it has one, from DefaultWater. Of
+    // shader_material's other fields only `color` applies (SurfaceInput::color). No shader
+    // (id 0): the engine's water shader.
+    Material shader_material;
+};
+
+// A square piece of a terrain to draw: (x, z) is its corner with the smallest
+// coordinates, in world meters. min_height and max_height enclose the land inside it
+// (world heights); they are used for culling. `page` is the page of a paged terrain
+// (CreateTerrainPages) whose heights it shows; 0 for a terrain of one map.
+struct TerrainPatch {
+    double x = 0.0;
+    double z = 0.0;
+    float size = 0.0f;
+    float min_height = 0.0f;
+    float max_height = 0.0f;
+    int page = 0;
 };
 
 struct DecalMaterial;  // poligon/render/decal.h

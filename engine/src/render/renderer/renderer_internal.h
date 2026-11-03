@@ -208,11 +208,6 @@ struct DrawnSky {
     SDL_GPUTexture* luminance = nullptr;
 };
 
-struct TerrainVertexUniforms {
-    glm::vec4 map;
-    glm::vec4 map_heights;
-};
-
 struct WaterUniforms {
     glm::mat4 view_projection;
     glm::mat4 inverse_view_projection;
@@ -236,6 +231,9 @@ struct WaterCommand {
     glm::vec3 noise_shift{0.0f};
 };
 
+// The terrain's look in a draw's uniforms on the terrain path (DrawUniforms in
+// material_bindings.hlsli, read by poligon/terrain.hlsli), between the engine's part and the
+// material's draw data.
 struct TerrainMaterialUniforms {
     glm::vec4 map;
     glm::vec4 map_heights;
@@ -244,10 +242,11 @@ struct TerrainMaterialUniforms {
     glm::vec4 weight_map;
     glm::vec4 layers;  // x: the material's first entry in the layer buffer, y: far tile scale
     glm::vec4 noise_shift;  // xy: camera-relative x and z to the terrain's own (for its mottling)
+    glm::vec4 unused{0.0f};
 };
 
-// One layer of a terrain material in the frame's layer buffer (terrain_layers in
-// terrain.frag.hlsl): one entry per layer of every terrain drawn, written in EndFrame.
+// One layer of a terrain material in the frame's layer buffer (terrain_layer_data in
+// poligon_internal/terrain_bindings.hlsli): one entry per layer of every terrain drawn, written in EndFrame.
 struct GpuTerrainLayer {
     // Where the layer's repeat stands at the camera (xy at its own size, zw at the far
     // reading's), so that camera-relative positions tile as world ones.
@@ -475,6 +474,10 @@ constexpr int kMaterialTextureSlots = 8;
 constexpr int kFrameTextureSlots = 6;
 constexpr int kPassTextureSlots = 2;
 constexpr int kLitTextureSlots = kMaterialTextureSlots + kFrameTextureSlots + kPassTextureSlots;
+// On the terrain path the terrain's textures take slots 5 to 7 (terrain_bindings.hlsli).
+constexpr int kTerrainPathTextures = 5;
+// On the water path the water's take slots 6 and 7 (water_bindings.hlsli).
+constexpr int kWaterPathTextures = 6;
 
 // A draw's own uniform buffer (DrawUniforms in material_bindings.hlsli): the engine's part (the
 // impostor path's values), then the material's MaterialDrawData.
@@ -484,6 +487,22 @@ struct DrawUniforms {
     // MaterialDrawData, then (vertex stage) the previous frame's: material_bindings.hlsli.
     // Only as much is pushed as the material shader's draw data takes.
     std::uint8_t data[2 * kMaterialDrawDataBytes] = {};
+};
+
+// The fragment stage's draw uniforms on the water path: the water's look before the draw data.
+struct WaterDrawUniforms {
+    glm::vec4 engine{0.0f};
+    glm::vec4 engine_more{0.0f};
+    WaterUniforms water;
+    std::uint8_t data[kMaterialDrawDataBytes] = {};
+};
+
+// The fragment stage's draw uniforms on the terrain path: the terrain's look before the draw data.
+struct TerrainDrawUniforms {
+    glm::vec4 engine{0.0f};
+    glm::vec4 engine_more{0.0f};
+    TerrainMaterialUniforms terrain;
+    std::uint8_t data[kMaterialDrawDataBytes] = {};
 };
 
 // A game's render pass's images in one view (the window, or a render target): each target's
@@ -553,6 +572,10 @@ struct MaterialShaderData {
     SDL_GPUGraphicsPipeline* mesh[kMeshPassCount][kMeshKindCount][2] = {};
     SDL_GPUGraphicsPipeline* impostor[kMeshPassCount] = {};
     SDL_GPUGraphicsPipeline* bake[2] = {};
+    // The terrain path: one pipeline per pass (the ground is drawn one-sided, shadows without culling).
+    SDL_GPUGraphicsPipeline* terrain[kMeshPassCount] = {};
+    // The water path: the water pass's pipeline.
+    SDL_GPUGraphicsPipeline* water = nullptr;
     int pipeline_count = 0;
     double create_milliseconds = 0.0;
     bool alive = false;
@@ -905,7 +928,7 @@ struct Renderer::Impl {
     SDL_GPUTexture* luminance_blocks = nullptr;
     SDL_GPUGraphicsPipeline* taa_pipeline = nullptr;
     // Water: drawn after the scene from copies of the scene's color and depth.
-    SDL_GPUGraphicsPipeline* water_pipeline = nullptr;
+
     SDL_GPUGraphicsPipeline* depth_copy_pipeline = nullptr;
     SDL_GPUTexture* water_scene_copy = nullptr;
     SDL_GPUTexture* water_depth_copy = nullptr;
@@ -1012,6 +1035,14 @@ struct Renderer::Impl {
     SDL_GPUVertexAttribute skinned_extra_attributes[10] = {};
     // The material shader a material is drawn with, and whether it reads the extra stream.
     const MaterialShaderData& ShaderOf(const Material& material) const { return material_shaders[material.shader.id]; }
+    // A terrain's shader: its material shader, or the engine's terrain shader.
+    const MaterialShaderData& TerrainShaderOf(const TerrainMaterial& look) const {
+        return look.shader_material.shader.id != 0 ? material_shaders[look.shader_material.shader.id] : terrain_shader;
+    }
+    // A water surface's shader: its material shader, or the engine's water shader.
+    const MaterialShaderData& WaterShaderOf(const WaterMaterial& look) const {
+        return look.shader_material.shader.id != 0 ? material_shaders[look.shader_material.shader.id] : water_shader;
+    }
     bool ReadsExtraStream(const Material& material) const {
         return (ShaderOf(material).package.flags & kShaderVertexExtra) != 0;
     }
@@ -1021,6 +1052,8 @@ struct Renderer::Impl {
     // Fatal errors for a material that cannot be drawn the way it is asked to be: a destroyed
     // shader or texture, a path the shader was not built for, a mesh without the extra stream.
     void CheckMaterial(const char* caller, const Material& material, MeshKind kind, const Mesh* mesh) const;
+    // Only that the shader and the textures are alive.
+    void CheckMaterialValues(const char* caller, const Material& material) const;
     SDL_GPUColorTargetDescription scene_target_description{};
     SDL_GPUColorTargetDescription motion_target_description{};
     SDL_GPUColorTargetDescription blend_target_description{};
@@ -1085,7 +1118,12 @@ struct Renderer::Impl {
     std::vector<TerrainData> terrains;
     // The flat grid every terrain patch is drawn with; made with the first terrain.
     MeshHandle terrain_grid;
-    SDL_GPUGraphicsPipeline* terrain_pipelines[kMeshPassCount] = {};
+    // The engine's terrain shader (shaders/materials/terrain.material.hlsl), for a
+    // TerrainMaterial without a material shader of its own.
+    MaterialShaderData terrain_shader;
+    // The engine's water shader (shaders/materials/water.material.hlsl), for a WaterMaterial
+    // without a material shader of its own.
+    MaterialShaderData water_shader;
     // The joint matrices of every skinned mesh drawn this frame, one after another, and
     // the buffer on the graphics card they are copied to in EndFrame.
     std::vector<glm::mat4> joint_palette;

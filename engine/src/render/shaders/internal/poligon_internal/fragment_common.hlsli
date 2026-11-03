@@ -25,12 +25,21 @@ SurfaceInput MakeSurfaceInput(MaterialInterpolants input, bool is_front_face) {
     surface_input.instance.random = input.instance.y;
     surface_input.draw = poligon_draw;
     surface_input.varyings = input.varyings;
+#ifdef POLIGON_PATH_TERRAIN
+    poligon_terrain_page = input.terrain_page;
+#endif
     return surface_input;
 }
 
+// The material's Surface, or the path's own surface without it (the terrain's ground on the
+// terrain path, the water's waves on the water path, the vertex's color elsewhere).
 MaterialSurface CallSurface(SurfaceInput surface_input) {
-#ifdef MATERIAL_HAS_SURFACE
+#if defined(MATERIAL_HAS_SURFACE)
     return Surface(surface_input);
+#elif defined(POLIGON_PATH_TERRAIN)
+    return TerrainSurface(surface_input);
+#elif defined(POLIGON_PATH_WATER)
+    return WaterSurface(surface_input);
 #else
     return DefaultSurface(surface_input);
 #endif

@@ -17,7 +17,12 @@ struct MaterialInterpolants {
     float4 world_tangent : TEXCOORD8;  // from the extra vertex stream (w: sign), or zero
     float2 instance : TEXCOORD9;       // x: the instance's brightness, y: its random number
     float3 foot : TEXCOORD10;          // the instance's origin, relative to the camera
+#ifdef POLIGON_PATH_TERRAIN
+    nointerpolation float2 terrain_page : TEXCOORD11;  // x: the page of the terrain's height and weight arrays, y: its height of image value 1
+    MaterialVaryings varyings : TEXCOORD12;
+#else
     MaterialVaryings varyings : TEXCOORD11;
+#endif
 };
 
 #endif  // POLIGON_INTERNAL_INTERPOLANTS_HLSLI

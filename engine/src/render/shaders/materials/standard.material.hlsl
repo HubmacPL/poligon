@@ -75,6 +75,7 @@ MaterialSurface Surface(SurfaceInput input) {
     if (material.emissive.w > 0.5) {
         surface.emission *= emissive.Sample(emissive_sampler, input.uv0).rgb;
     }
+    surface.normal_variance = 0.0;
     surface.custom = (MaterialCustom)0;
     return surface;
 }

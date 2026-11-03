@@ -3,6 +3,8 @@
 #include "renderer_internal.h"
 
 #include "poligon_shaders/standard_material_package.h"
+#include "poligon_shaders/terrain_material_package.h"
+#include "poligon_shaders/water_material_package.h"
 
 #include "poligon_shaders/bloom_down_frag_dxil.h"
 #include "poligon_shaders/bloom_down_frag_spirv.h"
@@ -36,24 +38,12 @@
 #include "poligon_shaders/luminance_blocks_frag_dxil.h"
 #include "poligon_shaders/luminance_blocks_frag_spirv.h"
 #include "poligon_shaders/luminance_frag_spirv.h"
-#include "poligon_shaders/mesh_vert_dxil.h"
-#include "poligon_shaders/mesh_vert_spirv.h"
-#include "poligon_shaders/shadow_frag_dxil.h"
-#include "poligon_shaders/shadow_frag_spirv.h"
-#include "poligon_shaders/depth_motion_frag_dxil.h"
-#include "poligon_shaders/depth_motion_frag_spirv.h"
 #include "poligon_shaders/sky_frag_dxil.h"
 #include "poligon_shaders/sky_frag_spirv.h"
 #include "poligon_shaders/taa_frag_dxil.h"
 #include "poligon_shaders/taa_frag_spirv.h"
-#include "poligon_shaders/terrain_frag_dxil.h"
-#include "poligon_shaders/terrain_frag_spirv.h"
-#include "poligon_shaders/terrain_vert_dxil.h"
-#include "poligon_shaders/terrain_vert_spirv.h"
 #include "poligon_shaders/tonemap_frag_dxil.h"
 #include "poligon_shaders/tonemap_frag_spirv.h"
-#include "poligon_shaders/water_frag_dxil.h"
-#include "poligon_shaders/water_frag_spirv.h"
 
 namespace poligon {
 
@@ -171,11 +161,6 @@ void Renderer::Impl::DrawFullscreenToCube(SDL_GPUCommandBuffer* commands, SDL_GP
 }
 
 void Renderer::Impl::CreatePipelines() {
-    SDL_GPUShader* shadow_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2, kShadowFragDxil,
-                                                  sizeof(kShadowFragDxil), kShadowFragSpirv, sizeof(kShadowFragSpirv));
-    SDL_GPUShader* depth_motion_fragment =
-        CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 1, 2, kDepthMotionFragDxil, sizeof(kDepthMotionFragDxil), kDepthMotionFragSpirv,
-                     sizeof(kDepthMotionFragSpirv));
     SDL_GPUShader* fullscreen_vertex =
         CreateShader(SDL_GPU_SHADERSTAGE_VERTEX, 0, 0, kFullscreenVertDxil, sizeof(kFullscreenVertDxil),
                      kFullscreenVertSpirv, sizeof(kFullscreenVertSpirv));
@@ -377,32 +362,15 @@ void Renderer::Impl::CreatePipelines() {
         CreateMaterialPipelines(standard, material_shaders[0]);
     }
 
-    // --- Terrain: its own vertex shader in all three passes, its own fragment shader in the scene pass ---
-    SDL_GPUShader* terrain_vertex =
-        CreateShader(SDL_GPU_SHADERSTAGE_VERTEX, 1, 3, kTerrainVertDxil, sizeof(kTerrainVertDxil), kTerrainVertSpirv,
-                     sizeof(kTerrainVertSpirv), 1);
-    // Two storage buffers: the lights' and the terrain layers'.
-    SDL_GPUShader* terrain_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 11, 4, kTerrainFragDxil,
-                                                   sizeof(kTerrainFragDxil), kTerrainFragSpirv, sizeof(kTerrainFragSpirv), 2);
-    const auto create_terrain = [&](SDL_GPUGraphicsPipelineCreateInfo info, SDL_GPUShader* fragment,
-                                    SDL_GPUCullMode cull_mode) {
-        info.vertex_shader = terrain_vertex;
-        info.fragment_shader = fragment;
-        info.rasterizer_state.cull_mode = cull_mode;
-        info.vertex_input_state.num_vertex_attributes = 3;
-        SDL_GPUGraphicsPipeline* pipeline = SDL_CreateGPUGraphicsPipeline(device, &info);
-        if (pipeline == nullptr) {
-            FatalSdlError("cannot create terrain pipeline");
+    // --- The terrain (shaders/materials/terrain.material.hlsl), a material shader on the terrain path ---
+    {
+        ShaderPackage terrain;
+        std::string error;
+        if (!ParseShaderPackage(kTerrainMaterialPackage, sizeof(kTerrainMaterialPackage), terrain, error)) {
+            FatalError(("Renderer: the terrain shader: " + error).c_str());
         }
-        return pipeline;
-    };
-    terrain_pipelines[kScenePass] = create_terrain(mesh_info, terrain_fragment, SDL_GPU_CULLMODE_BACK);
-    terrain_pipelines[kShadowPass] = create_terrain(shadow_info, shadow_fragment, SDL_GPU_CULLMODE_NONE);
-    terrain_pipelines[kDepthPass] = create_terrain(prepass_info, depth_motion_fragment, SDL_GPU_CULLMODE_BACK);
-    // The terrain shader discards nothing, so the depth test runs before it anyway.
-    terrain_pipelines[kSceneAfterDepthPass] = create_terrain(after_depth_info, terrain_fragment, SDL_GPU_CULLMODE_BACK);
-    SDL_ReleaseGPUShader(device, terrain_vertex);
-    SDL_ReleaseGPUShader(device, terrain_fragment);
+        CreateMaterialPipelines(terrain, terrain_shader);
+    }
 
     // --- Impostors in the depth pass (their scene passes are each material's) ---
     {
@@ -496,24 +464,14 @@ void Renderer::Impl::CreatePipelines() {
         SDL_ReleaseGPUShader(device, fragment);
     }
 
-    // --- Water: a mesh drawn over the single-sample scene, testing and writing depth. ---
+    // --- Water (shaders/materials/water.material.hlsl), a material shader on the water path ---
     {
-        SDL_GPUShader* water_fragment = CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 10, 4, kWaterFragDxil,
-                                                     sizeof(kWaterFragDxil), kWaterFragSpirv, sizeof(kWaterFragSpirv), 1);
-        // Water's vertex shader is still the plain mesh one (it reads mesh.vert.hlsl's outputs).
-        SDL_GPUShader* water_vertex = CreateShader(SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, kMeshVertDxil, sizeof(kMeshVertDxil),
-                                                   kMeshVertSpirv, sizeof(kMeshVertSpirv));
-        SDL_GPUGraphicsPipelineCreateInfo water_info = mesh_info;
-        water_info.vertex_shader = water_vertex;
-        water_info.fragment_shader = water_fragment;
-        water_info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
-        water_info.multisample_state.enable_alpha_to_coverage = false;
-        water_pipeline = SDL_CreateGPUGraphicsPipeline(device, &water_info);
-        SDL_ReleaseGPUShader(device, water_vertex);
-        SDL_ReleaseGPUShader(device, water_fragment);
-        if (water_pipeline == nullptr) {
-            FatalSdlError("cannot create water pipeline");
+        ShaderPackage water;
+        std::string error;
+        if (!ParseShaderPackage(kWaterMaterialPackage, sizeof(kWaterMaterialPackage), water, error)) {
+            FatalError(("Renderer: the water shader: " + error).c_str());
         }
+        CreateMaterialPipelines(water, water_shader);
     }
 
     // --- The sky light map: capturing the sky into cube faces and blurring it level by level. ---
@@ -529,8 +487,6 @@ void Renderer::Impl::CreatePipelines() {
     }
 
     // Pipelines keep what they need; the shader objects can go.
-    SDL_ReleaseGPUShader(device, shadow_fragment);
-    SDL_ReleaseGPUShader(device, depth_motion_fragment);
     SDL_ReleaseGPUShader(device, fullscreen_vertex);
     SDL_ReleaseGPUShader(device, sky_fragment);
     SDL_ReleaseGPUShader(device, tonemap_fragment);

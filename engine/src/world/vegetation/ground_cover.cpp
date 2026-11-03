@@ -41,7 +41,7 @@ std::uint32_t Hash(std::int32_t a, std::int32_t b, std::int32_t c) {
 }
 
 // Smooth noise in 0..1 with features about one unit across: random values at whole
-// coordinates, blended in between. The same function as in terrain.frag.hlsl in spirit;
+// coordinates, blended in between. The same function as in poligon/terrain.hlsli in spirit;
 // it decides where a layer's patches lie.
 float ValueNoise(float x, float y) {
     const float cell_x = std::floor(x);

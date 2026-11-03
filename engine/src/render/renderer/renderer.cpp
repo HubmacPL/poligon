@@ -195,7 +195,7 @@ Renderer::~Renderer() {
         SDL_ReleaseGPUSampler(impl_->device, impl_->cube_sampler);
         for (SDL_GPUGraphicsPipeline* pipeline :
              {impl_->fog_pipeline, impl_->fog_composite_pipeline, impl_->bloom_down_pipeline, impl_->bloom_up_pipeline,
-              impl_->luminance_pipeline, impl_->luminance_blocks_pipeline, impl_->taa_pipeline, impl_->water_pipeline, impl_->depth_copy_pipeline,
+              impl_->luminance_pipeline, impl_->luminance_blocks_pipeline, impl_->taa_pipeline, impl_->depth_copy_pipeline,
               impl_->clouds_pipeline, impl_->cloud_shadow_pipeline, impl_->clouds_composite_pipeline, impl_->clouds_resolve_pipeline,
               impl_->sky_capture_pipeline, impl_->sky_prefilter_pipeline}) {
             SDL_ReleaseGPUGraphicsPipeline(impl_->device, pipeline);
@@ -224,11 +224,8 @@ Renderer::~Renderer() {
                 SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
             }
         }
-        for (SDL_GPUGraphicsPipeline* pipeline : impl_->terrain_pipelines) {
-            if (pipeline != nullptr) {
-                SDL_ReleaseGPUGraphicsPipeline(impl_->device, pipeline);
-            }
-        }
+        impl_->ReleaseMaterialShader(impl_->terrain_shader);
+        impl_->ReleaseMaterialShader(impl_->water_shader);
         for (SDL_GPUGraphicsPipeline* pipeline : impl_->impostor_pipelines) {
             if (pipeline != nullptr) {
                 SDL_ReleaseGPUGraphicsPipeline(impl_->device, pipeline);
@@ -609,6 +606,15 @@ void Renderer::DrawTerrain(TerrainHandle terrain, const TerrainMaterial& materia
          impl_->texture_sizes[material.layer_indices.id - 1] != impl_->texture_sizes[material.layer_weights.id - 1])) {
         FatalError("Renderer::DrawTerrain: layer_indices and layer_weights must both be set, and of the same size");
     }
+    if (material.shader_material.shader.id != 0) {
+        impl_->CheckMaterialValues("Renderer::DrawTerrain", material.shader_material);
+        const MaterialShaderData& shader = impl_->ShaderOf(material.shader_material);
+        if ((shader.package.paths & kShaderPathTerrain) == 0) {
+            FatalError(("Renderer::DrawTerrain: material shader '" + shader.package.name +
+                        "' was not built for the terrain path (MATERIAL_PATH_TERRAIN in its MATERIAL_PATHS)")
+                           .c_str());
+        }
+    }
     TerrainData& data = impl_->terrains[terrain.id - 1];
     for (int i = 0; i < count; ++i) {
         if (patches[i].page < 0 || patches[i].page >= static_cast<int>(data.pages.size())) {
@@ -630,6 +636,7 @@ void Renderer::DrawTerrain(TerrainHandle terrain, const TerrainMaterial& materia
     batch.first_source = impl_->instance_sources.size();
     batch.count = static_cast<std::uint32_t>(count);
     batch.options = options;
+    batch.noise_shift = NoiseShift(impl_->origin, impl_->origin);
     for (int i = 0; i < count; ++i) {
         // Corner, size and height range of the patch, packed into a matrix like any instance
         // (the diagonal and column 3, which culling reads). The free entries say which page
@@ -739,6 +746,20 @@ void Renderer::DrawWater(MeshHandle mesh, const glm::dvec3& origin, const glm::m
     if (mesh.id == 0 || mesh.id > impl_->meshes.size() || impl_->meshes[mesh.id - 1].vertex_buffer == nullptr ||
         impl_->meshes[mesh.id - 1].skin_buffer != nullptr) {
         FatalError("Renderer::DrawWater: invalid, destroyed or skinned mesh handle");
+    }
+    if (material.shader_material.shader.id != 0) {
+        impl_->CheckMaterialValues("Renderer::DrawWater", material.shader_material);
+        const MaterialShaderData& shader = impl_->ShaderOf(material.shader_material);
+        if ((shader.package.paths & kShaderPathWater) == 0) {
+            FatalError(("Renderer::DrawWater: material shader '" + shader.package.name +
+                        "' was not built for the water path (MATERIAL_PATH_WATER in its MATERIAL_PATHS)")
+                           .c_str());
+        }
+        if ((shader.package.flags & kShaderVertexExtra) != 0 && impl_->meshes[mesh.id - 1].extra_buffer == nullptr) {
+            FatalError(("Renderer::DrawWater: material shader '" + shader.package.name +
+                        "' reads the extra vertex stream (MATERIAL_VERTEX_EXTRA), and this mesh was made without one")
+                           .c_str());
+        }
     }
     WaterCommand command;
     command.mesh_id = mesh.id;

@@ -25,6 +25,18 @@ poligon_add_render_test(height_map_land_test ${CMAKE_BINARY_DIR}/test_output)
 poligon_add_render_test(material_paths_test ${CMAKE_BINARY_DIR}/bin/shaders/test_material_world.pshader)
 poligon_add_material_shader(material_paths_test NAME test_material_world
                             SOURCE ${PROJECT_SOURCE_DIR}/tests/render/shaders/test_material.material.hlsl)
+# A game's material shaders on the terrain and water paths (docs/en/shaders.md).
+poligon_add_render_test(material_terrain_water_test ${CMAKE_BINARY_DIR}/bin/shaders)
+poligon_add_material_shader(material_terrain_water_test NAME test_ground SOURCE shaders/test_ground.material.hlsl)
+poligon_add_material_shader(material_terrain_water_test NAME test_water SOURCE shaders/test_water.material.hlsl)
+# A ground shader with more textures than the terrain path has stops the build and says so.
+add_test(NAME shader_tool_reports_terrain_textures
+         COMMAND poligon_shader_tool material ${CMAKE_CURRENT_SOURCE_DIR}/shaders/broken_terrain_textures.material.hlsl
+                 ${CMAKE_BINARY_DIR}/test_output/broken_terrain_textures.pshader --name broken_terrain_textures
+                 --library ${POLIGON_SHADER_LIBRARY_DIR} --internal ${POLIGON_SHADER_INTERNAL_DIR}
+                 --work ${CMAKE_BINARY_DIR}/test_output/broken_terrain_textures_variants)
+set_tests_properties(shader_tool_reports_terrain_textures PROPERTIES LABELS render
+  PASS_REGULAR_EXPRESSION "broken_terrain_textures[.]material[.]hlsl: the material declares 6 textures; with MATERIAL_PATH_TERRAIN at most 5")
 
 # The same scene at the origin and 28 km away must look the same (double world positions,
 # camera-relative drawing). Small differences come from shadow texels snapped to a world grid;

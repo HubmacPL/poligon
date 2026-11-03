@@ -153,14 +153,9 @@ function(poligon_embed_material source name symbol header)
 endfunction()
 
 poligon_embed_material(shaders/materials/standard.material.hlsl standard kStandardMaterialPackage standard_material)
+poligon_embed_material(shaders/materials/terrain.material.hlsl terrain kTerrainMaterialPackage terrain_material)
+poligon_embed_material(shaders/materials/water.material.hlsl water kWaterMaterialPackage water_material)
 
-# mesh
-poligon_embed_shader(shaders/mesh/mesh.vert.hlsl vertex kMeshVert mesh_vert)
-poligon_embed_shader(shaders/mesh/shadow.frag.hlsl fragment kShadowFrag shadow_frag)
-poligon_embed_shader(shaders/mesh/depth_motion.frag.hlsl fragment kDepthMotionFrag depth_motion_frag)
-# terrain
-poligon_embed_shader(shaders/terrain/terrain.vert.hlsl vertex kTerrainVert terrain_vert)
-poligon_embed_shader(shaders/terrain/terrain.frag.hlsl fragment kTerrainFrag terrain_frag)
 # vegetation
 poligon_embed_shader(shaders/vegetation/impostor.vert.hlsl vertex kImpostorVert impostor_vert)
 poligon_embed_shader(shaders/vegetation/impostor_depth.frag.hlsl fragment kImpostorDepthFrag impostor_depth_frag)
@@ -174,7 +169,6 @@ poligon_embed_shader(shaders/sky/sky_prefilter.frag.hlsl fragment kSkyPrefilterF
 poligon_embed_shader(shaders/sky/sky.frag.hlsl fragment kSkyFrag sky_frag)
 poligon_embed_shader(shaders/sky/atmosphere_sky_view.frag.hlsl fragment kAtmosphereSkyViewFrag atmosphere_sky_view_frag)
 # water
-poligon_embed_shader(shaders/water/water.frag.hlsl fragment kWaterFrag water_frag)
 poligon_embed_shader(shaders/water/depth_copy.frag.hlsl fragment kDepthCopyFrag depth_copy_frag)
 # post
 poligon_embed_shader(shaders/decals/decal.vert.hlsl vertex kDecalVert decal_vert)

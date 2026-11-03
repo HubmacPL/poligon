@@ -62,6 +62,32 @@ cbuffer MaterialUniforms : register(b1, space3) {
 cbuffer DrawUniforms : register(b2, space3) {
     float4 draw_engine;
     float4 draw_engine_more;
+#ifdef POLIGON_PATH_TERRAIN
+    // The terrain's look (TerrainMaterial), read by SampleTerrainLayers (poligon/terrain.hlsli).
+    float4 terrain_map;            // z: meters between points
+    float4 terrain_map_heights;    // x: 1 = every page has its own weights, y: 1 = layer index mode, zw: 1 / number of points along x and z (of a page)
+    float4 terrain_steep;          // x, y: cosine of the slope where the steep color starts and where it is complete, z: number of layers, w: 1 = layer textures given
+    float4 terrain_steep_color;    // rgb: color of steep slopes, a: roughness of the whole terrain
+    float4 terrain_weight_map;     // xy: height map point -> weight image coordinate scale, zw: offset
+    float4 terrain_layers;         // x: the material's first entry in terrain_layer_data, y: far tile scale
+    float4 terrain_shift;          // xy: camera-relative x, z -> the terrain's own (for the mottling)
+    float4 terrain_unused;
+#endif
+#ifdef POLIGON_PATH_WATER
+    // The water's look (WaterMaterial) and the frame's water settings, read by poligon/water.hlsli.
+    float4x4 water_view_projection;
+    float4x4 water_inverse_view_projection;
+    float4 water_absorption;    // rgb: share of light lost per meter of water, a: how fast the water's own color takes over per meter
+    float4 water_color;         // rgb: color of the light the water scatters back, a: roughness of the surface
+    float4 water_waves;         // x: size of the waves in meters, y: their strength, z: time in seconds, w: refraction strength
+    float4 water_wind;          // xy: wind direction, z: wind strength, w: water depth over which the shore fades in, meters
+    float4 water_screen;        // xy: size of the drawn image, z: reflection steps (0 = sky only), w: longest reflection, meters
+    float4 water_noise_shift;   // xyz: added to camera-relative positions for world-fixed waves
+    float4 water_sky_mirror;    // x: 1 = the sky comes from the sky mirror map
+    float4 water_sky_exposure;  // see SkyExposureScale
+    float4 water_far_color;     // rgb: color of deep water far away (lit as water_color), a: how much it takes over in full
+    float4 water_reflect;       // x: share of reflection kept, y: distance at which far_color starts, z: the sky mirror map's last level, w: 1 = small waves become roughness
+#endif
     MaterialDrawData poligon_draw;
 };
 #endif
