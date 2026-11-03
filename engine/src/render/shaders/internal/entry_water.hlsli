@@ -16,11 +16,8 @@ float4 main(MaterialInterpolants input, bool is_front_face : SV_IsFrontFace) : S
 #endif
 
 #ifndef MATERIAL_OWN_FOG
-    // Distance fog in its own color, then the haze of distance (volumetric fog is laid over later).
-    if (fog.a > 0.0) {
-        color = lerp(color, fog.rgb, 1.0 - exp(-water.distance * fog.a));
-    }
-    color = ApplyAerialPerspective(color, water.position);
+    // Distance fog and the haze of distance, as on every other surface (volumetric fog is laid over later).
+    color = ApplyDistanceFog(color, water.position);
 #endif
 
     float shore = SoftFade(water.depth, water_wind.w) * saturate(surface.alpha);
