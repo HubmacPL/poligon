@@ -340,6 +340,32 @@ ModelMesh ConvertMesh(const aiMesh& source) {
                          ? glm::vec2(source.mTextureCoords[1][i].x, source.mTextureCoords[1][i].y)
                          : vertex.uv;
     }
+    // The extra vertex stream (MeshVertexExtra): the first vertex color, the tangent with the
+    // bitangent's sign (glTF TANGENT's w), texture coordinate sets 2 and 3 in data0.
+    if (source.HasVertexColors(0) || source.HasTangentsAndBitangents() || source.HasTextureCoords(2) || source.HasTextureCoords(3)) {
+        mesh.extra.resize(source.mNumVertices);
+        for (unsigned int i = 0; i < source.mNumVertices; ++i) {
+            MeshVertexExtra& extra = mesh.extra[i];
+            if (source.HasVertexColors(0)) {
+                const aiColor4D& color = source.mColors[0][i];
+                extra.color = {color.r, color.g, color.b, color.a};
+            }
+            if (source.HasTangentsAndBitangents()) {
+                const glm::vec3 tangent(source.mTangents[i].x, source.mTangents[i].y, source.mTangents[i].z);
+                const glm::vec3 bitangent(source.mBitangents[i].x, source.mBitangents[i].y, source.mBitangents[i].z);
+                const glm::vec3 normal = mesh.vertices[i].normal;
+                extra.tangent = glm::vec4(tangent, glm::dot(glm::cross(normal, tangent), bitangent) < 0.0f ? -1.0f : 1.0f);
+            }
+            if (source.HasTextureCoords(2)) {
+                extra.data0.x = source.mTextureCoords[2][i].x;
+                extra.data0.y = source.mTextureCoords[2][i].y;
+            }
+            if (source.HasTextureCoords(3)) {
+                extra.data0.z = source.mTextureCoords[3][i].x;
+                extra.data0.w = source.mTextureCoords[3][i].y;
+            }
+        }
+    }
 
     mesh.indices.reserve(static_cast<size_t>(source.mNumFaces) * 3);
     for (unsigned int i = 0; i < source.mNumFaces; ++i) {

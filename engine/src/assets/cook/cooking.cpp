@@ -2,9 +2,12 @@
 // (poligon/assets/cooking.h).
 #include "poligon/assets/cooking.h"
 
+#include <cstring>
+
 #include "poligon/animation/animation_build.h"
 #include "poligon/assets/model_import.h"
 #include "poligon/render/impostor.h"
+#include "poligon/render/shader_package.h"
 #include "../asset_format.h"
 
 namespace poligon {
@@ -14,7 +17,44 @@ using namespace asset_format;
 namespace {
 
 std::string CookedFileName(const AssetEntry& entry) {
-    return entry.name + (entry.kind == AssetKind::Texture ? ".ptex" : ".pmodel");
+    return entry.name + (entry.kind == AssetKind::Texture ? ".ptex" : entry.kind == AssetKind::Model ? ".pmodel" : ".pshader");
+}
+
+// A shader asset's source: absolute, or relative to the source folder (a game's build folder
+// is rarely inside its asset sources).
+fs::path ShaderSourcePath(const AssetEntry& entry, const fs::path& source_folder) {
+    const fs::path source(entry.source);
+    return source.is_absolute() ? source : source_folder / source;
+}
+
+bool IsValidChannels(const std::string& channels) {
+    if (channels.empty() || channels.size() > 4) {
+        return false;
+    }
+    for (const char c : channels) {
+        if (std::string("rgba01").find(c) == std::string::npos) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The image with its channels picked (MaterialTextureSetting::channels).
+Image PickChannels(const Image& image, const std::string& channels) {
+    if (channels.empty()) {
+        return image;
+    }
+    Image picked = image;
+    for (size_t pixel = 0; pixel < static_cast<size_t>(image.width) * static_cast<size_t>(image.height); ++pixel) {
+        const std::uint8_t* source = &image.pixels[pixel * 4];
+        std::uint8_t* target = &picked.pixels[pixel * 4];
+        for (int channel = 0; channel < 4; ++channel) {
+            const char pick = channel < static_cast<int>(channels.size()) ? channels[static_cast<size_t>(channel)] : (channel == 3 ? '1' : '0');
+            target[channel] = pick == 'r' ? source[0] : pick == 'g' ? source[1] : pick == 'b' ? source[2] : pick == 'a' ? source[3]
+                              : pick == '1' ? std::uint8_t{255} : std::uint8_t{0};
+        }
+    }
+    return picked;
 }
 
 bool IsValidName(const std::string& name) {
@@ -146,7 +186,7 @@ bool ReadCookedModelHead(const fs::path& path, ModelFileHead& head) {
         bytes.resize(static_cast<size_t>(file.gcount()));
     }
     for (int attempt = 0; attempt < 2; ++attempt) {
-        if (GetModelFileVersion(bytes.data(), bytes.size()) != 6) {
+        if (GetModelFileVersion(bytes.data(), bytes.size()) < 6) {
             return false;
         }
         Reader reader(bytes.data() + GetModelFileHeaderLength(), bytes.size() - GetModelFileHeaderLength());
@@ -171,8 +211,164 @@ std::string SourceRelativePath(const fs::path& file, const fs::path& source_fold
     return relative.generic_string();
 }
 
-bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs::path& output, std::vector<std::string>& blended,
-               TextureCooking& textures, std::string& error) {
+bool LoadListShader(const AssetList& list, const std::string& name, const fs::path& source_folder, ShaderPackage& package,
+                    std::string& error) {
+    const AssetEntry* entry = list.Find(name);
+    if (entry == nullptr || entry->kind != AssetKind::Shader) {
+        error = "\"" + name + "\" is not a shader of the list";
+        return false;
+    }
+    if (!LoadShaderPackage(ShaderSourcePath(*entry, source_folder).string().c_str(), package, error)) {
+        return false;
+    }
+    if (package.kind != ShaderPackageKind::Material) {
+        error = "\"" + name + "\" is not a material shader";
+        return false;
+    }
+    return true;
+}
+
+// The 32-bit words of a parameter's values as written in the list, by the parameter's type.
+bool ParameterWords(const ShaderParameter& parameter, const std::vector<std::string>& values, std::vector<std::uint32_t>& words) {
+    words.clear();
+    for (const std::string& value : values) {
+        char* end = nullptr;
+        std::uint32_t word = 0;
+        if (parameter.type == ShaderValueType::Float) {
+            const float number = std::strtof(value.c_str(), &end);
+            std::memcpy(&word, &number, 4);
+        } else if (parameter.type == ShaderValueType::Int) {
+            const std::int32_t number = static_cast<std::int32_t>(std::strtol(value.c_str(), &end, 10));
+            std::memcpy(&word, &number, 4);
+        } else {
+            word = static_cast<std::uint32_t>(std::strtoul(value.c_str(), &end, 10));
+        }
+        if (end == value.c_str() || *end != '\0') {
+            return false;
+        }
+        words.push_back(word);
+    }
+    return true;
+}
+
+// A material block of the list (MaterialSettings) on one material of a model: the shader's
+// name, its parameters checked against the shader's reflection, its textures cooked like the
+// material's own images and named in the model file's head.
+bool ApplyMaterialSettings(const AssetEntry& entry, const MaterialSettings& settings, const ShaderPackage& package,
+                           const fs::path& source_folder, ModelMaterial& material, TextureCooking& textures, ModelFileHead& head,
+                           std::string& error) {
+    const auto fail = [&](int line, const std::string& message) {
+        error = "line " + std::to_string(line) + ": " + message;
+        return false;
+    };
+    material.shader = settings.shader;
+    material.shader_parameters.clear();
+    material.shader_textures.clear();
+    MaterialShaderHandle handle;
+    handle.id = 1;
+    handle.package = &package;
+    Material probe;
+    probe.SetShader(handle);
+    for (const MaterialParameterSetting& setting : settings.parameters) {
+        const ShaderParameter* parameter = package.FindParameter(setting.name);
+        if (parameter == nullptr) {
+            return fail(setting.line, "material shader \"" + package.name + "\" has no parameter \"" + setting.name + "\"");
+        }
+        std::vector<std::uint32_t> words;
+        if (!ParameterWords(*parameter, setting.values, words)) {
+            return fail(setting.line, "\"" + setting.name + "\" is " + ShaderValueTypeName(*parameter) + "; a value is not a number of that type");
+        }
+        std::string message;
+        if (!probe.SetParameterWords(setting.name.c_str(), words.data(), static_cast<int>(words.size()), &message)) {
+            return fail(setting.line, message);
+        }
+        material.shader_parameters.push_back({setting.name, words});
+    }
+    const char* const slot_names[kModelImageSlots] = {"base_color", "normal", "orm", "emissive", "occlusion"};
+    const Image* slot_images[kModelImageSlots] = {&material.base_color_texture, &material.normal_texture, &material.orm_texture,
+                                                  &material.emissive_texture, &material.occlusion_texture};
+    const auto slot_of = [&](const std::string& name) {
+        for (int slot = 0; slot < kModelImageSlots; ++slot) {
+            if (name == slot_names[slot]) {
+                return slot;
+            }
+        }
+        return -1;
+    };
+    const auto cook = [&](const std::string& name, const Image& image, const std::string& from, const std::string& channels,
+                          bool has_format, TextureFormat format, bool has_color, bool is_color) {
+        const Image picked = PickChannels(image, channels);
+        TextureCompressionOptions options;
+        if (has_format) {
+            options.format = format;
+        } else if (channels.size() == 1) {
+            options.format = TextureFormat::Bc4;
+        } else if (channels.size() == 2 || from == "normal") {
+            options.format = TextureFormat::Bc5;
+        } else if (channels.size() == 4 ||
+                   (from == "base_color" && (material.alpha_cutoff > 0.0f || material.blend))) {
+            options.format = TextureFormat::Bc3;
+        } else if (from == "occlusion") {
+            options.format = TextureFormat::Bc4;
+        } else {
+            options.format = TextureFormat::Bc1;
+        }
+        if (picked.width % 4 != 0 || picked.height % 4 != 0) {
+            options.format = TextureFormat::Rgba8;
+        }
+        options.is_color = has_color ? is_color : (from == "base_color" || from == "emissive");
+        options.coverage_cutoff = from == "base_color" && channels.empty() ? material.alpha_cutoff : 0.0f;
+        options.max_size = entry.texture_max_size;
+        const std::string texture = CookSharedTexture(picked, options, textures, error);
+        if (texture.empty()) {
+            return false;
+        }
+        const auto found = std::find(head.textures.begin(), head.textures.end(), texture);
+        material.shader_textures.push_back({name, static_cast<std::int32_t>(found - head.textures.begin())});
+        if (found == head.textures.end()) {
+            head.textures.push_back(texture);
+        }
+        return true;
+    };
+    std::set<std::string> set_by_list;
+    for (const MaterialTextureSetting& setting : settings.textures) {
+        if (package.FindTexture(setting.name) == nullptr) {
+            return fail(setting.line, "material shader \"" + package.name + "\" has no texture \"" + setting.name + "\"");
+        }
+        Image image;
+        if (!setting.from.empty()) {
+            const Image& own = *slot_images[slot_of(setting.from)];
+            if (own.width == 0) {
+                return fail(setting.line, "material \"" + material.name + "\" has no " + setting.from + " image in the model file");
+            }
+            image = own;
+        } else {
+            if (!LoadImageFromFile((source_folder / setting.file).string().c_str(), image, error)) {
+                return fail(setting.line, error);
+            }
+            head.image_sources.push_back(setting.file);
+        }
+        if (!cook(setting.name, image, setting.from, setting.channels, setting.has_format, setting.format, setting.has_color,
+                  setting.is_color)) {
+            return fail(setting.line, error);
+        }
+        set_by_list.insert(setting.name);
+    }
+    // The shader's textures named like the material's own images get those images.
+    for (const ShaderTexture& texture : package.textures) {
+        const int slot = slot_of(texture.name);
+        if (slot < 0 || set_by_list.count(texture.name) != 0 || slot_images[slot]->width == 0) {
+            continue;
+        }
+        if (!cook(texture.name, *slot_images[slot], texture.name, std::string(), false, TextureFormat::Bc1, false, false)) {
+            return fail(settings.line, error);
+        }
+    }
+    return true;
+}
+
+bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& source_folder, const fs::path& output,
+               std::vector<std::string>& blended, TextureCooking& textures, std::string& error) {
     Model model;
     if (!LoadModelFromFile((source_folder / entry.source).string().c_str(), model, error)) {
         return false;
@@ -240,6 +436,38 @@ bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs:
             }
         }
     }
+    // Material shaders (the list's material blocks, docs/en/shaders.md). Meshes keep the extra
+    // vertex stream only when their material's shader reads it.
+    std::set<std::string> reads_extra;
+    for (const MaterialSettings& settings : entry.materials) {
+        ShaderPackage package;
+        if (!LoadListShader(list, settings.shader, source_folder, package, error)) {
+            error = "line " + std::to_string(settings.line) + ": " + error;
+            return false;
+        }
+        bool matched = false;
+        for (ModelMaterial& material : model.materials) {
+            if (settings.material != "*" && material.name != settings.material) {
+                continue;
+            }
+            matched = true;
+            if (!ApplyMaterialSettings(entry, settings, package, source_folder, material, textures, head, error)) {
+                return false;
+            }
+            if ((package.flags & kShaderVertexExtra) != 0) {
+                reads_extra.insert(material.name);
+            }
+        }
+        if (!matched) {
+            error = "line " + std::to_string(settings.line) + ": the model has no material \"" + settings.material + "\"";
+            return false;
+        }
+    }
+    for (ModelMesh& mesh : model.meshes) {
+        if (reads_extra.count(model.materials[static_cast<size_t>(mesh.material_index)].name) == 0) {
+            mesh.extra.clear();
+        }
+    }
     Writer writer;
     const std::string header = kModelFileHeader;
     writer.data.insert(writer.data.end(), header.begin(), header.end());
@@ -260,6 +488,11 @@ bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs:
         if (!LoadModelFromFile((source_folder / lod).string().c_str(), simpler, error, false)) {
             error = lod + ": " + error;
             return false;
+        }
+        for (ModelMesh& mesh : simpler.meshes) {
+            if (reads_extra.count(simpler.materials[static_cast<size_t>(mesh.material_index)].name) == 0) {
+                mesh.extra.clear();
+            }
         }
         WriteModelData(writer, simpler);
     }
@@ -287,11 +520,35 @@ bool CookModel(const AssetEntry& entry, const fs::path& source_folder, const fs:
     return true;
 }
 
-bool CookTexture(const AssetEntry& entry, const fs::path& source_folder, const fs::path& output, std::string& error) {
-    Image image;
-    if (!LoadImageFromFile((source_folder / entry.source).string().c_str(), image, error)) {
+bool CookShader(const AssetEntry& entry, const fs::path& source_folder, const fs::path& output, std::string& error) {
+    std::vector<std::uint8_t> bytes;
+    const fs::path source = ShaderSourcePath(entry, source_folder);
+    if (!ReadFileBytes(source, bytes)) {
+        error = "cannot read " + source.string();
         return false;
     }
+    ShaderPackage package;
+    if (!ParseShaderPackage(bytes.data(), bytes.size(), package, error)) {
+        error = source.string() + ": " + error;
+        return false;
+    }
+    std::error_code ignored;
+    fs::create_directories(output.parent_path(), ignored);
+    std::ofstream file(output, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!file) {
+        error = "cannot write " + output.string();
+        return false;
+    }
+    return true;
+}
+
+bool CookTexture(const AssetEntry& entry, const fs::path& source_folder, const fs::path& output, std::string& error) {
+    Image loaded;
+    if (!LoadImageFromFile((source_folder / entry.source).string().c_str(), loaded, error)) {
+        return false;
+    }
+    const Image image = PickChannels(loaded, entry.channels);
     TextureCompressionOptions options;
     options.format = entry.format;
     options.is_color = entry.is_color;
@@ -372,7 +629,93 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
             parsed.entries.back().blend_as_cutout.push_back(name);
             continue;
         }
-        if (key == "texture" || key == "model") {
+        // A model's material block (see MaterialSettings).
+        if (key == "material" || key == "material_shader" || key == "parameter" || key == "material_texture") {
+            if (parsed.entries.empty() || parsed.entries.back().kind != AssetKind::Model) {
+                return fail("\"" + key + "\" is a setting of a model");
+            }
+            AssetEntry& model = parsed.entries.back();
+            if (key == "material") {
+                // Takes the rest of the line: material names may hold spaces.
+                std::string name = value;
+                while (words >> extra) {
+                    name += " " + extra;
+                }
+                if (name.empty()) {
+                    return fail("\"material\" needs a material name of the model, or * for all");
+                }
+                MaterialSettings settings;
+                settings.material = name;
+                settings.line = line_number;
+                model.materials.push_back(settings);
+                continue;
+            }
+            if (model.materials.empty()) {
+                return fail("\"" + key + "\" comes after a \"material NAME\" line");
+            }
+            MaterialSettings& settings = model.materials.back();
+            if (value.empty()) {
+                return fail("\"" + key + "\" needs a name");
+            }
+            if (key == "material_shader") {
+                if (words >> extra) {
+                    return fail("\"material_shader\" takes one name");
+                }
+                settings.shader = value;
+            } else if (key == "parameter") {
+                MaterialParameterSetting parameter;
+                parameter.name = value;
+                parameter.line = line_number;
+                while (words >> extra) {
+                    parameter.values.push_back(extra);
+                }
+                if (parameter.values.empty()) {
+                    return fail("\"parameter " + value + "\" needs its values");
+                }
+                settings.parameters.push_back(parameter);
+            } else {
+                MaterialTextureSetting texture;
+                texture.name = value;
+                texture.line = line_number;
+                std::string word;
+                while (words >> word) {
+                    std::string argument;
+                    if (!(words >> argument)) {
+                        return fail("\"" + word + "\" needs a value");
+                    }
+                    if (word == "from") {
+                        if (argument != "base_color" && argument != "normal" && argument != "orm" && argument != "emissive" &&
+                            argument != "occlusion") {
+                            return fail("\"from\" takes one of the material's images: base_color, normal, orm, emissive, occlusion");
+                        }
+                        texture.from = argument;
+                    } else if (word == "file") {
+                        texture.file = argument;
+                    } else if (word == "channels") {
+                        if (!IsValidChannels(argument)) {
+                            return fail("\"channels\" takes 1 to 4 of r, g, b, a, 0, 1");
+                        }
+                        texture.channels = argument;
+                    } else if (word == "format") {
+                        if (!ParseTextureFormat(argument.c_str(), texture.format)) {
+                            return fail("unknown format \"" + argument + "\" (rgba8, bc1, bc3, bc4, bc5)");
+                        }
+                        texture.has_format = true;
+                    } else if (word == "color" && (argument == "0" || argument == "1")) {
+                        texture.is_color = argument == "1";
+                        texture.has_color = true;
+                    } else {
+                        return fail("unknown word \"" + word + "\" in \"material_texture\" (from, file, channels, format, color 0|1)");
+                    }
+                }
+                if (texture.from.empty() == texture.file.empty()) {
+                    return fail("\"material_texture " + value + "\" needs either \"from SLOT\" or \"file PATH\"");
+                }
+                settings.textures.push_back(texture);
+            }
+            continue;
+        }
+        if (key == "texture" || key == "model" || key == "shader") {
             if (value.empty() || !IsValidName(value)) {
                 return fail("\"" + key + "\" needs a name of letters, digits, _ - . and /");
             }
@@ -383,7 +726,7 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
                 return fail("the name \"" + value + "\" is used twice");
             }
             AssetEntry entry;
-            entry.kind = key == "texture" ? AssetKind::Texture : AssetKind::Model;
+            entry.kind = key == "texture" ? AssetKind::Texture : key == "model" ? AssetKind::Model : AssetKind::Shader;
             entry.name = value;
             entry.line = line_number;
             parsed.entries.push_back(entry);
@@ -394,6 +737,9 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
         }
         AssetEntry& entry = parsed.entries.back();
         const bool is_texture = entry.kind == AssetKind::Texture;
+        if (entry.kind == AssetKind::Shader && key != "source") {
+            return fail("unknown setting \"" + key + "\" for a shader (only source)");
+        }
         if (value.empty()) {
             return fail("\"" + key + "\" needs a value");
         }
@@ -407,6 +753,11 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
             if (!ParseTextureFormat(value.c_str(), entry.format)) {
                 return fail("unknown format \"" + value + "\" (rgba8, bc1, bc3, bc4, bc5)");
             }
+        } else if (key == "channels" && is_texture) {
+            if (!IsValidChannels(value)) {
+                return fail("\"channels\" takes 1 to 4 of r, g, b, a, 0, 1");
+            }
+            entry.channels = value;
         } else if (key == "color" && is_texture && (value == "0" || value == "1")) {
             entry.is_color = value == "1";
         } else if (key == "cutout" && is_texture) {
@@ -442,6 +793,17 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
             error = "line " + std::to_string(entry.line) + ": \"" + entry.name + "\" has no source";
             return false;
         }
+        for (const MaterialSettings& settings : entry.materials) {
+            const AssetEntry* shader = parsed.Find(settings.shader);
+            if (settings.shader.empty()) {
+                error = "line " + std::to_string(settings.line) + ": material \"" + settings.material + "\" has no \"material_shader\"";
+                return false;
+            }
+            if (shader == nullptr || shader->kind != AssetKind::Shader) {
+                error = "line " + std::to_string(settings.line) + ": \"" + settings.shader + "\" is not a shader of the list";
+                return false;
+            }
+        }
     }
     list = std::move(parsed);
     return true;
@@ -473,6 +835,10 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
     const bool same_cooker = stamped == std::to_string(kCookVersion);
     TextureCooking textures;
     textures.cooked_folder = cooked_folder;
+    const auto cooked_time_is_newer = [](const fs::path& cooked, const fs::path& source) {
+        std::error_code time_error;
+        return fs::exists(source, time_error) && fs::last_write_time(cooked, time_error) > fs::last_write_time(source, time_error);
+    };
     for (const AssetEntry& entry : list.entries) {
         const fs::path output = fs::path(cooked_folder) / CookedFileName(entry);
         // Up to date when the cooked file is newer than the list and every source, and a
@@ -480,14 +846,23 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
         bool fresh = same_cooker && fs::exists(output, ec);
         if (fresh) {
             const fs::file_time_type cooked_time = fs::last_write_time(output, ec);
-            std::vector<std::string> sources = {entry.source};
+            std::vector<std::string> sources;
+            if (entry.kind == AssetKind::Shader) {
+                fresh = fresh && cooked_time_is_newer(output, ShaderSourcePath(entry, source_folder));
+            } else {
+                sources.push_back(entry.source);
+            }
+            for (const MaterialSettings& settings : entry.materials) {
+                const AssetEntry* shader = list.Find(settings.shader);
+                fresh = fresh && shader != nullptr && cooked_time_is_newer(output, ShaderSourcePath(*shader, source_folder));
+            }
             sources.insert(sources.end(), entry.lods.begin(), entry.lods.end());
             if (!entry.impostor.empty()) {
                 sources.push_back(entry.impostor);
             }
             ModelFileHead head;
             if (entry.kind == AssetKind::Model) {
-                fresh = ReadCookedModelHead(output, head);
+                fresh = fresh && ReadCookedModelHead(output, head);
                 sources.insert(sources.end(), head.image_sources.begin(), head.image_sources.end());
             }
             fresh = fresh && (list_path == nullptr || cooked_time > list_time);
@@ -504,8 +879,9 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
             continue;
         }
         std::string error;
-        const bool ok = entry.kind == AssetKind::Texture ? CookTexture(entry, source_folder, output, error)
-                                                         : CookModel(entry, source_folder, output, report.blended_materials, textures, error);
+        const bool ok = entry.kind == AssetKind::Texture  ? CookTexture(entry, source_folder, output, error)
+                        : entry.kind == AssetKind::Shader ? CookShader(entry, source_folder, output, error)
+                                                          : CookModel(list, entry, source_folder, output, report.blended_materials, textures, error);
         if (ok) {
             ++report.cooked;
         } else {

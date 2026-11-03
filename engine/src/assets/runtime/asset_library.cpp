@@ -9,6 +9,7 @@
 #include "poligon/core/fatal_error.h"
 #include "poligon/core/worker.h"
 #include "poligon/render/impostor.h"
+#include "poligon/render/shader_package.h"
 #include "../asset_format.h"
 
 namespace poligon {
@@ -178,7 +179,7 @@ bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes,
 // the handles of parsed.texture_names, on the card already; the images inside older files
 // become textures here, put in `own`.
 std::unique_ptr<LoadedModel> UploadParsedModel(Renderer& renderer, ParsedModel& parsed, const std::vector<TextureHandle>& shared,
-                                               std::vector<TextureHandle>& own) {
+                                               std::vector<TextureHandle>& own, const std::vector<MaterialShaderHandle>& shaders) {
     std::unique_ptr<LoadedModel> loaded = std::move(parsed.loaded);
     loaded->render = UploadModel(renderer, loaded->model);
     for (size_t m = 0; m < loaded->render.materials.size(); ++m) {
@@ -199,17 +200,36 @@ std::unique_ptr<LoadedModel> UploadParsedModel(Renderer& renderer, ParsedModel& 
                 own.push_back(*textures[slot]);
             }
         }
+        // A material shader (version 7): its parameters and textures by name, as cooked.
+        if (m < shaders.size() && shaders[m].id != 0) {
+            const ModelMaterial& source = loaded->model.materials[m];
+            material.SetShader(shaders[m]);
+            for (const ModelMaterial::ShaderParameterValue& parameter : source.shader_parameters) {
+                material.SetParameterWords(parameter.name.c_str(), parameter.words.data(), static_cast<int>(parameter.words.size()));
+            }
+            for (const ModelMaterial::ShaderTextureValue& texture : source.shader_textures) {
+                if (texture.texture >= 0 && static_cast<size_t>(texture.texture) < shared.size()) {
+                    material.SetTexture(texture.name.c_str(), shared[static_cast<size_t>(texture.texture)]);
+                }
+            }
+        }
     }
     for (const Model& lod : loaded->lod_models) {
         std::vector<MeshHandle> meshes;
         for (const ModelMesh& mesh : lod.meshes) {
             const int vertex_count = static_cast<int>(mesh.vertices.size());
             const int index_count = static_cast<int>(mesh.indices.size());
+            // The cooker keeps the extra stream only where a material's shader reads it.
             if (mesh.skin.empty()) {
-                meshes.push_back(renderer.CreateMesh(mesh.vertices.data(), vertex_count, mesh.indices.data(), index_count));
+                meshes.push_back(mesh.extra.empty()
+                                     ? renderer.CreateMesh(mesh.vertices.data(), vertex_count, mesh.indices.data(), index_count)
+                                     : renderer.CreateMesh(mesh.vertices.data(), mesh.extra.data(), vertex_count, mesh.indices.data(),
+                                                           index_count));
             } else {
-                meshes.push_back(renderer.CreateSkinnedMesh(mesh.vertices.data(), mesh.skin.data(), vertex_count,
-                                                            mesh.indices.data(), index_count));
+                meshes.push_back(mesh.extra.empty() ? renderer.CreateSkinnedMesh(mesh.vertices.data(), mesh.skin.data(), vertex_count,
+                                                                                 mesh.indices.data(), index_count)
+                                                    : renderer.CreateSkinnedMesh(mesh.vertices.data(), mesh.skin.data(), mesh.extra.data(),
+                                                                                 vertex_count, mesh.indices.data(), index_count));
             }
         }
         loaded->lod_meshes.push_back(std::move(meshes));
@@ -482,6 +502,32 @@ struct AssetLibrary::Impl {
         }
     }
 
+    // Main thread: a material shader by name (NAME.pshader), made once.
+    MaterialShaderHandle LoadMaterialShader(Renderer& renderer, const std::string& name, std::string& error) {
+        const auto found = material_shaders.find(name);
+        if (found != material_shaders.end()) {
+            return found->second;
+        }
+        std::vector<std::uint8_t> bytes;
+        if (!ReadFile(name + ".pshader", bytes)) {
+            error = "no cooked material shader \"" + name + "\"";
+            return MaterialShaderHandle{};
+        }
+        ShaderPackage package;
+        if (!ParseShaderPackage(bytes.data(), bytes.size(), package, error)) {
+            error = name + ": " + error;
+            return MaterialShaderHandle{};
+        }
+        const MaterialShaderHandle handle = renderer.CreateMaterialShader(package, error);
+        if (handle.id == 0) {
+            error = name + ": " + error;
+            return handle;
+        }
+        material_shaders[name] = handle;
+        return handle;
+    }
+    std::map<std::string, MaterialShaderHandle> material_shaders;
+
     // Main thread: sends a parsed model and the textures it uses that are not on the card yet,
     // in the order the model names them (so handles follow the order of uploads). nullptr
     // with `error` set when one of its textures failed.
@@ -513,9 +559,23 @@ struct AssetLibrary::Impl {
             ++texture->users;
             handles.push_back(texture->handle);
         }
+        // The material shaders its materials name, made once for the library.
+        std::vector<MaterialShaderHandle> shaders;
+        for (const ModelMaterial& material : parsed.loaded->model.materials) {
+            MaterialShaderHandle shader;
+            if (!material.shader.empty()) {
+                std::string shader_error;
+                shader = LoadMaterialShader(renderer, material.shader, shader_error);
+                if (shader.id == 0) {
+                    error = name + ": material \"" + material.name + "\": " + shader_error;
+                    return nullptr;
+                }
+            }
+            shaders.push_back(shader);
+        }
         ModelTextures& owned = model_textures[name];
         owned.shared = parsed.texture_names;
-        std::unique_ptr<LoadedModel> loaded = UploadParsedModel(renderer, parsed, handles, owned.own);
+        std::unique_ptr<LoadedModel> loaded = UploadParsedModel(renderer, parsed, handles, owned.own, shaders);
         const LoadedModel* result = loaded.get();
         models[name] = std::move(loaded);
         return result;
@@ -707,6 +767,10 @@ bool AssetLibrary::Open(const std::vector<std::string>& paths, std::string& erro
 
 bool AssetLibrary::ReadFile(const std::string& file_name, std::vector<std::uint8_t>& bytes) const {
     return impl_->ReadFile(file_name, bytes);
+}
+
+MaterialShaderHandle AssetLibrary::LoadMaterialShader(Renderer& renderer, const std::string& name, std::string& error) {
+    return impl_->LoadMaterialShader(renderer, name, error);
 }
 
 bool AssetLibrary::Exists(const std::string& name) const {

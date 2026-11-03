@@ -62,13 +62,20 @@ RenderModel UploadModel(Renderer& renderer, const Model& model) {
         result.materials.push_back(material);
     }
     for (const ModelMesh& mesh : model.meshes) {
+        // The extra vertex stream only for a material whose shader reads it (the cooker keeps it
+        // only there; a model read from its file keeps it for any material).
+        const bool extra = !mesh.extra.empty() && !model.materials[static_cast<size_t>(mesh.material_index)].shader.empty();
         const int vertex_count = static_cast<int>(mesh.vertices.size());
         const int index_count = static_cast<int>(mesh.indices.size());
         if (mesh.skin.empty()) {
-            result.meshes.push_back(renderer.CreateMesh(mesh.vertices.data(), vertex_count, mesh.indices.data(), index_count));
+            result.meshes.push_back(extra ? renderer.CreateMesh(mesh.vertices.data(), mesh.extra.data(), vertex_count, mesh.indices.data(),
+                                                                index_count)
+                                          : renderer.CreateMesh(mesh.vertices.data(), vertex_count, mesh.indices.data(), index_count));
         } else {
-            result.meshes.push_back(renderer.CreateSkinnedMesh(mesh.vertices.data(), mesh.skin.data(), vertex_count,
-                                                               mesh.indices.data(), index_count));
+            result.meshes.push_back(extra ? renderer.CreateSkinnedMesh(mesh.vertices.data(), mesh.skin.data(), mesh.extra.data(), vertex_count,
+                                                                       mesh.indices.data(), index_count)
+                                          : renderer.CreateSkinnedMesh(mesh.vertices.data(), mesh.skin.data(), vertex_count,
+                                                                       mesh.indices.data(), index_count));
         }
         result.mesh_material_index.push_back(mesh.material_index);
         result.mesh_is_skinned.push_back(mesh.skin.empty() ? 0 : 1);

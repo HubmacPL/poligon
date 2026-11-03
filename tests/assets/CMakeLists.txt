@@ -7,6 +7,12 @@ poligon_add_render_test(model_loading_test ${CMAKE_BINARY_DIR}/test_output)
 # Models sharing textures: one texture per image and settings, cooked and loaded once; what is
 # recooked when an image changes; freeing with the last model; several sources as one library.
 poligon_add_render_test(shared_textures_test ${CMAKE_BINARY_DIR}/test_output)
+# Material shaders in the asset list: a shader asset, a material block with a parameter and a
+# texture from the normal map's alpha, the extra vertex stream from glTF COLOR_0, mistakes with
+# their line. Uses the packages of tests/render's material_shader_test.
+poligon_add_render_test(material_assets_test ${CMAKE_BINARY_DIR}/test_output ${CMAKE_BINARY_DIR}/bin/shaders/test_material.pshader
+                        ${CMAKE_BINARY_DIR}/bin/shaders/test_extra.pshader)
+add_dependencies(material_assets_test material_shader_test_shader_test_material material_shader_test_shader_test_extra)
 
 # Model loading: the test writes its own small OBJ and glTF files, then the viewer draws one
 # of them on both backends with the debug layer on.

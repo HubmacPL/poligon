@@ -54,6 +54,18 @@ void WriteModelData(Writer& writer, const Model& model) {
         writer.Raw(material.emissive_strength);
         writer.Raw(material.occlusion_direct);
         writer.Raw(static_cast<std::uint8_t>(material.blend ? 1 : 0));
+        // Version 7: the material shader, its parameters and its textures.
+        writer.String(material.shader);
+        writer.Raw(static_cast<std::uint32_t>(material.shader_parameters.size()));
+        for (const ModelMaterial::ShaderParameterValue& parameter : material.shader_parameters) {
+            writer.String(parameter.name);
+            writer.Array(parameter.words);
+        }
+        writer.Raw(static_cast<std::uint32_t>(material.shader_textures.size()));
+        for (const ModelMaterial::ShaderTextureValue& texture : material.shader_textures) {
+            writer.String(texture.name);
+            writer.Raw(texture.texture);
+        }
     }
     writer.Raw(static_cast<std::uint32_t>(model.meshes.size()));
     for (const ModelMesh& mesh : model.meshes) {
@@ -62,6 +74,7 @@ void WriteModelData(Writer& writer, const Model& model) {
         writer.Array(mesh.vertices);
         writer.Array(mesh.indices);
         writer.Array(mesh.skin);
+        writer.Array(mesh.extra);
     }
     writer.Raw(static_cast<std::uint32_t>(model.instances.size()));
     for (const ModelInstance& instance : model.instances) {
@@ -127,6 +140,28 @@ bool ReadModelData(Reader& reader, Model& model, int version) {
             return false;
         }
         material.blend = blend != 0;
+        if (version >= 7) {
+            std::uint32_t parameter_count = 0;
+            if (!reader.String(material.shader) || !reader.Raw(parameter_count) || parameter_count > 256) {
+                return false;
+            }
+            material.shader_parameters.resize(parameter_count);
+            for (ModelMaterial::ShaderParameterValue& parameter : material.shader_parameters) {
+                if (!reader.String(parameter.name) || !reader.Array(parameter.words)) {
+                    return false;
+                }
+            }
+            std::uint32_t texture_count = 0;
+            if (!reader.Raw(texture_count) || texture_count > 64) {
+                return false;
+            }
+            material.shader_textures.resize(texture_count);
+            for (ModelMaterial::ShaderTextureValue& texture : material.shader_textures) {
+                if (!reader.String(texture.name) || !reader.Raw(texture.texture)) {
+                    return false;
+                }
+            }
+        }
         material.double_sided = double_sided != 0;
         material.occlusion_in_orm = occlusion_in_orm != 0;
         material.occlusion_uv_set = occlusion_uv_set;
@@ -138,7 +173,10 @@ bool ReadModelData(Reader& reader, Model& model, int version) {
     for (ModelMesh& mesh : model.meshes) {
         std::int32_t material_index = 0;
         if (!reader.String(mesh.name) || !reader.Raw(material_index) || !ReadVertices(reader, mesh.vertices, version) ||
-            !reader.Array(mesh.indices) || !reader.Array(mesh.skin)) {
+            !reader.Array(mesh.indices) || !reader.Array(mesh.skin) || (version >= 7 && !reader.Array(mesh.extra))) {
+            return false;
+        }
+        if (!mesh.extra.empty() && mesh.extra.size() != mesh.vertices.size()) {
             return false;
         }
         mesh.material_index = material_index;
@@ -174,10 +212,10 @@ bool ReadModelData(Reader& reader, Model& model, int version) {
 }
 
 int GetModelFileVersion(const std::uint8_t* bytes, size_t size) {
-    const char* const headers[] = {kModelFileHeader, kModelFileHeaderVersion5, kModelFileHeaderVersion4, kModelFileHeaderVersion3,
-                                   kModelFileHeaderVersion2};
-    const int versions[] = {6, 5, 4, 3, 2};
-    for (int i = 0; i < 5; ++i) {
+    const char* const headers[] = {kModelFileHeader, kModelFileHeaderVersion6, kModelFileHeaderVersion5, kModelFileHeaderVersion4,
+                                   kModelFileHeaderVersion3, kModelFileHeaderVersion2};
+    const int versions[] = {7, 6, 5, 4, 3, 2};
+    for (int i = 0; i < 6; ++i) {
         const size_t length = std::strlen(headers[i]);
         if (size >= length && std::memcmp(bytes, headers[i], length) == 0) {
             return versions[i];

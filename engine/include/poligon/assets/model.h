@@ -53,6 +53,21 @@ struct ModelMaterial {
     // Not read from model files (Assimp leaves glTF material extras out); set by the asset
     // list's `occlusion_direct` or by code.
     float occlusion_direct = 0.0f;
+    // A material shader (docs/en/shaders.md), set by the asset list's material blocks: its
+    // name (a `shader` asset of the list), its parameters as the 32-bit words the shader reads,
+    // and its textures by name, each an index into the cooked model's textures. Empty: the
+    // standard material.
+    std::string shader;
+    struct ShaderParameterValue {
+        std::string name;
+        std::vector<std::uint32_t> words;
+    };
+    std::vector<ShaderParameterValue> shader_parameters;
+    struct ShaderTextureValue {
+        std::string name;
+        std::int32_t texture = -1;
+    };
+    std::vector<ShaderTextureValue> shader_textures;
     // Light the surface gives off (glTF emissiveFactor, KHR_materials_emissive_strength and
     // emissiveTexture; the emissive color of other formats). Black when the file has none.
     Color emissive{0.0f, 0.0f, 0.0f, 1.0f};
@@ -69,6 +84,10 @@ struct ModelMesh {
     // For a mesh that bends with the model's skeleton: one entry per vertex, saying which
     // joints it follows. Empty for a rigid mesh.
     std::vector<SkinVertex> skin;
+    // The extra vertex stream (MeshVertexExtra), from glTF COLOR_0, TANGENT, TEXCOORD_2 and
+    // TEXCOORD_3 when the file has any of them. Only meshes whose material's shader reads it
+    // (MATERIAL_VERTEX_EXTRA) keep it through cooking and get it on the graphics card.
+    std::vector<MeshVertexExtra> extra;
 };
 
 // Says "draw this mesh here". A model file is a tree of named nodes with transforms; the tree

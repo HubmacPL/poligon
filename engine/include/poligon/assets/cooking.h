@@ -27,10 +27,61 @@ namespace poligon {
 //     lod lods/pine/lod2/pine.gltf
 //     impostor impostors/pine.impostor
 //
-// A line "texture NAME" or "model NAME" starts an asset; the lines after it, up to the next
-// such line, set it. Paths are relative to the source folder. Names use / and no spaces.
+//     # A material shader built by poligon_shader_tool (docs/en/shaders.md).
+//     shader leaves
+//     source C:/game/build/bin/shaders/leaves.pshader
+//
+//     # A tree whose leaves use it: settings of the material named "Leaves" in the file.
+//     model trees/aspen
+//     source veg/aspen.gltf
+//     material Leaves
+//     material_shader leaves
+//     parameter translucency_color 2.9 3.0 1.9
+//     material_texture thickness from normal channels a format bc4 color 0
+//
+// A line "texture NAME", "model NAME" or "shader NAME" starts an asset; the lines after it, up
+// to the next such line, set it. Within a model, "material NAME" (a material of the file, * for
+// all) starts the settings of that material, up to the next "material" line or asset. Paths are
+// relative to the source folder (a shader's may also be absolute). Names use / and no spaces.
 
-enum class AssetKind { Texture, Model };
+enum class AssetKind { Texture, Model, Shader };
+
+// One texture of a material shader, set in a model's material block:
+//     material_texture NAME from SLOT|file PATH [channels CHANNELS] [format F] [color 0|1]
+// SLOT is one of the material's own images in the model file (base_color, normal, orm,
+// emissive, occlusion); PATH an image file. CHANNELS picks, for the texture's red, green, blue
+// and alpha in order, a channel of the image (r, g, b, a) or 0 or 1; those not given are 0
+// (1 for alpha). The format defaults by the channels given: 1 bc4, 2 bc5, 4 bc3, else bc1.
+struct MaterialTextureSetting {
+    std::string name;
+    std::string from;   // the slot, or empty when `file` is used
+    std::string file;
+    std::string channels;
+    TextureFormat format = TextureFormat::Bc1;
+    bool has_format = false;
+    bool is_color = false;
+    bool has_color = false;
+    int line = 0;
+};
+
+// One parameter of a material shader: its values as written, as many as its type has
+// components (a float3 takes three numbers; arrays are set from code).
+struct MaterialParameterSetting {
+    std::string name;
+    std::vector<std::string> values;
+    int line = 0;
+};
+
+// A model's material block: which material of the file, its shader, parameters and textures.
+// Textures of the shader named like the material's own images (base_color, normal, orm,
+// emissive, occlusion) get those images unless a material_texture line says otherwise.
+struct MaterialSettings {
+    std::string material;  // "*" = all
+    std::string shader;    // a "shader" asset of the list
+    std::vector<MaterialParameterSetting> parameters;
+    std::vector<MaterialTextureSetting> textures;
+    int line = 0;
+};
 
 struct AssetEntry {
     AssetKind kind = AssetKind::Texture;
@@ -41,6 +92,7 @@ struct AssetEntry {
     bool is_color = true;
     float coverage_cutoff = 0.0f;  // see TextureOptions::coverage_cutoff
     int max_size = 0;              // 0 = keep the source's size
+    std::string channels;          // see MaterialTextureSetting; empty = as the image has them
     // --- Model ---
     // Simpler levels of detail, most detailed first: files whose nodes are named like the
     // full model's (a simpler level of node "Leaves" replaces node "Leaves").
@@ -54,6 +106,8 @@ struct AssetEntry {
     // Materials the file marks as "blend" that are cooked as cut-outs at 0.5 instead (leaves:
     // blending thousands of leaf cards one by one would be enormously dear), by name; "*" = all.
     std::vector<std::string> blend_as_cutout;
+    // Material shaders for the model's materials (see MaterialSettings).
+    std::vector<MaterialSettings> materials;
     // The line in the list file where the asset starts, for error messages.
     int line = 0;
 };

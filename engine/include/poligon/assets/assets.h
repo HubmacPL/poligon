@@ -91,6 +91,10 @@ public:
     TextureHandle LoadTexture(Renderer& renderer, const std::string& name, std::string& error);
     const CompressedImage* LoadImage(const std::string& name, std::string& error);
     const LoadedModel* LoadModel(Renderer& renderer, const std::string& name, std::string& error);
+    // A material shader cooked from the list's "shader" asset (NAME.pshader), made into
+    // pipelines by Renderer::CreateMaterialShader once; later calls give the same handle.
+    // Models whose materials name a shader load it themselves. Main thread only.
+    MaterialShaderHandle LoadMaterialShader(Renderer& renderer, const std::string& name, std::string& error);
 
     // The raw bytes of a cooked file ("trees/pine.pmodel"). Safe from any thread.
     bool ReadFile(const std::string& file_name, std::vector<std::uint8_t>& bytes) const;
