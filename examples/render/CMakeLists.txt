@@ -17,3 +17,7 @@ poligon_add_example(lights ${CMAKE_BINARY_DIR}/test_output/example_lights.png)
 poligon_add_example(occlusion_map ${CMAKE_BINARY_DIR}/test_output/example_occlusion_map.png)
 poligon_add_example(sky_brightness ${CMAKE_BINARY_DIR}/test_output/example_sky_brightness.png)
 poligon_add_example(sea_horizon ${CMAKE_BINARY_DIR}/test_output/example_sea_horizon.png)
+# A game's material shader (docs/en/shaders.md), built at build time like a game's.
+poligon_add_example(material_shader ${CMAKE_BINARY_DIR}/test_output/example_material_shader.png
+                    ${CMAKE_BINARY_DIR}/bin/shaders/example_leaves.pshader)
+poligon_add_material_shader(example_material_shader NAME example_leaves SOURCE material_shader/leaves.material.hlsl)
