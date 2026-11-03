@@ -1,4 +1,4 @@
-// Fragment shader of the depth pass (meshes and terrain). Depth is written as in the shadow
+// Fragment shader of the terrain in the depth pass (materials have their own, entry_depth_only.hlsli). Depth is written as in the shadow
 // pass (cut-out leaves and fading plants keep their shape), and the motion image gets the
 // point's motion on screen since the previous frame (motion vectors): where it was minus
 // where it is, in texture coordinates. Temporal anti-aliasing reads its history there, so
@@ -10,10 +10,10 @@ Texture2D<float4> base_texture : register(t0, space2);
 [[vk::combinedImageSampler]][[vk::binding(0, 2)]]
 SamplerState base_sampler : register(s0, space2);
 
-cbuffer MaterialUniforms : register(b0, space3) {
-    float4 material_factors;  // z: alpha cutoff, w: the frame's noise offset
-    float4 material_flags;
-    float4 material_shading;
+// Uniform buffer 1, as a material's (poligon_internal/material_bindings.hlsli): buffer 0 is the
+// frame's in these passes. x: alpha cutoff, w: the frame's noise offset.
+cbuffer MaterialUniforms : register(b1, space3) {
+    float4 material_engine;
 };
 
 struct FragmentInput {
@@ -28,12 +28,12 @@ struct FragmentInput {
 };
 
 float2 main(FragmentInput input) : SV_Target0 {
-    if (!KeptByFade(input.fade, input.clip_position.xy + float2(material_factors.w, 0.0))) {
+    if (!KeptByFade(input.fade, input.clip_position.xy + float2(material_engine.w, 0.0))) {
         discard;
     }
-    if (material_factors.z > 0.0) {
+    if (material_engine.x > 0.0) {
         float alpha = base_texture.Sample(base_sampler, input.uv).a * input.color.a;
-        if (alpha < material_factors.z) {
+        if (alpha < material_engine.x) {
             discard;
         }
     }

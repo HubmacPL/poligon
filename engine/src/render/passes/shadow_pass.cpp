@@ -126,6 +126,8 @@ void Renderer::Impl::RenderShadowPass(FrameContext& frame) {
         if (pass == nullptr) {
             FatalSdlError("cannot begin shadow pass");
         }
+        // The frame's values, for materials whose Surface reads them (its alpha is all this pass uses).
+        SDL_PushGPUFragmentUniformData(commands, 0, &frame.frame_uniforms, sizeof(frame.frame_uniforms));
         SDL_GPUGraphicsPipeline* bound_pipeline = nullptr;
         const float tile_size = static_cast<float>(impl.config.shadow_map_size);
         for (int cascade = 0; cascade < kCascadeCount; ++cascade) {
@@ -149,14 +151,7 @@ void Renderer::Impl::RenderShadowPass(FrameContext& frame) {
                 impl.BindMeshPipeline(pass, kShadowPass, command, bound_pipeline);
                 const ObjectUniforms object_uniforms = Impl::MakeObjectUniforms(command);
                 SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-                const MaterialUniforms material_uniforms =
-                    Impl::MakeMaterialUniforms(command.material, impl.temporal_noise_offset);
-                SDL_PushGPUFragmentUniformData(commands, 0, &material_uniforms, sizeof(material_uniforms));
-
-                SDL_GPUTextureSamplerBinding binding{};
-                binding.texture = impl.GetTexture(command.material.texture, impl.white_texture);
-                binding.sampler = impl.texture_sampler;
-                SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+                impl.BindMaterial(commands, pass, kShadowPass, command.material, false, DrawUniforms{});
                 impl.DrawCommandGeometry(pass, command);
             }
             impl.DrawInstanceBatches(commands, pass, kShadowPass, 1 + cascade, false, bound_pipeline);

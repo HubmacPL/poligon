@@ -16,24 +16,6 @@ void Renderer::Impl::AddLightingBindings(SDL_GPUTextureSamplerBinding* bindings)
     bindings[3].sampler = shadow_sampler;
 }
 
-void Renderer::Impl::FillMeshBindings(const Material& material, bool ao_on, SDL_GPUTextureSamplerBinding* bindings) const {
-    bindings[0].texture = GetTexture(material.texture, white_texture);
-    bindings[0].sampler = texture_sampler;
-    bindings[1].texture = GetTexture(material.normal_texture, flat_normal_texture);
-    bindings[1].sampler = texture_sampler;
-    bindings[2].texture = GetTexture(material.orm_texture, white_texture);
-    bindings[2].sampler = texture_sampler;
-    bindings[3].texture = shadow_atlas;
-    bindings[3].sampler = shadow_sampler;
-    bindings[4].texture = ao_on ? ao_target : textures[white_texture.id - 1];
-    bindings[4].sampler = clamp_sampler;
-    AddLightingBindings(&bindings[5]);
-    bindings[9].texture = GetTexture(material.emissive_texture, white_texture);
-    bindings[9].sampler = texture_sampler;
-    bindings[10].texture = GetTexture(material.occlusion_texture, white_texture);
-    bindings[10].sampler = texture_sampler;
-}
-
 void Renderer::Impl::DrawCommandGeometry(SDL_GPURenderPass* pass, const DrawCommand& command) {
     const Mesh& mesh = meshes[command.mesh_id - 1];
     SDL_GPUBufferBinding vertex_bindings[2]{};
@@ -65,13 +47,26 @@ glm::vec4 Renderer::Impl::WindUniform() const {
     return glm::vec4(direction.x, direction.y, glm::max(environment.wind_strength, 0.0f), environment.wind_time);
 }
 
+void Renderer::Impl::BindVertexTextures(SDL_GPURenderPass* pass) const {
+    // Slots 0 to 3: the material's vertex textures; 4: the trample map.
+    SDL_GPUTextureSamplerBinding bindings[5]{};
+    for (int i = 0; i < 4; ++i) {
+        bindings[i].texture = textures[white_texture.id - 1];
+        bindings[i].sampler = texture_sampler;
+    }
+    bindings[4].texture = trample_texture != nullptr && trample_info.w > 0.0f ? trample_texture : no_trample_texture;
+    bindings[4].sampler = linear_clamp_sampler;
+    SDL_BindGPUVertexSamplers(pass, 0, bindings, 5);
+}
+
 void Renderer::Impl::BindMeshPipeline(SDL_GPURenderPass* pass, MeshPass mesh_pass, const DrawCommand& command,
                       SDL_GPUGraphicsPipeline*& bound_pipeline) {
     SDL_GPUGraphicsPipeline* pipeline =
-        mesh_pipelines[mesh_pass][command.skinned ? 1 : 0][command.material.double_sided ? 1 : 0];
+        material_shaders[0].mesh[mesh_pass][command.skinned ? kSkinned : kRigid][command.material.double_sided ? 1 : 0];
     if (pipeline != bound_pipeline) {
         SDL_BindGPUGraphicsPipeline(pass, pipeline);
         bound_pipeline = pipeline;
+        BindVertexTextures(pass);
         if (command.skinned) {
             SDL_BindGPUVertexStorageBuffers(pass, 0, &joint_buffer, 1);
         }
@@ -89,12 +84,7 @@ void Renderer::Impl::DrawDepthGeometry(SDL_GPUCommandBuffer* commands, SDL_GPURe
         BindMeshPipeline(pass, kDepthPass, command, bound_pipeline);
         const ObjectUniforms object_uniforms = MakeObjectUniforms(command);
         SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-        const MaterialUniforms material_uniforms = MakeMaterialUniforms(command.material, temporal_noise_offset);
-        SDL_PushGPUFragmentUniformData(commands, 0, &material_uniforms, sizeof(material_uniforms));
-        SDL_GPUTextureSamplerBinding binding{};
-        binding.texture = GetTexture(command.material.texture, white_texture);
-        binding.sampler = texture_sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+        BindMaterial(commands, pass, kDepthPass, command.material, false, DrawUniforms{});
         DrawCommandGeometry(pass, command);
     }
     DrawInstanceBatches(commands, pass, kDepthPass, 0, false, bound_pipeline, filter);
@@ -139,15 +129,12 @@ void Renderer::Impl::DrawInstanceBatches(SDL_GPUCommandBuffer* commands, SDL_GPU
             continue;
         }
         const Material& material = batch.material;
-        SDL_GPUGraphicsPipeline* pipeline = mesh_pipelines[mesh_pass][kInstanced][material.double_sided ? 1 : 0];
+        SDL_GPUGraphicsPipeline* pipeline = material_shaders[0].mesh[mesh_pass][kInstanced][material.double_sided ? 1 : 0];
         if (pipeline != bound_pipeline) {
             SDL_BindGPUGraphicsPipeline(pass, pipeline);
             bound_pipeline = pipeline;
             SDL_BindGPUVertexStorageBuffers(pass, 0, &instance_buffer, 1);
-            SDL_GPUTextureSamplerBinding trample_binding{};
-            trample_binding.texture = trample_texture != nullptr && trample_info.w > 0.0f ? trample_texture : no_trample_texture;
-            trample_binding.sampler = linear_clamp_sampler;
-            SDL_BindGPUVertexSamplers(pass, 0, &trample_binding, 1);
+            BindVertexTextures(pass);
         }
 
         ObjectUniforms object_uniforms;
@@ -160,19 +147,7 @@ void Renderer::Impl::DrawInstanceBatches(SDL_GPUCommandBuffer* commands, SDL_GPU
         SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
 
         if (bound_material == nullptr || !SameFragmentBindings(*bound_material, material)) {
-            const MaterialUniforms material_uniforms = MakeMaterialUniforms(material, temporal_noise_offset);
-            SDL_GPUTextureSamplerBinding bindings[11]{};
-            bindings[0].texture = GetTexture(material.texture, white_texture);
-            bindings[0].sampler = texture_sampler;
-            if (IsScenePass(mesh_pass)) {
-                SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
-                FillMeshBindings(material, ao_on, bindings);
-                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 11);
-            } else {
-                // The depth-only passes need the material only to cut out leaves.
-                SDL_PushGPUFragmentUniformData(commands, 0, &material_uniforms, sizeof(material_uniforms));
-                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 1);
-            }
+            BindMaterial(commands, pass, mesh_pass, material, ao_on, DrawUniforms{});
             bound_material = &material;
         }
 
@@ -274,7 +249,7 @@ void Renderer::Impl::DrawTerrainBatch(SDL_GPUCommandBuffer* commands, SDL_GPURen
     } else {
         // The depth-only passes use the leaf-cutting shader with nothing to cut.
         MaterialUniforms material_uniforms{};
-        SDL_PushGPUFragmentUniformData(commands, 0, &material_uniforms, sizeof(material_uniforms));
+        SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
         SDL_GPUTextureSamplerBinding binding{};
         binding.texture = textures[white_texture.id - 1];
         binding.sampler = texture_sampler;
@@ -294,7 +269,8 @@ void Renderer::Impl::DrawTerrainBatch(SDL_GPUCommandBuffer* commands, SDL_GPURen
 
 void Renderer::Impl::DrawImpostorBatch(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, MeshPass mesh_pass, int list, bool ao_on,
                        const InstanceBatch& batch, SDL_GPUGraphicsPipeline*& bound_pipeline) {
-    SDL_GPUGraphicsPipeline* pipeline = impostor_pipelines[mesh_pass];
+    SDL_GPUGraphicsPipeline* pipeline =
+        mesh_pass == kDepthPass ? impostor_pipelines[kDepthPass] : material_shaders[0].impostor[mesh_pass];
     if (pipeline == nullptr) {
         return;  // the shadow pass
     }
@@ -309,27 +285,21 @@ void Renderer::Impl::DrawImpostorBatch(SDL_GPUCommandBuffer* commands, SDL_GPURe
     vertex_uniforms.camera_frames = glm::vec4(0.0f, 0.0f, 0.0f, static_cast<float>(impostor.frames_per_side));  // camera at 0
     vertex_uniforms.batch = glm::vec4(static_cast<float>(batch.list_first[list]), 0.0f, 0.0f, 0.0f);
     SDL_PushGPUVertexUniformData(commands, 1, &vertex_uniforms, sizeof(vertex_uniforms));
-    ImpostorMaterial material;
-    material.material =
-        glm::vec4(kImpostorAlphaCutoff, kImpostorRoughness, temporal_noise_offset, impostor.has_occlusion ? 1.0f : 0.0f);
-    material.shading = glm::vec4(glm::clamp(batch.options.occlusion_direct, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
+    // The impostor's own values (entry_impostor.hlsli, impostor_depth.frag.hlsl).
+    DrawUniforms draw;
+    draw.engine = glm::vec4(kImpostorAlphaCutoff, kImpostorRoughness, temporal_noise_offset, impostor.has_occlusion ? 1.0f : 0.0f);
+    draw.engine_more = glm::vec4(glm::clamp(batch.options.occlusion_direct, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
 
-    SDL_GPUTextureSamplerBinding bindings[8]{};
-    bindings[0].texture = textures[impostor.color.id - 1];
-    bindings[0].sampler = texture_sampler;
+    SDL_GPUTextureSamplerBinding atlases[kPassTextureSlots]{};
+    atlases[0].texture = textures[impostor.color.id - 1];
+    atlases[0].sampler = texture_sampler;
+    atlases[1].texture = textures[impostor.normal.id - 1];
+    atlases[1].sampler = texture_sampler;
     if (IsScenePass(mesh_pass)) {
-        SDL_PushGPUFragmentUniformData(commands, 1, &material, sizeof(material));
-        bindings[1].texture = textures[impostor.normal.id - 1];
-        bindings[1].sampler = texture_sampler;
-        bindings[2].texture = shadow_atlas;
-        bindings[2].sampler = shadow_sampler;
-        bindings[3].texture = ao_on ? ao_target : textures[white_texture.id - 1];
-        bindings[3].sampler = clamp_sampler;
-        AddLightingBindings(&bindings[4]);
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 8);
+        BindMaterial(commands, pass, mesh_pass, batch.material, ao_on, draw, atlases);
     } else {
-        SDL_PushGPUFragmentUniformData(commands, 0, &material, sizeof(material));
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 1);
+        SDL_PushGPUFragmentUniformData(commands, 2, &draw, sizeof(draw));
+        SDL_BindGPUFragmentSamplers(pass, 0, atlases, 1);
     }
 
     const Mesh& card = meshes[batch.mesh_id - 1];
@@ -439,26 +409,6 @@ void Renderer::Impl::AddDrawCommand(const DrawCommand& command) {
     } else {
         draw_commands.push_back(command);
     }
-}
-
-MaterialUniforms Renderer::Impl::MakeMaterialUniforms(const Material& material, float noise_offset) {
-    MaterialUniforms uniforms;
-    float alpha_cutoff = material.alpha_cutoff;
-    if (material.blend == BlendMode::Cutout && alpha_cutoff <= 0.0f) {
-        alpha_cutoff = 0.5f;
-    } else if (material.blend == BlendMode::Blend) {
-        alpha_cutoff = 0.0f;  // alpha blends instead
-    }
-    uniforms.factors = glm::vec4(material.metallic, material.roughness, alpha_cutoff, noise_offset);
-    uniforms.flags = glm::vec4(material.normal_texture.id != 0 ? 1.0f : 0.0f, material.orm_texture.id != 0 ? 1.0f : 0.0f,
-                               material.occlusion_in_orm ? 1.0f : 0.0f,
-                               material.double_sided ? (material.back_faces_keep_normal ? 2.0f : 1.0f) : 0.0f);
-    uniforms.shading = glm::vec4(glm::clamp(material.normal_up, 0.0f, 1.0f), material.occlusion_texture.id != 0 ? 1.0f : 0.0f,
-                                material.occlusion_uv_set == 1 ? 1.0f : 0.0f, glm::clamp(material.occlusion_direct, 0.0f, 1.0f));
-    const float strength = glm::max(material.emissive_strength, 0.0f);
-    uniforms.emissive = glm::vec4(glm::max(glm::vec3(material.emissive.r, material.emissive.g, material.emissive.b), 0.0f) * strength,
-                                  material.emissive_texture.id != 0 ? 1.0f : 0.0f);
-    return uniforms;
 }
 
 } // namespace poligon

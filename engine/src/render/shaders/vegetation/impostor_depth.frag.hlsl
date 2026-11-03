@@ -5,7 +5,8 @@
 #define IMPOSTOR_FRAGMENT
 #include "impostor.hlsli"
 
-cbuffer ImpostorMaterial : register(b0, space3) {
+// Uniform buffer 2, as a material's draw data (the frame's is buffer 0 in the depth pass).
+cbuffer ImpostorMaterial : register(b2, space3) {
     float4 impostor_material;  // x: alpha cutoff, z: the frame's noise offset
 };
 

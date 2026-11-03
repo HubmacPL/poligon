@@ -28,6 +28,8 @@ enum ShaderPackageFlags : std::uint32_t {
     kShaderReadsScene = 1u << 4,
     kShaderVertexExtra = 1u << 5,
     kShaderOwnFog = 1u << 6,
+    kShaderHasSurface = 1u << 7,
+    kShaderBlendOptional = 1u << 8,
 };
 
 // The draw paths a material is compiled for (MATERIAL_PATHS; the same bits as MATERIAL_PATH_*).

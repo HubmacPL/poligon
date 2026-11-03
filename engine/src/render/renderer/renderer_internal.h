@@ -31,6 +31,7 @@
 #include "poligon/core/fatal_error.h"
 #include "poligon/core/texture_compression.h"
 #include "poligon/render/renderer.h"
+#include "poligon/render/shader_package.h"
 #include "../resources/atmosphere_state.h"
 #include "../resources/decal_state.h"
 #include "../resources/ground_strip_state.h"
@@ -102,6 +103,8 @@ struct FragmentFrameUniforms {
     glm::vec4 blend_fog{0.0f};     // x: 1 = volumetric fog image bound, y: density at the base height, z: height falloff, w: base height relative to the camera
     glm::vec4 blend_screen{0.0f};  // xy: scene image size in pixels, z: how far the fog was walked (kFogWalkDistance)
     glm::mat4 blend_inverse_view_projection{1.0f};
+    glm::vec4 camera_absolute{0.0f};  // xyz: the camera's world position in floats
+    glm::vec4 frame_time{0.0f};       // x: Environment::wind_time
 };
 
 // The sky light map (RenderSkyLightPass): the captured sky, faces kSkyCaptureSize pixels wide
@@ -152,7 +155,11 @@ struct CloudUniforms {
     glm::vec4 weather;  // x: Environment::cloud_variation
 };
 
+// A material's uniform buffer (MaterialUniforms in poligon_internal/material_bindings.hlsli):
+// the engine's part, then the material shader's MaterialParameters; here the standard
+// material's (standard.material.hlsl).
 struct MaterialUniforms {
+    glm::vec4 engine;   // x: the alpha cutoff (0: none), w: the frame's noise offset
     glm::vec4 factors;
     glm::vec4 flags;
     glm::vec4 shading;  // x: Material::normal_up, y: has occlusion texture, z: occlusion reads uv1, w: Material::occlusion_direct.
@@ -455,6 +462,32 @@ inline bool IsScenePass(MeshPass pass) {
 }
 // How a mesh's vertices are placed: by one transform, by a skeleton, or once per instance.
 enum MeshKind { kRigid, kSkinned, kInstanced, kMeshKindCount };
+
+// The texture slots of a material's fragment variants (docs/en/shaders.md, Bindings): the
+// material's own, the frame's (shadows, spot shadows, sky light map, cloud shadow, sky
+// occlusion, ambient occlusion), the pass's.
+constexpr int kMaterialTextureSlots = 8;
+constexpr int kFrameTextureSlots = 6;
+constexpr int kPassTextureSlots = 2;
+constexpr int kLitTextureSlots = kMaterialTextureSlots + kFrameTextureSlots + kPassTextureSlots;
+
+// A draw's own uniform buffer (DrawUniforms in material_bindings.hlsli): the engine's part (the
+// impostor path's values), then the material's MaterialDrawData.
+struct DrawUniforms {
+    glm::vec4 engine{0.0f};
+    glm::vec4 engine_more{0.0f};
+};
+
+// A material shader on the graphics card: its package's reflection and its pipelines, per pass,
+// kind of mesh and cull mode (0: back faces culled, 1: none); impostors per scene pass; baking.
+struct MaterialShaderData {
+    ShaderPackage package;  // the variants' code is dropped once the pipelines are made
+    SDL_GPUGraphicsPipeline* mesh[kMeshPassCount][kMeshKindCount][2] = {};
+    SDL_GPUGraphicsPipeline* impostor[kMeshPassCount] = {};
+    SDL_GPUGraphicsPipeline* bake[2] = {};
+    int pipeline_count = 0;
+    bool alive = false;
+};
 
 // The lists of instances a batch is culled into: the camera's view, then one per cascade.
 // The view, the sun's cascades, then the spot lights with shadows.
@@ -774,8 +807,6 @@ struct Renderer::Impl {
     int luminance_index = 0;
     bool has_luminance_history = false;
 
-    SDL_GPUGraphicsPipeline* prepass_pipeline = nullptr;
-    SDL_GPUGraphicsPipeline* prepass_pipeline_double_sided = nullptr;
     // Ambient occlusion by XeGTAO (renderer/gtao.cpp).
     GtaoPipelines gtao_pipelines;
     SDL_GPUGraphicsPipeline* fog_pipeline = nullptr;
@@ -840,8 +871,34 @@ struct Renderer::Impl {
 
     // The two lighting textures every lit surface reads, after its others (lighting.hlsli).
     void AddLightingBindings(SDL_GPUTextureSamplerBinding* bindings) const;
+    // Material shaders (renderer/material_shaders.cpp). material_shaders[0] is the standard
+    // material, made from the engine's own package in CreatePipelines.
+    std::vector<MaterialShaderData> material_shaders;
+    SDL_GPUShader* CreateShaderFromVariant(const ShaderVariant& variant) const;
+    void CreateMaterialPipelines(const ShaderPackage& package, MaterialShaderData& data);
+    void ReleaseMaterialShader(MaterialShaderData& data);
+    // Slots 0 to 7: the material's textures; 8 to 13: the frame's.
+    void FillMaterialTextures(const Material& material, SDL_GPUTextureSamplerBinding* bindings) const;
+    void FillFrameTextures(bool ao_on, SDL_GPUTextureSamplerBinding* bindings) const;
+    // A material's values and textures for one draw in `mesh_pass`: its uniform buffers, its
+    // textures, and in lit passes the frame's textures (ambient occlusion among them) and the
+    // pass's (`pass_textures`: two, slots 14 and 15, null ones get a dummy).
+    void BindMaterial(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, MeshPass mesh_pass, const Material& material,
+                      bool ao_on, const DrawUniforms& draw, const SDL_GPUTextureSamplerBinding* pass_textures = nullptr);
+    // The pipeline states of the passes that draw meshes (made in CreatePipelines; shaders and
+    // cull mode filled per material), the vertex inputs of each kind of mesh, and baking.
+    SDL_GPUGraphicsPipelineCreateInfo mesh_pass_infos[kMeshPassCount] = {};
+    SDL_GPUVertexInputState mesh_vertex_input[kMeshKindCount] = {};
+    SDL_GPUVertexBufferDescription mesh_vertex_buffers[2] = {};
+    SDL_GPUVertexAttribute rigid_attributes[4] = {};
+    SDL_GPUVertexAttribute skinned_attributes[6] = {};
+    SDL_GPUColorTargetDescription scene_target_description{};
+    SDL_GPUColorTargetDescription motion_target_description{};
+    SDL_GPUColorTargetDescription blend_target_description{};
+    SDL_GPUColorTargetDescription bake_target_descriptions[2] = {};
+    SDL_GPUGraphicsPipelineCreateInfo bake_pass_info{};
+    SDL_GPUShader* impostor_vertex_shader = nullptr;
     // The nine textures of a lit mesh's fragment shader (mesh.frag.hlsl) for `material`.
-    void FillMeshBindings(const Material& material, bool ao_on, SDL_GPUTextureSamplerBinding* bindings) const;
 
     SDL_GPUTexture* CreateVolume(int size, const std::vector<std::uint8_t>& bytes);
 
@@ -872,8 +929,6 @@ struct Renderer::Impl {
     // TAA averages them out. 0 with TAA off, so single frames stay as they were.
     float temporal_noise_offset = 0.0f;
 
-    // Indexed by pass, by "is the mesh skinned" and by "is the material double-sided".
-    SDL_GPUGraphicsPipeline* mesh_pipelines[kMeshPassCount][kMeshKindCount][2] = {};
     // Instancing: the transforms as submitted, the batches, and the culled transforms of
     // all batches and lists one after another, with the buffer they are copied to.
     std::vector<glm::mat4> instance_sources;
@@ -895,7 +950,7 @@ struct Renderer::Impl {
     std::vector<ImpostorData> impostors;
     // The square every impostor is drawn with; made with the first impostor.
     MeshHandle impostor_card;
-    // Scene and depth pass; impostors cast no shadows.
+    // The depth pass (the scene passes are each material's); impostors cast no shadows.
     SDL_GPUGraphicsPipeline* impostor_pipelines[kMeshPassCount] = {};
 
     std::vector<TerrainData> terrains;
@@ -921,9 +976,6 @@ struct Renderer::Impl {
     SDL_GPUTransferBuffer* joint_transfer = nullptr;
     Uint32 joint_transfer_capacity = 0;
 
-    SDL_GPUGraphicsPipeline* mesh_pipeline = nullptr;
-    SDL_GPUGraphicsPipeline* mesh_pipeline_double_sided = nullptr;
-    SDL_GPUGraphicsPipeline* shadow_pipeline = nullptr;
     SDL_GPUGraphicsPipeline* sky_pipeline = nullptr;
     SDL_GPUGraphicsPipeline* tonemap_pipeline = nullptr;
 
@@ -1117,6 +1169,8 @@ struct Renderer::Impl {
     glm::vec4 WindUniform() const;
 
     // Binds the pipeline a draw command needs in the given pass, unless it is bound already.
+    // The vertex shader's textures: the material's four (dummies for now) and the trample map.
+    void BindVertexTextures(SDL_GPURenderPass* pass) const;
     void BindMeshPipeline(SDL_GPURenderPass* pass, MeshPass mesh_pass, const DrawCommand& command,
                           SDL_GPUGraphicsPipeline*& bound_pipeline);
 

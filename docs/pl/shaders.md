@@ -137,15 +137,14 @@ Shader pikseli wariantu z oświetleniem, w kolejności SDL (najpierw tekstury z 
 
 | Miejsca | Co |
 |---|---|
-| tekstury 0 do 7 | własne materiału, w kolejności przydzielonej przy budowaniu (nieużyte dostają atrapę) |
-| tekstury 8 do 12 | klatki, filtrowane albo porównywane: kaskady cieni słońca (porównanie), cienie reflektorów (porównanie), mapa światła nieba (sześcian z poziomami), cień chmur, zasłonięcie nieba |
-| tekstury 13 do 15 | przebiegu: `blend` obraz mgły wolumetrycznej i głębia sceny; z `MATERIAL_READS_SCENE` też kolor sceny za powierzchnią |
-| tekstura storage 0 | okluzja otoczenia z ekranu (czytana `Load`, więc bez samplera) |
+| tekstury 0 do 7 | własne materiału, w kolejności przydzielonej przy budowaniu (nieużyte dostają atrapę); z `MATERIAL_READS_SCENE` miejsce 7 to kolor sceny za powierzchnią |
+| tekstury 8 do 13 | klatki: kaskady cieni słońca (porównanie), cienie reflektorów (porównanie), mapa światła nieba (sześcian z poziomami), cień chmur, zasłonięcie nieba, okluzja otoczenia z ekranu |
+| tekstury 14 i 15 | przebiegu: `blend` obraz mgły wolumetrycznej i głębia sceny; impostory ich dwa upieczone obrazy |
 | bufor storage 0 | światła punktowe i reflektory z kafelkami |
 | bufory stałych 0 do 3 | klatka (z wartościami przebiegu mieszania, przeniesionymi tam z ich własnego bufora), materiał (część silnika, potem `MaterialParameters`), dane rysowania, światła |
 
-- **8 tekstur materiału** w każdym wariancie, żeby materiał napisany jako nieprzezroczysty pozostał poprawny, gdy jest mieszany i czyta scenę: 8 + 5 + 3 = 16. Osiem to najwięcej, o ile prosi gra (7 tekstur pękającej szyby plus scena za nią), i tyle miejsc ma jej format modelu. Materiał, który potrzebuje więcej, używa `Texture2DArray` (jedno miejsce, dowolnie wiele warstw jednego rozmiaru i formatu).
-- Okluzja otoczenia przechodzi do tekstury storage: już dziś jest czytana przez `Load`. Jej format musi pozwalać na odczyt storage na obu backendach (SDL sprawdza `SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ`); do sprawdzenia na początku poziomu 1. Jeśli nie pozwala, zostaje teksturą, a materiały z `MATERIAL_READS_SCENE` mają 7.
+- **8 tekstur materiału** w każdym wariancie (8 + 6 + 2 = 16), **7 z `MATERIAL_READS_SCENE`**, której ostatnie miejsce zajmuje scena za powierzchnią. Osiem to najwięcej, o ile prosi gra, i tyle miejsc ma jej format modelu; jej pękająca szyba (7 tekstur plus scena za nią) mieści się dokładnie. Materiał, który potrzebuje więcej, używa `Texture2DArray` (jedno miejsce, dowolnie wiele warstw jednego rozmiaru i formatu).
+- Okluzja otoczenia miała przejść do tekstury storage, żeby ósme miejsce zostało dla materiałów z załamaniem (decyzja 4). SDL GPU nie pozwala, by tekstura była naraz próbkowana i czytana jako storage (asercja w `SDL_CreateGPUTexture`, sprawdzone 2026-11-03), a inne shadery silnika próbkują ten sam obraz; zostaje więc zwykłą teksturą w miejscach klatki, czyli wariantem zapasowym z tej sekcji.
 - Cienie, mapa światła nieba i obraz mgły potrzebują filtrowania albo porównania, więc zostają teksturami z samplerami; zasoby klatki o różnych rozmiarach i formatach nie zmieszczą się w jednej tablicy.
 - Shader wierzchołków: tekstury 0 do 3 tekstury wierzchołków materiału, 4 mapa deptania, 5 wysokości terenu (droga terenu); bufor storage 0 macierze instancji albo stawów; bufory stałych 0 klatka, 1 obiekt, 2 materiał, 3 dane rysowania.
 - **Sterty deskryptorów SDL i nasze łatki** (`ports/sdl3`, [rendering.md](rendering.md), Backend): SDL kopiuje całą tabelę tekstur potoku przy każdej zmianie materiału, choćby związano mniej miejsc, więc tabela 16 widoków kosztuje 16 widoków tam, gdzie dzisiejsza 11: sterta widoków (65536) zmienia się wtedy po około 4100 zmianach materiału na jednym buforze poleceń zamiast 5950. Zmiana sterty jest poprawna dzięki pierwszej łatce (sterty zmieniają się, zanim rysowanie cokolwiek zapisze), tylko wolniejsza; zmian materiału w klatce jest dużo mniej (`forest_scene` najwyżej kilkaset). Druga łatka zapisuje tabelę samplerów tylko przy zmianie obiektu samplera; wszystkie tekstury materiałów mają jeden sampler, więc samplerów nie przybywa. Sprawdzą to znowu `descriptor_heap_test` i `many_materials_test` z nowym układem.
@@ -256,7 +255,7 @@ Przyjęte przez autora 2026-11-03; każda jest oznaczona w tekście wyżej.
 1. Tekstury deklaruje jedno makro, `POLIGON_MATERIAL_TEXTURE(TYP, NAZWA)`, bo SPIR-V dla SDL wymaga pary tekstura i sampler w jednym wiązaniu, a DXC nie połączy ich bez atrybutów.
 2. Wartości domyślne parametrów w `static const MaterialParameters kMaterialDefaults`, czytane przez kompilację próbnika.
 3. Własne narzędzie budowania na refleksji DXC; SDL_shadercross nie jest używany.
-4. 8 tekstur materiału; okluzja otoczenia jako tekstura storage.
+4. 8 tekstur materiału; okluzja otoczenia jako tekstura storage. (W SDL GPU niemożliwe, patrz Wiązania: obowiązuje wariant zapasowy, 7 tekstur dla `MATERIAL_READS_SCENE`.)
 5. Teren i woda na tym samym mechanizmie (drogi rysowania `terrain` i `water`).
 6. `Light` materiału na impostorach, z najwyżej czterema własnymi wartościami w trzecim obrazie.
 7. Dodatkowy strumień wierzchołków o stałym układzie (64 bajty) zamiast atrybutów definiowanych dowolnie przez materiał.

@@ -62,21 +62,19 @@ void Renderer::Impl::RenderBlendPass(FrameContext& frame) {
     SDL_PushGPUFragmentUniformData(commands, 0, &frame_uniforms, sizeof(frame_uniforms));
     PushLightUniforms(commands, pass, frame.width, frame.height);
 
+    // The pass's textures (slots 14 and 15): the volumetric fog and the scene's depth.
+    SDL_GPUTextureSamplerBinding pass_textures[kPassTextureSlots]{};
+    pass_textures[0].texture = frame.fog_on ? fog_target : frame.white;
+    pass_textures[0].sampler = linear_clamp_sampler;
+    pass_textures[1].texture = prepass_depth;
+    pass_textures[1].sampler = clamp_sampler;
     SDL_GPUGraphicsPipeline* bound_pipeline = nullptr;
     for (const auto& entry : order) {
         const DrawCommand& command = blended_commands[entry.second];
         BindMeshPipeline(pass, kBlendPass, command, bound_pipeline);
         const ObjectUniforms object_uniforms = MakeObjectUniforms(command);
         SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-        const MaterialUniforms material_uniforms = MakeMaterialUniforms(command.material, temporal_noise_offset);
-        SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
-        SDL_GPUTextureSamplerBinding bindings[13]{};
-        FillMeshBindings(command.material, false, bindings);
-        bindings[11].texture = frame.fog_on ? fog_target : frame.white;
-        bindings[11].sampler = linear_clamp_sampler;
-        bindings[12].texture = prepass_depth;
-        bindings[12].sampler = clamp_sampler;
-        SDL_BindGPUFragmentSamplers(pass, 0, bindings, 13);
+        BindMaterial(commands, pass, kBlendPass, command.material, false, DrawUniforms{}, pass_textures);
         DrawCommandGeometry(pass, command);
     }
     SDL_EndGPURenderPass(pass);

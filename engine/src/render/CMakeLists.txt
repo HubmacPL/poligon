@@ -23,6 +23,7 @@ add_library(poligon_render STATIC
   passes/water_pass.cpp
   renderer/drawing.cpp
   renderer/gtao.cpp
+  renderer/material_shaders.cpp
   renderer/occlusion.cpp
   renderer/pipelines.cpp
   renderer/renderer.cpp
@@ -81,8 +82,7 @@ set(POLIGON_SHADER_SHARED
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/post/gtao_main.hlsli
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/third_party/xegtao/XeGTAO.h
   ${CMAKE_CURRENT_SOURCE_DIR}/shaders/third_party/xegtao/XeGTAO.hlsli
-  ${CMAKE_CURRENT_SOURCE_DIR}/shaders/mesh/mesh.frag.hlsl
-  ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vegetation/impostor.frag.hlsl)
+  )
 
 # Compiles one HLSL file to DXIL (Direct3D 12) and SPIR-V (Vulkan) and embeds both in the
 # engine as byte arrays, so there are no shader files to find at run time.
@@ -124,24 +124,43 @@ function(poligon_embed_shader source stage symbol header)
   target_sources(poligon_render PRIVATE ${output_dir}/${header}_dxil.h ${output_dir}/${header}_spirv.h)
 endfunction()
 
+# Builds one of the engine's material shaders into a shader package with poligon_shader_tool
+# (as a game builds its own, docs/en/shaders.md) and embeds the package in the engine.
+#   source: path relative to this directory, for example shaders/materials/standard.material.hlsl
+#   name:   the package's name
+#   symbol: array name, for example kStandardMaterialPackage
+#   header: header name prefix, for example standard_material -> standard_material_package.h
+function(poligon_embed_material source name symbol header)
+  set(input ${CMAKE_CURRENT_SOURCE_DIR}/${source})
+  set(output_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/poligon_shaders)
+  set(package ${output_dir}/${header}.pshader)
+  set(embed ${POLIGON_CMAKE_DIR}/EmbedBinary.cmake)
+  add_custom_command(
+    OUTPUT ${package} ${output_dir}/${header}_package.h
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${output_dir}
+    COMMAND $<TARGET_FILE:poligon_shader_tool> material ${input} ${package} --name ${name}
+            --library ${POLIGON_SHADER_LIBRARY_DIR} --internal ${POLIGON_SHADER_INTERNAL_DIR}
+            --work ${output_dir}/${header}_variants --depfile ${output_dir}/${header}.d
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${package} -DOUTPUT=${output_dir}/${header}_package.h -DSYMBOL=${symbol} -P ${embed}
+    DEPENDS ${input} ${embed} poligon_shader_tool
+    DEPFILE ${output_dir}/${header}.d
+    COMMENT "Building material shader ${source}"
+    VERBATIM)
+  target_sources(poligon_render PRIVATE ${output_dir}/${header}_package.h)
+endfunction()
+
+poligon_embed_material(shaders/materials/standard.material.hlsl standard kStandardMaterialPackage standard_material)
+
 # mesh
 poligon_embed_shader(shaders/mesh/mesh.vert.hlsl vertex kMeshVert mesh_vert)
-poligon_embed_shader(shaders/mesh/mesh_skinned.vert.hlsl vertex kMeshSkinnedVert mesh_skinned_vert)
-poligon_embed_shader(shaders/mesh/mesh_instanced.vert.hlsl vertex kMeshInstancedVert mesh_instanced_vert)
-poligon_embed_shader(shaders/mesh/mesh.frag.hlsl fragment kMeshFrag mesh_frag)
 poligon_embed_shader(shaders/mesh/shadow.frag.hlsl fragment kShadowFrag shadow_frag)
 poligon_embed_shader(shaders/mesh/depth_motion.frag.hlsl fragment kDepthMotionFrag depth_motion_frag)
-poligon_embed_shader(shaders/mesh/mesh_after_depth.frag.hlsl fragment kMeshAfterDepthFrag mesh_after_depth_frag)
-poligon_embed_shader(shaders/mesh/mesh_blend.frag.hlsl fragment kMeshBlendFrag mesh_blend_frag)
 # terrain
 poligon_embed_shader(shaders/terrain/terrain.vert.hlsl vertex kTerrainVert terrain_vert)
 poligon_embed_shader(shaders/terrain/terrain.frag.hlsl fragment kTerrainFrag terrain_frag)
 # vegetation
 poligon_embed_shader(shaders/vegetation/impostor.vert.hlsl vertex kImpostorVert impostor_vert)
-poligon_embed_shader(shaders/vegetation/impostor.frag.hlsl fragment kImpostorFrag impostor_frag)
 poligon_embed_shader(shaders/vegetation/impostor_depth.frag.hlsl fragment kImpostorDepthFrag impostor_depth_frag)
-poligon_embed_shader(shaders/vegetation/impostor_bake.frag.hlsl fragment kImpostorBakeFrag impostor_bake_frag)
-poligon_embed_shader(shaders/vegetation/impostor_after_depth.frag.hlsl fragment kImpostorAfterDepthFrag impostor_after_depth_frag)
 # sky
 poligon_embed_shader(shaders/sky/clouds.frag.hlsl fragment kCloudsFrag clouds_frag)
 poligon_embed_shader(shaders/sky/cloud_shadow.frag.hlsl fragment kCloudShadowFrag cloud_shadow_frag)

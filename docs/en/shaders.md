@@ -137,15 +137,14 @@ Fragment shader of a lit variant, in SDL's order (textures with samplers first, 
 
 | Slots | What |
 |---|---|
-| textures 0 to 7 | the material's own, in the order the build assigned (unused ones get a dummy) |
-| textures 8 to 12 | the frame's, filtered or compared: sun shadow cascades (comparison), spot shadows (comparison), sky light map (cube with levels), cloud shadow, sky occlusion |
-| textures 13 to 15 | the pass's: `blend` the volumetric fog image and the scene depth; with `MATERIAL_READS_SCENE` also the scene's color behind |
-| storage texture 0 | screen-space ambient occlusion (read with `Load`, so no sampler) |
+| textures 0 to 7 | the material's own, in the order the build assigned (unused ones get a dummy); with `MATERIAL_READS_SCENE` slot 7 is the scene's color behind the surface |
+| textures 8 to 13 | the frame's: sun shadow cascades (comparison), spot shadows (comparison), sky light map (cube with levels), cloud shadow, sky occlusion, screen-space ambient occlusion |
+| textures 14 and 15 | the pass's: `blend` the volumetric fog image and the scene depth; impostors their two baked pictures |
 | storage buffer 0 | point and spot lights and their tiles |
 | uniform buffers 0 to 3 | frame (with the blend pass's values, moved there from their own buffer), material (engine part, then `MaterialParameters`), draw data, lights |
 
-- **8 material textures** in every variant, so that a material written for opaque use stays valid when blended and reading the scene: 8 + 5 + 3 = 16. Eight is what the game asks at most (7 textures of a breakable window plus the scene behind it) and the slots of its model format. A material that needs more uses a `Texture2DArray` (one slot, any number of layers of one size and format).
-- Ambient occlusion moves to a storage texture: it is read with `Load` already. Its format must allow storage reads on both backends (SDL checks `SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ`); to be checked first in level 1. If it does not, it stays a texture and `MATERIAL_READS_SCENE` materials get 7.
+- **8 material textures** in every variant (8 + 6 + 2 = 16), **7 with `MATERIAL_READS_SCENE`**, whose last slot holds the scene behind the surface. Eight is what the game asks at most and the slots of its model format; its breakable window (7 textures plus the scene behind it) fits exactly. A material that needs more uses a `Texture2DArray` (one slot, any number of layers of one size and format).
+- Ambient occlusion was to move to a storage texture to keep the eighth slot for refracting materials (decision 4). SDL GPU refuses a texture that is both sampled and read as storage (an assertion in `SDL_CreateGPUTexture`, checked on 2026-11-03), and the engine's other shaders sample the same image; so it stays a sampled texture in the frame's slots, the fallback this section named.
 - Shadows, the sky light map and the fog image need filtering or comparison, so they stay textures with samplers; frame resources of different sizes and formats cannot share an array.
 - Vertex shader: textures 0 to 3 the material's vertex textures, 4 the trample map, 5 the terrain heights (terrain path); storage buffer 0 the instance or joint matrices; uniform buffers 0 frame, 1 object, 2 material, 3 draw data.
 - **SDL's descriptor heaps and our patches** (`ports/sdl3`, [rendering.md](rendering.md), Backend): SDL copies the whole texture table of a pipeline on every material change, however few slots are bound, so a table of 16 views costs 16 views where today's costs 11: the view heap (65536) then changes after about 4100 material changes on one command buffer instead of 5950. A heap change is correct with the first patch (heaps change before a draw writes anything), only slower; the frame's material changes stay far below that (`forest_scene` at most a few hundred). The second patch writes a sampler table only when a sampler object changes; all material textures share one sampler, so samplers do not grow. Checked again by `descriptor_heap_test` and `many_materials_test` with the new layout.
@@ -256,7 +255,7 @@ Accepted by the author on 2026-11-03; each is marked in the text above.
 1. Textures declared by one macro, `POLIGON_MATERIAL_TEXTURE(TYPE, NAME)`, because SPIR-V for SDL needs each texture paired with its sampler at one binding and DXC cannot pair them without attributes.
 2. Parameters' defaults in `static const MaterialParameters kMaterialDefaults`, read by a probe compile.
 3. Our own build tool on DXC's reflection; SDL_shadercross is not used.
-4. 8 material textures; ambient occlusion as a storage texture.
+4. 8 material textures; ambient occlusion as a storage texture. (Not possible in SDL GPU, see Bindings: the fallback holds, 7 textures for `MATERIAL_READS_SCENE`.)
 5. Terrain and water on the same mechanism (draw paths `terrain` and `water`).
 6. The material's `Light` on impostors, with up to four custom values in a third picture.
 7. An extra vertex stream of fixed layout (64 bytes) instead of attributes the material defines freely.

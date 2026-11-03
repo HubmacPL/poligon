@@ -28,6 +28,7 @@ void Renderer::Impl::RenderSpotShadowPass(FrameContext& frame) {
     if (pass == nullptr) {
         FatalSdlError("cannot begin spot light shadow pass");
     }
+    SDL_PushGPUFragmentUniformData(commands, 0, &frame.frame_uniforms, sizeof(frame.frame_uniforms));
     SDL_GPUGraphicsPipeline* bound_pipeline = nullptr;
     for (int tile = 0; tile < lights.shadowed_count; ++tile) {
         SDL_GPUViewport viewport{};
@@ -53,12 +54,7 @@ void Renderer::Impl::RenderSpotShadowPass(FrameContext& frame) {
             BindMeshPipeline(pass, kShadowPass, command, bound_pipeline);
             const ObjectUniforms object_uniforms = MakeObjectUniforms(command);
             SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
-            const MaterialUniforms material_uniforms = MakeMaterialUniforms(command.material, temporal_noise_offset);
-            SDL_PushGPUFragmentUniformData(commands, 0, &material_uniforms, sizeof(material_uniforms));
-            SDL_GPUTextureSamplerBinding binding{};
-            binding.texture = GetTexture(command.material.texture, white_texture);
-            binding.sampler = texture_sampler;
-            SDL_BindGPUFragmentSamplers(pass, 0, &binding, 1);
+            BindMaterial(commands, pass, kShadowPass, command.material, false, DrawUniforms{});
             DrawCommandGeometry(pass, command);
         }
         DrawInstanceBatches(commands, pass, kShadowPass, kSpotShadowList + tile, false, bound_pipeline);

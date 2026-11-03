@@ -189,8 +189,7 @@ Renderer::~Renderer() {
         SDL_ReleaseGPUSampler(impl_->device, impl_->repeat_sampler);
         SDL_ReleaseGPUSampler(impl_->device, impl_->cube_sampler);
         for (SDL_GPUGraphicsPipeline* pipeline :
-             {impl_->prepass_pipeline, impl_->prepass_pipeline_double_sided, 
-              impl_->fog_pipeline, impl_->fog_composite_pipeline, impl_->bloom_down_pipeline, impl_->bloom_up_pipeline,
+             {impl_->fog_pipeline, impl_->fog_composite_pipeline, impl_->bloom_down_pipeline, impl_->bloom_up_pipeline,
               impl_->luminance_pipeline, impl_->luminance_blocks_pipeline, impl_->taa_pipeline, impl_->water_pipeline, impl_->depth_copy_pipeline,
               impl_->clouds_pipeline, impl_->cloud_shadow_pipeline, impl_->clouds_composite_pipeline, impl_->clouds_resolve_pipeline,
               impl_->sky_capture_pipeline, impl_->sky_prefilter_pipeline}) {
@@ -208,22 +207,10 @@ Renderer::~Renderer() {
         for (const BloomLevel& level : impl_->bloom_levels) {
             ReleaseTrackedTexture(impl_->device, level.texture);
         }
-        SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->mesh_pipelines[kSceneAfterDepthPass][kRigid][0]);
-        SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->mesh_pipelines[kSceneAfterDepthPass][kRigid][1]);
-        SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->mesh_pipelines[kBlendPass][kRigid][0]);
-        SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->mesh_pipelines[kBlendPass][kRigid][1]);
-        for (int pass = 0; pass < kMeshPassCount; ++pass) {
-            for (const int kind : {kSkinned, kInstanced}) {
-                if (impl_->mesh_pipelines[pass][kind][0] == nullptr) {
-                    continue;  // the blend pass has no instanced pipelines
-                }
-                // The shadow pass uses one pipeline for both kinds of material.
-                SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->mesh_pipelines[pass][kind][0]);
-                if (impl_->mesh_pipelines[pass][kind][1] != impl_->mesh_pipelines[pass][kind][0]) {
-                    SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->mesh_pipelines[pass][kind][1]);
-                }
-            }
+        for (MaterialShaderData& shader : impl_->material_shaders) {
+            impl_->ReleaseMaterialShader(shader);
         }
+        SDL_ReleaseGPUShader(impl_->device, impl_->impostor_vertex_shader);
         if (impl_->instance_buffer != nullptr) {
             ReleaseTrackedBuffer(impl_->device, impl_->instance_buffer);
         }
@@ -252,9 +239,6 @@ Renderer::~Renderer() {
         if (impl_->joint_buffer != nullptr) {
             ReleaseTrackedBuffer(impl_->device, impl_->joint_buffer);
         }
-        SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->mesh_pipeline);
-        SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->mesh_pipeline_double_sided);
-        SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->shadow_pipeline);
         SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->sky_pipeline);
         SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->tonemap_pipeline);
         ReleaseTrackedTexture(impl_->device, impl_->shadow_atlas);
@@ -957,6 +941,10 @@ void Renderer::EndFrame() {
     impl.stats.meshes_submitted = static_cast<int>(impl.draw_commands.size());
     impl.stats.meshes_drawn = static_cast<int>(impl.visible_commands.size());
 
+    // What every fragment shader of a material may read in any pass (the scene pass fills the rest).
+    frame.frame_uniforms.camera_position = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);  // lit surfaces are drawn relative to the camera
+    frame.frame_uniforms.camera_absolute = glm::vec4(glm::vec3(camera.position), 0.0f);
+    frame.frame_uniforms.frame_time = glm::vec4(environment.wind_time, 0.0f, 0.0f, 0.0f);
     impl.RenderShadowPass(frame);
     impl.RenderSpotShadowPass(frame);
     impl.RenderCloudShadowPass(frame);

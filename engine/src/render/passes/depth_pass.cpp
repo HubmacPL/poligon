@@ -48,6 +48,7 @@ void Renderer::Impl::RenderDepthPass(FrameContext& frame) {
             FatalSdlError("cannot begin depth pass");
         }
         SDL_PushGPUVertexUniformData(commands, 0, &frame_uniforms, sizeof(frame_uniforms));
+        SDL_PushGPUFragmentUniformData(commands, 0, &frame.frame_uniforms, sizeof(frame.frame_uniforms));
         return pass;
     };
     // Decals and ground strips find the surfaces they lie on in this depth image, particles and blended surfaces what hides them.

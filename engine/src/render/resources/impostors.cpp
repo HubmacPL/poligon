@@ -2,11 +2,6 @@
 
 #include "../renderer/renderer_internal.h"
 
-#include "poligon_shaders/impostor_bake_frag_dxil.h"
-#include "poligon_shaders/impostor_bake_frag_spirv.h"
-#include "poligon_shaders/mesh_vert_dxil.h"
-#include "poligon_shaders/mesh_vert_spirv.h"
-
 namespace poligon {
 
 void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per_side, int frame_size, Impostor& impostor) {
@@ -51,60 +46,9 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     const float radius = glm::length(high - low) * 0.5f * 1.02f;
 
     Impl& impl = *impl_;
-    // Pipelines that write base color and normal into two images. Made here, used once.
-    SDL_GPUShader* vertex_shader = impl.CreateShader(SDL_GPU_SHADERSTAGE_VERTEX, 0, 2, kMeshVertDxil, sizeof(kMeshVertDxil),
-                                                     kMeshVertSpirv, sizeof(kMeshVertSpirv));
-    SDL_GPUShader* fragment_shader =
-        impl.CreateShader(SDL_GPU_SHADERSTAGE_FRAGMENT, 4, 1, kImpostorBakeFragDxil, sizeof(kImpostorBakeFragDxil),
-                          kImpostorBakeFragSpirv, sizeof(kImpostorBakeFragSpirv));
-    SDL_GPUVertexBufferDescription vertex_buffer{};
-    vertex_buffer.slot = 0;
-    vertex_buffer.pitch = sizeof(MeshVertex);
-    vertex_buffer.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
-    SDL_GPUVertexAttribute attributes[4]{};
-    attributes[0].location = 0;
-    attributes[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[0].offset = offsetof(MeshVertex, position);
-    attributes[1].location = 1;
-    attributes[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
-    attributes[1].offset = offsetof(MeshVertex, normal);
-    attributes[2].location = 2;
-    attributes[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-    attributes[2].offset = offsetof(MeshVertex, uv);
-    attributes[3].location = 3;  // uv1, as in mesh.vert.hlsl
-    attributes[3].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
-    attributes[3].offset = offsetof(MeshVertex, uv1);
-    SDL_GPUColorTargetDescription target_descriptions[2]{};
-    target_descriptions[0].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    target_descriptions[1].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    SDL_GPUGraphicsPipelineCreateInfo info{};
-    info.vertex_shader = vertex_shader;
-    info.fragment_shader = fragment_shader;
-    info.vertex_input_state.vertex_buffer_descriptions = &vertex_buffer;
-    info.vertex_input_state.num_vertex_buffers = 1;
-    info.vertex_input_state.vertex_attributes = attributes;
-    info.vertex_input_state.num_vertex_attributes = 4;
-    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
-    info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-    info.rasterizer_state.enable_depth_clip = true;
-    info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
-    info.depth_stencil_state.enable_depth_test = true;
-    info.depth_stencil_state.enable_depth_write = true;
-    info.target_info.color_target_descriptions = target_descriptions;
-    info.target_info.num_color_targets = 2;
-    info.target_info.depth_stencil_format = kDepthFormat;
-    info.target_info.has_depth_stencil_target = true;
-    SDL_GPUGraphicsPipeline* pipelines[2] = {SDL_CreateGPUGraphicsPipeline(impl.device, &info), nullptr};
-    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
-    pipelines[1] = SDL_CreateGPUGraphicsPipeline(impl.device, &info);
-    SDL_ReleaseGPUShader(impl.device, vertex_shader);
-    SDL_ReleaseGPUShader(impl.device, fragment_shader);
-    if (pipelines[0] == nullptr || pipelines[1] == nullptr) {
-        FatalSdlError("cannot create impostor baking pipeline");
-    }
+    // The standard material's baking pipelines (CreateMaterialPipelines): base color and normal
+    // into two images.
+    SDL_GPUGraphicsPipeline* const* pipelines = impl.material_shaders[0].bake;
 
     const int size = frames_per_side * frame_size;
     const SDL_FColor transparent{0.0f, 0.0f, 0.0f, 0.0f};
@@ -156,6 +100,9 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
             VertexFrameUniforms frame_uniforms;
             frame_uniforms.view_projection = projection * view;
             SDL_PushGPUVertexUniformData(commands, 0, &frame_uniforms, sizeof(frame_uniforms));
+            // The frame's fragment values at rest (time 0) for a material's Surface.
+            const FragmentFrameUniforms fragment_frame{};
+            SDL_PushGPUFragmentUniformData(commands, 0, &fragment_frame, sizeof(fragment_frame));
 
             SDL_GPUViewport viewport{};
             viewport.x = static_cast<float>(column * frame_size);
@@ -175,6 +122,7 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
                 if (pipeline != bound_pipeline) {
                     SDL_BindGPUGraphicsPipeline(pass, pipeline);
                     bound_pipeline = pipeline;
+                    impl.BindVertexTextures(pass);
                 }
                 ObjectUniforms object_uniforms;
                 object_uniforms.model = part.transform;
@@ -182,17 +130,14 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
                 object_uniforms.uv_scale = glm::vec4(part.material.uv_scale, 0.0f, 0.0f);
                 SDL_PushGPUVertexUniformData(commands, 1, &object_uniforms, sizeof(object_uniforms));
                 const MaterialUniforms material_uniforms = Impl::MakeMaterialUniforms(part.material);
-                SDL_PushGPUFragmentUniformData(commands, 0, &material_uniforms, sizeof(material_uniforms));
-                SDL_GPUTextureSamplerBinding bindings[4]{};
-                bindings[0].texture = impl.GetTexture(part.material.texture, impl.white_texture);
-                bindings[0].sampler = impl.texture_sampler;
-                bindings[1].texture = impl.GetTexture(part.material.normal_texture, impl.flat_normal_texture);
-                bindings[1].sampler = impl.texture_sampler;
-                bindings[2].texture = impl.GetTexture(part.material.orm_texture, impl.white_texture);
-                bindings[2].sampler = impl.texture_sampler;
-                bindings[3].texture = impl.GetTexture(part.material.occlusion_texture, impl.white_texture);
-                bindings[3].sampler = impl.texture_sampler;
-                SDL_BindGPUFragmentSamplers(pass, 0, bindings, 4);
+                SDL_PushGPUVertexUniformData(commands, 2, &material_uniforms, sizeof(material_uniforms));
+                SDL_PushGPUFragmentUniformData(commands, 1, &material_uniforms, sizeof(material_uniforms));
+                const DrawUniforms draw{};
+                SDL_PushGPUVertexUniformData(commands, 3, &draw, sizeof(draw));
+                SDL_PushGPUFragmentUniformData(commands, 2, &draw, sizeof(draw));
+                SDL_GPUTextureSamplerBinding bindings[kMaterialTextureSlots]{};
+                impl.FillMaterialTextures(part.material, bindings);
+                SDL_BindGPUFragmentSamplers(pass, 0, bindings, kMaterialTextureSlots);
 
                 const Mesh& mesh = impl.meshes[part.mesh.id - 1];
                 SDL_GPUBufferBinding vertex_binding{};
@@ -251,8 +196,6 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     ReleaseTrackedTexture(impl.device, color_target);
     ReleaseTrackedTexture(impl.device, normal_target);
     ReleaseTrackedTexture(impl.device, depth_target);
-    SDL_ReleaseGPUGraphicsPipeline(impl.device, pipelines[0]);
-    SDL_ReleaseGPUGraphicsPipeline(impl.device, pipelines[1]);
 
     // Filtering reads across the model's outline and into smaller copies of the images, so
     // empty pixels get the colors, directions and occlusion of their neighbors. The occlusion

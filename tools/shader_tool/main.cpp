@@ -66,38 +66,41 @@ struct Options {
 };
 
 // One variant the engine knows how to build: its entry file in the internal folder, the stage,
-// what SDL GPU is told about it, and when a material needs it.
+// what SDL GPU is told about it, when a material needs it, and what it defines for the material.
+enum class BlendUse { Opaque, Blend, Any };
 struct VariantTemplate {
     const char* name;
     ShaderStage stage;
     const char* entry;
-    std::uint32_t samplers;          // kVertexMaterialSamplers: the material's vertex textures
+    std::uint32_t samplers;
     std::uint32_t storage_textures;
     std::uint32_t storage_buffers;
     std::uint32_t uniform_buffers;
-    std::uint32_t paths;             // needed when the material has any of these paths
-    int blend;                       // 1: only blended materials, 0: only opaque ones, -1: both
+    std::uint32_t paths;  // needed when the material has any of these paths
+    BlendUse blend;       // for opaque materials, blended ones, or both
+    const char* defines;  // seen by the material's own code
 };
-constexpr std::uint32_t kVertexMaterialSamplers = 0xffffffffu;
 
-// Fragment variants that light (scene, blend, impostor): 8 material textures, 5 frame ones, 3
-// of the pass, ambient occlusion as a storage texture, the lights' buffer. Depth-only ones:
-// the material's textures alone. The instanced vertex shader keeps the trample map at slot 4.
+constexpr std::uint32_t kMeshPaths = kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced;
+
+// Vertex shaders: the material's four vertex textures, the trample map (slot 4), the instance
+// or joint matrices. Fragment variants that light (scene, blend, impostor): 8 material
+// textures, 6 frame ones (ambient occlusion last), 2 of the pass, the lights' buffer. Depth-only ones: the material's textures alone. Impostors are baked with the mesh
+// path's vertex shader.
 const VariantTemplate kVariants[] = {
-    {"vertex_mesh", ShaderStage::Vertex, "entry_vertex.hlsli", kVertexMaterialSamplers, 0, 0, 4, kShaderPathMesh, -1},
-    {"vertex_skinned", ShaderStage::Vertex, "entry_vertex.hlsli", kVertexMaterialSamplers, 0, 1, 4, kShaderPathSkinned, -1},
-    {"vertex_instanced", ShaderStage::Vertex, "entry_vertex.hlsli", 5, 0, 1, 4, kShaderPathInstanced, -1},
-    {"fragment_shadow", ShaderStage::Fragment, "entry_depth_only.hlsli", 8, 0, 0, 4,
-     kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 0},
-    {"fragment_depth", ShaderStage::Fragment, "entry_depth_only.hlsli", 8, 0, 0, 4,
-     kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 0},
-    {"fragment_scene", ShaderStage::Fragment, "entry_lit.hlsli", 16, 1, 1, 4, kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 0},
-    {"fragment_scene_after_depth", ShaderStage::Fragment, "entry_lit.hlsli", 16, 1, 1, 4,
-     kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 0},
-    {"fragment_blend", ShaderStage::Fragment, "entry_lit.hlsli", 16, 1, 1, 4, kShaderPathMesh | kShaderPathSkinned | kShaderPathInstanced, 1},
-    {"fragment_bake", ShaderStage::Fragment, "entry_bake.hlsli", 8, 0, 0, 4, kShaderPathImpostor, 0},
-    {"fragment_impostor", ShaderStage::Fragment, "entry_impostor.hlsli", 16, 1, 1, 4, kShaderPathImpostor, 0},
-    {"fragment_impostor_after_depth", ShaderStage::Fragment, "entry_impostor.hlsli", 16, 1, 1, 4, kShaderPathImpostor, 0},
+    {"vertex_mesh", ShaderStage::Vertex, "entry_vertex.hlsli", 5, 0, 0, 4, kShaderPathMesh | kShaderPathImpostor, BlendUse::Any, ""},
+    {"vertex_skinned", ShaderStage::Vertex, "entry_vertex.hlsli", 5, 0, 1, 4, kShaderPathSkinned, BlendUse::Any, ""},
+    {"vertex_instanced", ShaderStage::Vertex, "entry_vertex.hlsli", 5, 0, 1, 4, kShaderPathInstanced, BlendUse::Any, ""},
+    {"fragment_shadow", ShaderStage::Fragment, "entry_depth_only.hlsli", 8, 0, 0, 4, kMeshPaths, BlendUse::Opaque, ""},
+    {"fragment_depth", ShaderStage::Fragment, "entry_depth_only.hlsli", 8, 0, 0, 4, kMeshPaths, BlendUse::Opaque, ""},
+    {"fragment_scene", ShaderStage::Fragment, "entry_lit.hlsli", 16, 0, 1, 4, kMeshPaths, BlendUse::Opaque, ""},
+    {"fragment_scene_after_depth", ShaderStage::Fragment, "entry_lit.hlsli", 16, 0, 1, 4, kMeshPaths, BlendUse::Opaque, ""},
+    {"fragment_blend", ShaderStage::Fragment, "entry_lit.hlsli", 16, 0, 1, 4, kMeshPaths, BlendUse::Blend, ""},
+    {"fragment_bake", ShaderStage::Fragment, "entry_bake.hlsli", 8, 0, 0, 4, kShaderPathImpostor, BlendUse::Opaque,
+     "#define POLIGON_BAKING 1\n"},
+    {"fragment_impostor", ShaderStage::Fragment, "entry_impostor.hlsli", 16, 0, 1, 4, kShaderPathImpostor, BlendUse::Opaque, ""},
+    {"fragment_impostor_after_depth", ShaderStage::Fragment, "entry_impostor.hlsli", 16, 0, 1, 4, kShaderPathImpostor,
+     BlendUse::Opaque, ""},
 };
 
 std::string Upper(std::string text) {
@@ -269,6 +272,35 @@ void SetDefault(ShaderParameterBlock& block, std::uint32_t offset, std::uint32_t
     }
 }
 
+// Every resource a variant's SPIR-V binds must lie within what SDL GPU will be told: in the
+// vertex stage textures, storage textures and storage buffers in set 0 and uniform buffers in
+// set 1; in the fragment stage sets 2 and 3. A binding past them is a frame resource that a pass
+// does not have (for example a light reached from Surface in the shadow pass).
+bool CheckBindings(const ShaderVariant& variant, const fs::path& source) {
+    SpirvModule module;
+    std::string error;
+    if (!module.Parse(variant.spirv, error)) {
+        return Fail(error);
+    }
+    const std::int64_t resource_set = variant.stage == ShaderStage::Vertex ? 0 : 2;
+    const std::int64_t uniform_set = variant.stage == ShaderStage::Vertex ? 1 : 3;
+    const std::int64_t resources = variant.sampler_count + variant.storage_texture_count + variant.storage_buffer_count;
+    for (const auto& variable : module.Variables()) {
+        const std::int64_t set = module.DescriptorSet(variable.id);
+        const std::int64_t binding = module.Binding(variable.id);
+        if (set < 0 || binding < 0) {
+            continue;
+        }
+        const bool fits = (set == resource_set && binding < resources) || (set == uniform_set && binding < variant.uniform_buffer_count);
+        if (!fits) {
+            return Fail(source.generic_string() + ": variant " + variant.name + " reads '" + module.Name(variable.id) +
+                        "' (set " + std::to_string(set) + ", binding " + std::to_string(binding) +
+                        "), which that pass does not bind; the material's code reaches a resource this pass has not");
+        }
+    }
+    return true;
+}
+
 struct Built {
     ShaderPackage package;
     std::set<std::string> files;
@@ -364,6 +396,10 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         entry.texture.slot = entry.texture.vertex ? vertex_slot++ : fragment_slot++;
         package.textures.push_back(entry.texture);
     }
+    if ((package.flags & kShaderReadsScene) != 0 && fragment_slot >= kMaxMaterialTextures) {
+        return Fail("the material declares " + std::to_string(fragment_slot) + " textures; with MATERIAL_READS_SCENE at most " +
+                    std::to_string(kMaxMaterialTextures - 1) + " are allowed (the scene's color takes the last slot)");
+    }
     if (fragment_slot > kMaxMaterialTextures) {
         return Fail("the material declares " + std::to_string(fragment_slot) + " textures; at most " +
                     std::to_string(kMaxMaterialTextures) + " are allowed (a Texture2DArray counts as one)");
@@ -389,7 +425,8 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         {"MATERIAL_HAS_VERTEX", kShaderHasVertex}, {"MATERIAL_HAS_LIGHT", kShaderHasLight},
         {"MATERIAL_HAS_AMBIENT", kShaderHasAmbient}, {"MATERIAL_BLEND", kShaderBlend},
         {"MATERIAL_READS_SCENE", kShaderReadsScene}, {"MATERIAL_VERTEX_EXTRA", kShaderVertexExtra},
-        {"MATERIAL_OWN_FOG", kShaderOwnFog}};
+        {"MATERIAL_OWN_FOG", kShaderOwnFog}, {"MATERIAL_HAS_SURFACE", kShaderHasSurface},
+        {"MATERIAL_BLEND_OPTIONAL", kShaderBlendOptional}};
     for (const auto& [switch_name, bit] : switches) {
         probe += std::string("#ifdef ") + switch_name + "\n    flags |= " + std::to_string(bit) + "u;\n#endif\n";
     }
@@ -465,13 +502,12 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         slots += "#define POLIGON_TEXTURE_T_" + texture.name + " t" + slot + "\n";
         slots += "#define POLIGON_TEXTURE_S_" + texture.name + " s" + slot + "\n";
     }
-    std::uint32_t vertex_textures = 0;
-    for (const ShaderTexture& texture : package.textures) {
-        vertex_textures += texture.vertex ? 1u : 0u;
-    }
-    const bool blended = (package.flags & kShaderBlend) != 0;
+    const bool always_blended = (package.flags & kShaderBlend) != 0;
+    const bool may_blend = always_blended || (package.flags & kShaderBlendOptional) != 0;
     for (const VariantTemplate& entry : kVariants) {
-        if ((entry.paths & package.paths) == 0 || (entry.blend == 0 && blended) || (entry.blend == 1 && !blended)) {
+        const bool wanted_by_blend = entry.blend == BlendUse::Any || (entry.blend == BlendUse::Opaque && !always_blended) ||
+                                     (entry.blend == BlendUse::Blend && may_blend);
+        if ((entry.paths & package.paths) == 0 || !wanted_by_blend) {
             continue;
         }
         const std::string variant_name = entry.name;
@@ -486,13 +522,16 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         ShaderVariant variant;
         variant.name = variant_name;
         variant.stage = entry.stage;
-        variant.sampler_count = entry.samplers == kVertexMaterialSamplers ? vertex_textures : entry.samplers;
+        variant.sampler_count = entry.samplers;
         variant.storage_texture_count = entry.storage_textures;
         variant.storage_buffer_count = entry.storage_buffers;
         variant.uniform_buffer_count = entry.uniform_buffers;
         const char* profile = entry.stage == ShaderStage::Vertex ? "vs_6_0" : entry.stage == ShaderStage::Fragment ? "ps_6_0" : "cs_6_0";
         if (!compile(file, profile, false, {}, variant.dxil) || !compile(file, profile, true, {}, variant.spirv)) {
             return Fail(source.generic_string() + ": variant " + variant_name + " does not compile");
+        }
+        if (!CheckBindings(variant, source)) {
+            return false;
         }
         package.variants.push_back(std::move(variant));
     }

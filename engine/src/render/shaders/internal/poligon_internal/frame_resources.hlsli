@@ -9,8 +9,8 @@
 // Where the frame's textures are bound. A shader that lays its slots out otherwise (the engine's
 // terrain, water, decal and particle shaders) defines these before including any lighting
 // header; otherwise the material layout holds (docs/en/shaders.md, Bindings): textures 0 to 7
-// the material's, 8 to 12 the frame's, 13 to 15 the pass's, then ambient occlusion as a storage
-// texture (16) and the lights' storage buffer (17).
+// the material's, 8 to 13 the frame's (ambient occlusion last), 14 and 15 the pass's, then the
+// lights' storage buffer (16).
 #ifndef LIGHTING_SHADOW_BINDING
 #define LIGHTING_SHADOW_BINDING 8
 #define LIGHTING_SHADOW_T t8
@@ -27,11 +27,11 @@
 #define LIGHTING_SKY_BINDING 12
 #define LIGHTING_SKY_T t12
 #define LIGHTING_SKY_S s12
-#define LIGHTING_AO_STORAGE 1
-#define LIGHTING_AO_BINDING 16
-#define LIGHTING_AO_T t16
-#define LIGHTING_LIGHT_DATA_BINDING 17
-#define LIGHTING_LIGHT_DATA_T t17
+#define LIGHTING_AO_BINDING 13
+#define LIGHTING_AO_T t13
+#define LIGHTING_AO_S s13
+#define LIGHTING_LIGHT_DATA_BINDING 16
+#define LIGHTING_LIGHT_DATA_T t16
 #endif
 
 // All shadow cascades side by side in one depth image (2 x 2 tiles).
@@ -41,18 +41,10 @@ Texture2D<float> shadow_texture : register(LIGHTING_SHADOW_T, space2);
 SamplerComparisonState shadow_sampler : register(LIGHTING_SHADOW_S, space2);
 
 // Ambient occlusion computed from the depth image (XeGTAO, renderer/gtao.cpp), one value per screen pixel.
-#ifdef LIGHTING_AO_STORAGE
-// Read as a storage texture, with no sampler (SDL GPU binds it as a sampled image without one
-// on Vulkan, as a shader resource on Direct3D 12): the material layout, which keeps all sixteen
-// texture slots with samplers for the material, the frame and the pass.
-[[vk::binding(LIGHTING_AO_BINDING, 2)]]
-Texture2D<float> ao_texture : register(LIGHTING_AO_T, space2);
-#else
 [[vk::combinedImageSampler]][[vk::binding(LIGHTING_AO_BINDING, 2)]]
 Texture2D<float> ao_texture : register(LIGHTING_AO_T, space2);
 [[vk::combinedImageSampler]][[vk::binding(LIGHTING_AO_BINDING, 2)]]
 SamplerState ao_sampler : register(LIGHTING_AO_S, space2);
-#endif
 
 // Share of sunlight that gets through the clouds, over the land around the camera
 // (cloud_shadow.frag.hlsl).
@@ -109,6 +101,8 @@ cbuffer FrameUniforms : register(b0, space3) {
     float4 blend_fog;             // x: 1 = volumetric fog, y: density at the base height, z: height falloff, w: base height relative to the camera
     float4 blend_screen;          // xy: scene image size in pixels, z: how far the fog was walked
     float4x4 blend_inverse_view_projection;
+    float4 camera_absolute;       // xyz: the camera's world position in floats (SurfaceInput::absolute_position)
+    float4 frame_time;            // x: Environment::wind_time, the game's own time in seconds
 };
 
 struct LocalLight {
