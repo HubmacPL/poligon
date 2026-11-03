@@ -318,6 +318,8 @@ HUD, celownik, znaczniki i napisy są rysowane na gotowym obrazie: po mapowaniu 
 
 ## Shadery
 
+- Własne shadery gry (shadery materiałów, biblioteka HLSL, przebiegi w siedmiu punktach klatki) opisuje [shaders.md](shaders.md). Materiał standardowy jest jednym z nich (`shaders/materials/standard.material.hlsl`, budowany przez `poligon_shader_tool` i wbudowany); `shaders/common/*.hlsli` dołączają publiczną bibliotekę.
+
 - Zwykły HLSL, kompilowany przy budowaniu przez DXC do DXIL (D3D12) i SPIR-V (Vulkan), a potem wbudowywany w bibliotekę silnika jako tablice bajtów. W czasie działania nie ma plików shaderów do znalezienia.
 - Nowy shader: plik w pasującej grupie `engine/src/render/shaders/` i wpis `poligon_embed_shader(...)` w `engine/src/render/CMakeLists.txt`. Pliki dołączane przez kilka shaderów trafiają do `shaders/common` (jest na ścieżce dołączania każdego shadera).
 - Reguły SDL GPU, których trzeba się trzymać w HLSL:

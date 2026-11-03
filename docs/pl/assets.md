@@ -17,6 +17,8 @@ Obok są foldery robocze, które nie są danymi gry: `previews/` i `thumbnails/`
 
 ## Lista assetów
 
+Shadery materiałów (assety `shader`, bloki `material` modeli z `material_shader`, `parameter`, `material_texture`) i `channels` tekstur opisuje [shaders.md](shaders.md), Lista assetów i tekstury.
+
 Plik tekstowy w repozytorium, w stylu pliku ustawień obrazu (przykład: `tools/forest_scene/assets.txt`):
 
 ```

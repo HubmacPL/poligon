@@ -67,11 +67,32 @@ struct DxcCompiler::Impl {
     ComPtr<IDxcIncludeHandler> include_handler;
 };
 
-DxcCompiler::DxcCompiler() : impl_(new Impl) {
-    if (FAILED(DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&impl_->utils))) ||
-        FAILED(DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&impl_->compiler))) ||
+DxcCompiler::DxcCompiler(const std::string& folder, std::string& error) : impl_(new Impl) {
+    // DXC's libraries from `folder`, or from the program's own folder. dxil.dll first: dxcompiler.dll
+    // looks for it by name to sign what it compiles, and finds the one already loaded.
+    std::filesystem::path from = std::filesystem::path(Wide(folder));
+    if (folder.empty()) {
+        wchar_t program[MAX_PATH] = {};
+        GetModuleFileNameW(nullptr, program, MAX_PATH);
+        from = std::filesystem::path(program).parent_path();
+    }
+    const std::filesystem::path dxil = from / L"dxil.dll";
+    const std::filesystem::path dxcompiler = from / L"dxcompiler.dll";
+    if (LoadLibraryExW(dxil.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) == nullptr) {
+        error = "cannot load " + dxil.string() + " (DXC's signing library; give DXC's folder with --dxc, or POLIGON_DXC_DIR in CMake)";
+        return;
+    }
+    HMODULE library = LoadLibraryExW(dxcompiler.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (library == nullptr) {
+        error = "cannot load " + dxcompiler.string() + " (give DXC's folder with --dxc, or POLIGON_DXC_DIR in CMake)";
+        return;
+    }
+    const auto create = reinterpret_cast<DxcCreateInstanceProc>(reinterpret_cast<void*>(GetProcAddress(library, "DxcCreateInstance")));
+    if (create == nullptr || FAILED(create(CLSID_DxcUtils, IID_PPV_ARGS(&impl_->utils))) ||
+        FAILED(create(CLSID_DxcCompiler, IID_PPV_ARGS(&impl_->compiler))) ||
         FAILED(impl_->utils->CreateDefaultIncludeHandler(&impl_->include_handler))) {
         impl_->compiler.Reset();
+        error = "cannot start the shader compiler in " + dxcompiler.string();
     }
 }
 

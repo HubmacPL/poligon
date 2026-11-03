@@ -316,6 +316,8 @@ HUD, crosshair, markers and subtitles are drawn over the finished picture: after
 
 ## Shaders
 
+- A game's own shaders (material shaders, the HLSL library, render passes at seven points of the frame) are in [shaders.md](shaders.md). The standard material is one of them (`shaders/materials/standard.material.hlsl`, built by `poligon_shader_tool` and embedded); `shaders/common/*.hlsli` include the public library.
+
 - Plain HLSL, compiled at build time by DXC to DXIL (D3D12) and SPIR-V (Vulkan), then embedded in the engine library as byte arrays. There are no shader files to find at run time.
 - A new shader: a file in the fitting group of `engine/src/render/shaders/` and an entry `poligon_embed_shader(...)` in `engine/src/render/CMakeLists.txt`. Files several shaders include go to `shaders/common` (on the include path of every shader).
 - SDL GPU rules that HLSL must follow:

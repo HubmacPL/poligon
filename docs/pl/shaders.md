@@ -1,56 +1,51 @@
 # Shadery gry
 
-Jak gra pisze własne shadery bez powtarzania cieni, wiatru, mgły i przebiegów silnika, w trzech poziomach: (1) **shadery materiałów**, funkcje w zwykłym HLSL, które silnik wbudowuje w każdy przebieg i każdą drogę rysowania; (2) **publiczna biblioteka HLSL** silnika; (3) **własne przebiegi** w ustalonych miejscach klatki. Materiały silnika (zwykłe PBR, liście, trawa, impostory, teren, woda) używają tego samego mechanizmu co materiały gry.
+Jak gra pisze własne shadery bez powtarzania cieni, wiatru, mgły i przebiegów silnika, na trzech poziomach: (1) **shadery materiałów**, funkcje w zwykłym HLSL, które silnik wbudowuje w każdy przebieg i każdą ścieżkę rysowania; (2) **publiczna biblioteka HLSL** silnika; (3) **własne przebiegi** w stałych punktach klatki. Standardowy materiał silnika i impostory używają tego samego mechanizmu co gra.
 
-Stan (2026-11-03): **zaprojektowane; w budowie.** Autor przyjął osiem decyzji z końca pliku 2026-11-03. Potrzeby gry, z których wyrósł, to luka 31 portu theHunter Classic (jego `docs/ENGINE_GAPS.md`); w silniku nie ma nazw ani formatów tej gry.
+Stan (2026-11-03): **zbudowane**, poza terenem i wodą jako ścieżkami rysowania materiałów oraz własnymi wartościami materiału na impostorach (zob. Czego nie zrobiono). Autor przyjął osiem decyzji z końca dokumentu 2026-11-03. Potrzeby gry, które go ukształtowały, to luka 31 portu theHunter Classic (jego `docs/ENGINE_GAPS.md`); w silniku nie ma nazw ani formatów tamtej gry. Przykłady: `examples/render/material_shader` (liście prześwietlone od tyłu), `examples/render/custom_pass` (impuls światła liczony z głębi sceny).
 
 ## Pojęcia
 
-- **Shader materiału**: jeden plik gry `.material.hlsl` z najwyżej czterema funkcjami, każdą opcjonalną (`Vertex`, `Surface`, `Light`, `Ambient`), z własnymi parametrami i teksturami.
-- **Droga rysowania**: sposób, w jaki geometria trafia na kartę: `mesh` (`DrawMesh`, `DrawModel`), `skinned` (`DrawSkinnedMesh`), `instanced` (`DrawMeshInstances`, więc też `Vegetation` i `GroundCover`), `impostor` (karty impostorów `Vegetation`), `terrain` (`DrawTerrain`), `water` (`DrawWater`).
-- **Przebieg**: etap klatki, który rysuje geometrię: `shadow` (kaskady i cienie reflektorów, tylko głębia), `depth` (głębia i wektory ruchu, dla okluzji otoczenia i TAA), `scene` (oświetlenie, z MSAA) albo `scene_after_depth` (oświetlenie po teście głębi; zamiast `scene`, gdy MSAA jest wyłączone), `blend` (materiały mieszane), `bake` (obrazy impostorów).
-- **Wariant**: jeden skompilowany shader dla drogi rysowania i przebiegu. **Potok**: potok graficzny SDL GPU z wariantu wierzchołków i wariantu pikseli oraz stałych ustawień przebiegu.
-- **Paczka shadera** (`.pshader`): wynik budowania jednego shadera materiału albo przebiegu: wersja kontraktu, to, co znalazła refleksja kompilatora (parametry, tekstury, funkcje, drogi), i wszystkie warianty w DXIL i SPIR-V.
+- **Shader materiału**: jeden plik gry `.material.hlsl` z czterema opcjonalnymi funkcjami (`Vertex`, `Surface`, `Light`, `Ambient`), własnymi parametrami i teksturami.
+- **Ścieżka rysowania**: sposób, w jaki geometria trafia na kartę: `mesh` (`DrawMesh`, `DrawModel`), `skinned` (`DrawSkinnedMesh`), `instanced` (`DrawMeshInstances`, więc też `Vegetation` i `GroundCover`), `impostor` (karty impostorów `Vegetation`, `DrawImpostorInstances`).
+- **Przebieg**: etap klatki rysujący geometrię: `shadow` (kaskady i cienie świateł punktowych, tylko głębia), `depth` (głębia i wektory ruchu), `scene` (oświetlona, z MSAA) albo `scene_after_depth` (oświetlona, najpierw test głębi; zamiast `scene` bez MSAA), `blend` (materiały mieszane), `bake` (obrazy impostorów).
+- **Wariant**: jeden skompilowany shader dla ścieżki rysowania i przebiegu. **Potok** (pipeline): potok graficzny SDL GPU z wariantu wierzchołków i fragmentów ze stałym stanem przebiegu.
+- **Paczka shadera** (`.pshader`, `poligon/render/shader_package.h`): wynik budowania jednego shadera materiału lub przebiegu: wersja kontraktu, to, co znalazła refleksja (parametry, dane rysowania, tekstury, przełączniki, ścieżki), i każdy wariant w DXIL i SPIR-V.
 
 ## Poziom 1: shader materiału
 
 ```hlsl
-// leaves.material.hlsl: liść prześwitujący pod światło, z maską grubości.
+// leaves.material.hlsl (examples/render/material_shader): liście prześwietlone od tyłu.
 #define MATERIAL_PATHS (MATERIAL_PATH_MESH | MATERIAL_PATH_INSTANCED | MATERIAL_PATH_IMPOSTOR)
 #define MATERIAL_HAS_VERTEX
+#define MATERIAL_HAS_SURFACE
 #define MATERIAL_HAS_LIGHT
+#define MATERIAL_HAS_PARAMETERS
+#define MATERIAL_HAS_CUSTOM
 
-// Parametry: nazwy, typy i przesunięcia z refleksji kompilatora; wartości domyślne z kMaterialDefaults.
-struct MaterialParameters {
+struct MaterialParameters {      // nazwy, typy i przesunięcia z refleksji
     float3 translucency_color;
-    float gloss_strength;
-};
-static const MaterialParameters kMaterialDefaults = {float3(2.9, 3.0, 1.9), 0.1};
-
-struct MaterialVaryings {   // Vertex -> Surface (interpolowane); puste, gdy niepotrzebne
     float sway;
 };
-struct MaterialCustom {     // Surface -> Light; puste, gdy niepotrzebne
+static const MaterialParameters kMaterialDefaults = {float3(1.6, 1.7, 1.1), 0.05};
+struct MaterialCustom {          // Surface -> Light
     float thickness;
 };
 
 #include "poligon/material.hlsli"
 
 POLIGON_MATERIAL_TEXTURE(Texture2D<float4>, base_color)
-POLIGON_MATERIAL_TEXTURE(Texture2D<float4>, normal)
 POLIGON_MATERIAL_TEXTURE(Texture2D<float>, thickness)
 
 void Vertex(inout VertexState vertex, VertexContext context) {
-    vertex.world_offset += WindSway(vertex.object_position, context);   // własny wzór gry
-    vertex.varyings.sway = length(vertex.world_offset);
+    vertex.world_offset.y += sin(context.time + context.origin.x) * material.sway * context.wind.z;
 }
 
 MaterialSurface Surface(SurfaceInput input) {
     MaterialSurface surface = DefaultSurface(input);
     float4 texel = base_color.Sample(base_color_sampler, input.uv0);
     surface.base_color = texel.rgb * input.color.rgb;
-    surface.alpha = texel.a;
-    surface.normal = ApplyNormalMap(input, normal.Sample(normal_sampler, input.uv0).xy);
+    surface.alpha = texel.a * input.color.a;
     surface.custom.thickness = thickness.Sample(thickness_sampler, input.uv0);
     return surface;
 }
@@ -60,203 +55,234 @@ float3 Light(MaterialSurface surface, LightInput light, ShadingContext context) 
     if (light.kind != LIGHT_KIND_SUN) {
         return lit;
     }
-    float through = saturate(dot(surface.normal, light.to_light) * dot(surface.normal, -context.to_camera) * 5.0 - 0.5);
+    float through = saturate(5.0 * dot(surface.normal, light.to_light) * dot(surface.normal, -context.to_camera) - 0.5);
     float3 shine = (1.0 - surface.custom.thickness) * light.color * material.translucency_color * light.shadow;
-    return lerp(lit, shine * surface.base_color, through);   // zastępuje człon słońca, nie dodaje się do niego
+    return lerp(lit, shine * surface.base_color, through);   // zastępuje człon słońca
 }
 ```
 
 ```cmake
-poligon_add_material_shader(my_game NAME leaves SOURCE shaders/leaves.material.hlsl)
-```
-
-```
-model trees/aspen
-source veg/aspen.gltf
-material Leaves
-shader leaves
-texture thickness from normal channels a format bc4 color 0
-parameter translucency_color 2.9 3.0 1.9
+poligon_add_material_shader(my_game NAME leaves SOURCE shaders/leaves.material.hlsl)   # -> bin/shaders/leaves.pshader
 ```
 
 ```cpp
-const poligon::MaterialShaderHandle leaves = library.LoadMaterialShader(renderer, "leaves", error);
+poligon::ShaderPackage package;
+poligon::LoadShaderPackage("shaders/leaves.pshader", package, error);
+const poligon::MaterialShaderHandle leaves = renderer.CreateMaterialShader(package, error);   // wszystkie potoki teraz
 poligon::Material material;
-material.shader = leaves;
+material.SetShader(leaves);                          // wartości domyślne paczki
 material.SetTexture("base_color", color);
-material.SetParameter("gloss_strength", 0.2f);   // false i komunikat przy nieznanej nazwie albo złym typie
+material.SetParameter("sway", 0.03f, &error);        // false i komunikat dla nieznanej nazwy albo złego typu
 ```
 
 ### Plik
 
-- Zwykły HLSL 2021 tak, jak go kompiluje DXC (zasada 7: bez własnego języka). Kolejność jest stała: przełączniki (`#define`), trzy struktury i `kMaterialDefaults`, `#include "poligon/material.hlsli"`, tekstury, funkcje.
-- Przełączniki: `MATERIAL_PATHS` (na jakich drogach rysowania materiał jest używany; kompilowane są tylko ich warianty), `MATERIAL_HAS_VERTEX`, `MATERIAL_HAS_LIGHT`, `MATERIAL_HAS_AMBIENT` (funkcje, które materiał definiuje; pozostałe są domyślne silnika), `MATERIAL_BLEND` (mieszany: kompilowany tylko dla przebiegu `blend`), `MATERIAL_READS_SCENE` (mieszany i czyta kolor i głębię sceny za sobą: załamanie, szkło, woda płynąca), `MATERIAL_VERTEX_EXTRA` (czyta dodatkowy strumień wierzchołków, niżej). Budowanie odczytuje przełączniki z powrotem od kompilatora (próbnik, patrz Budowanie), nie z tekstu.
-- `MaterialParameters` trzyma własne wartości materiału: `float`, `int`, `uint`, `bool` i ich wektory, `float4x4`; najwyżej 256 bajtów (16 wierszy po cztery liczby) po upakowaniu HLSL. Refleksja daje nazwę, typ i przesunięcie każdego pola, `kMaterialDefaults` wartości domyślne. Materiał bez parametrów zostawia strukturę pustą.
-- Tekstury deklaruje `POLIGON_MATERIAL_TEXTURE(TYP, NAZWA)`, jedna linia na teksturę, która deklaruje `NAZWA` i `NAZWA_sampler` (jak `TEXTURE2D` i `SAMPLER` w Unity). Typy: `Texture2D<T>`, `Texture2DArray<T>`, `TextureCube<T>`, `Texture3D<T>` z `T` zmiennoprzecinkowym. Najwyżej **8** na materiał (patrz Wiązania). Makro tylko kładzie deklarację w miejscach, które przydzieliło budowanie; nazwy znajduje refleksja.
-- `material.NAZWA` czyta parametr w każdej funkcji.
+- Zwykły HLSL 2021, jak kompiluje go DXC (reguła 7: żadnego własnego języka). Kolejność: przełączniki (`#define`), struktury i wartości domyślne, `#include "poligon/material.hlsli"`, tekstury, funkcje.
+- Przełączniki: `MATERIAL_PATHS` (ścieżki do skompilowania; domyślnie `MATERIAL_PATH_MESH`); `MATERIAL_HAS_VERTEX`, `MATERIAL_HAS_SURFACE`, `MATERIAL_HAS_LIGHT`, `MATERIAL_HAS_AMBIENT` (funkcje, które definiuje; pozostałe są silnika); `MATERIAL_HAS_PARAMETERS`, `MATERIAL_HAS_DRAW_DATA`, `MATERIAL_HAS_VARYINGS`, `MATERIAL_HAS_CUSTOM` (struktury, które definiuje: `MaterialParameters` z `kMaterialDefaults`, `MaterialDrawData` z `kDrawDataDefaults`, `MaterialVaryings`, `MaterialCustom`; pozostałe są puste); `MATERIAL_BLEND` (zawsze mieszany: tylko przebieg `blend`); `MATERIAL_BLEND_OPTIONAL` (pełny, wycinany albo mieszany, jak powie `Material` przy rysowaniu); `MATERIAL_READS_SCENE` (mieszany i czyta scenę za sobą: `SceneColor(uv)`, `SceneDepth(pixel)`, `SceneSize()`); `MATERIAL_VERTEX_EXTRA` (czyta dodatkowy strumień wierzchołków); `MATERIAL_OWN_FOG` (materiał sam nakłada mgłę). Budowanie odczytuje przełączniki z kompilatora (sonda), nie z tekstu.
+- `MaterialParameters`: `float`, `int`, `uint` i ich wektory, `float4x4`, tablice z nich; najwyżej 256 bajtów po upakowaniu HLSL. `material.NAZWA` czyta parametr w każdej funkcji.
+- Tekstury: `POLIGON_MATERIAL_TEXTURE(TYP, NAZWA)` deklaruje `NAZWA` i `NAZWA_sampler`; `POLIGON_MATERIAL_VERTEX_TEXTURE` teksturę czytaną przez etap wierzchołków. Typy `Texture2D<T>`, `Texture2DArray<T>`, `TextureCube<T>`, `Texture3D<T>`. Najwyżej 8 tekstur fragmentów (7 z `MATERIAL_READS_SCENE`) i 4 wierzchołków. Wszystkie dzielą sampler materiału (powtarzanie, anizotropia).
+- Nazwy zajęte przez silnik: wszystko, co zaczyna się od `poligon_` albo `Poligon`, oraz prywatne nazwy klatki z `poligon_internal/frame_resources.hlsli` (`light_direction`, `shadow_texture`, `camera_position` i reszta). Materiał deklarujący którąś nie kompiluje się, z komunikatem DXC o ponownej definicji.
 
 ### Funkcje
 
-Wszystkie cztery są opcjonalne; materiał bez żadnej to zwykły materiał z innymi teksturami.
+Wszystkie cztery są opcjonalne; materiał bez żadnej to materiał standardowy z innymi teksturami.
 
-- `void Vertex(inout VertexState vertex, VertexContext context)`. Działa przed przekształceniem silnika, w każdym przebiegu dróg rysowania, które materiał deklaruje. `VertexState`: `object_position`, `object_normal`, `object_tangent` (ze znakiem w w; zero bez dodatkowego strumienia), `uv0`, `uv1`, `color`, `extra` (dodatkowy strumień), `world_offset` (metry, dodane po przekształceniu, wietrze i deptaniu) i `varyings`. `VertexContext`: `time`, `wind` (kierunek, siła, porywy u stopy rośliny tak, jak liczy je silnik), `instance` (kolumny przekształcenia, stopa, jasność, zanikanie, liczba losowa ze stopy), `draw` (dane samego rysowania, niżej), `camera_position`, `previous` (prawda, gdy silnik liczy położenie z poprzedniej klatki).
-- **Wektory ruchu**: w przebiegu `depth` silnik wywołuje `Vertex` drugi raz z kontekstem poprzedniej klatki (poprzedni czas, wiatr, przekształcenie, poza i dane rysowania), więc przesunięta geometria ma poprawny ruch dla TAA. Dlatego `Vertex` może zależeć tylko od swoich argumentów; czytanie tekstury wolno (ta sama tekstura w obu wywołaniach).
-- **Jeden przesunięty kształt w każdym przebiegu**: cienie, głębia, scena, mieszanie i pieczenie impostorów wykonują ten sam `Vertex`; pieczenie w spoczynku (`time` 0, bez wiatru, domyślne dane rysowania).
-- `MaterialSurface Surface(SurfaceInput input)`. `SurfaceInput`: `uv0`, `uv1`, `color` (kolor z dodatkowego strumienia albo kolor materiału razy jasność instancji), `world_normal`, `world_tangent` (ze strumienia albo liczona na piksel jak dziś, gdy go nie ma), `world_position` (względem kamery, jak rysuje renderer), `absolute_position` (położenie w świecie we float, dla map po świecie: 1 mm na 16 km), `to_camera`, `pixel`, `is_front_face`, `time`, `instance`, `draw`, `varyings`. `MaterialSurface`: `base_color`, `alpha`, `normal`, `metallic`, `roughness`, `occlusion`, `direct_occlusion`, `emission`, `translucent` (prześwit jak cienkie liście), `custom`. `DefaultSurface(input)` wypełnia ją z samego wierzchołka; `Surface` zwykłego materiału jest w bibliotece, więc gra może go wywołać i zmienić jedno pole.
-- Wycięcie i zanikanie: silnik odrzuca piksele poniżej `alpha_cutoff` materiału i według zanikania poziomów szczegółów (`KeptByFade`) po `Surface`, w każdym przebiegu. W `shadow` i `depth` liczy się tylko alfa; resztę `Surface` DXC usuwa z tych wariantów.
-- `float3 Light(MaterialSurface surface, LightInput light, ShadingContext context)`, wywoływana raz dla słońca i raz dla każdego światła punktowego albo reflektora, które sięga piksela. `LightInput`: `kind` (`LIGHT_KIND_SUN`, `LIGHT_KIND_POINT`, `LIGHT_KIND_SPOT`), `to_light`, `color` (dochodzące, z odległością i stożkiem, **bez cienia**), `shadow` (słońce: kaskady razy cień chmur; reflektor: jego cień; inaczej 1), `distance`. Zwraca światło, które powierzchnia wysyła do kamery, więc może zastąpić człon domyślny. `DefaultLight` to wzór silnika (GGX z częścią rozproszoną, prześwit cienkich liści dla `translucent`, `direct_occlusion`), napisany jako funkcje biblioteki, które gra może wywołać po kawałku.
-- `float3 Ambient(MaterialSurface surface, ShadingContext context)`: światło nieba i ziemi z odbiciami mapy światła nieba i mapą zasłonięcia nieba. `DefaultAmbient` to wzór silnika.
-- Po nich silnik dodaje `emission` oraz mgłę i mgiełkę oddali (`ApplyDistanceFog`; mgła wolumetryczna przed powierzchniami mieszanymi), chyba że materiał definiuje `MATERIAL_OWN_FOG` i wywołuje je sam.
-- **Kolory**: wszystko jest liniowe i w szerokim zakresie, jak obraz sceny. Gra, która liczy światło w wartościach zapisanych sRGB jak starsze gry, czyta swoje tekstury jako dane (`color 0` w liście assetów) i przelicza bibliotecznymi `SrgbToLinear` i `LinearToSrgb` tam, gdzie wymaga tego jej wzór. Trybu gammy w silniku nie ma.
+- `void Vertex(inout VertexState vertex, VertexContext context)`: przed transformacją silnika, w każdym przebiegu ścieżek materiału. `VertexState`: `object_position`, `object_normal`, `object_tangent` (znak w w; zero bez dodatkowego strumienia), `uv0`, `uv1`, `color`, `extra0`, `extra1`, `world_offset` (metry, dodane po transformacji, wietrze i deptaniu), `varyings`. `VertexContext`: `time`, `wind` (tak, jak przyjmuje go `ApplyWind`), `wind_response` (zginanie i drżenie z `Material`), `noise_shift`, `instance` (stopa, jasność, zanikanie, liczba losowa), `axis_x`, `axis_y`, `axis_z`, `origin` (transformacja względem kamery), `draw`, `previous`.
+- **Wektory ruchu**: przebieg głębi wywołuje `Vertex` drugi raz z czasem, wiatrem i danymi rysowania poprzedniej klatki (`previous` prawda), więc przesunięta geometria porusza się pod TAA poprawnie. `Vertex` może zależeć tylko od swoich argumentów.
+- **Jeden kształt w każdym przebiegu**: cienie, głębia, scena, mieszanie i wypiekanie impostorów wołają ten sam `Vertex`; w wariancie wypiekania zdefiniowane jest `POLIGON_BAKING`.
+- `MaterialSurface Surface(SurfaceInput input)`: `SurfaceInput` ma `uv0` (razy `uv_scale`), `uv1`, `color` (kolor materiału razy jasność instancji, razy kolor dodatkowego strumienia), `world_normal`, `world_tangent`, `world_position` (względem kamery), `absolute_position` (w świecie, we floatach), `to_camera`, `pixel`, `is_front_face`, `time`, `instance`, `draw`, `varyings`. `MaterialSurface`: `base_color`, `alpha`, `normal`, `geometric_normal`, `metallic`, `roughness`, `occlusion`, `direct_occlusion`, `emission`, `translucent`, `custom`. `DefaultSurface` wypełnia ją z wierzchołka; `ApplyNormalMap` nakłada mapę normalnych (styczne ze strumienia albo wyliczone na piksel).
+- Po `Surface` silnik wycina poniżej `alpha_cutoff` materiału i według zanikania poziomów szczegółów, w każdym przebiegu; w `shadow` i `depth` liczy się tylko alfa, a resztę DXC usuwa.
+- `float3 Light(MaterialSurface surface, LightInput light, ShadingContext context)`: raz dla słońca i raz dla każdego światła punktowego lub reflektora, które sięga piksela. `LightInput`: `kind`, `to_light`, `color` (docierające, bez cienia), `shadow`, `distance`. Zwraca światło wysłane do kamery, więc zastępuje domyślny człon. `DefaultLight`, `DefaultLightReflection`, `ThinLeafLight` to funkcje silnika, do wywołania po kawałku.
+- `float3 Ambient(MaterialSurface surface, ShadingContext context)`: światło nieba i ziemi z mapą światła nieba i mapą zasłonięcia nieba; `DefaultAmbient` i `DefaultAmbientParts` to funkcje silnika.
+- Potem silnik dodaje `emission`, mgłę odległości i zamglenie, chyba że jest `MATERIAL_OWN_FOG`.
+- **Kolory** są liniowe i o szerokim zakresie. Gra oświetlająca zapisane wartości sRGB czyta swoje tekstury jako dane (`color 0` w liście assetów) i przelicza `SrgbToLinear` i `LinearToSrgb`.
 
 ### Dane rysowania i dodatkowy strumień wierzchołków
 
-- **Dane rysowania**: materiał może zadeklarować `struct MaterialDrawData` (najwyżej 512 bajtów) na wartości zmieniane na rysowanie, nie na materiał: położenie łaty trawy i walce, które kładą źdźbła, znacznik trafienia. `DrawMesh`, `DrawSkinnedMesh`, `DrawMeshInstances` biorą je jako opcjonalny argument; `Vegetation` na poziom gatunku, `GroundCover` na warstwę (`SetDrawData`, dla wartości zmienianych co klatkę). Dla wektorów ruchu silnik trzyma dane rysowania z poprzedniej klatki dla rysowania z `object_id` i dla każdej paczki `Vegetation` i `GroundCover`.
-- **Dodatkowy strumień wierzchołków** (`MATERIAL_VERTEX_EXTRA`): drugi bufor wierzchołków, `MeshVertexExtra`, 64 bajty na wierzchołek: `color`, `tangent` (znak w w) i dwa wolne `float4`. Modele dostają go z glTF `COLOR_0`, `TANGENT`, `TEXCOORD_2` i `TEXCOORD_3` (Assimp je zachowuje), kod z `MeshData::extra`. Siatka bez strumienia rysowana takim materiałem jest odrzucana z komunikatem, który nazywa obie. Siatki zwykłego materiału nie mają strumienia, więc 40 bajtów `MeshVertex` nie rośnie.
+- **Dane rysowania**: `MaterialDrawData` (najwyżej 512 bajtów), wartości na rysowanie, nie na materiał: `Material::SetDrawData` na materiale przekazanym do rysowania. Przebieg głębi dostaje dane poprzedniej klatki dla rysowania z `object_id` (wektory ruchu); pozostałe używają bieżących w obu miejscach.
+- **Dodatkowy strumień wierzchołków** (`MATERIAL_VERTEX_EXTRA`): `MeshVertexExtra`, 64 bajty na wierzchołek (`color`, `tangent` ze znakiem w w, `data0`, `data1`), drugi bufor wierzchołków przekazywany do `CreateMesh` i `CreateSkinnedMesh`. Modele dostają go z glTF `COLOR_0`, stycznych, `TEXCOORD_2` i `TEXCOORD_3`; cooker zachowuje go tylko dla siatek, których shader materiału go czyta. Siatka bez strumienia rysowana takim materiałem jest odrzucana z komunikatem.
 
 ### Warianty i potoki
 
-| Droga rysowania | Warianty wierzchołków | Warianty pikseli (nieprzezroczyste) | Warianty pikseli (mieszane) |
+| Ścieżka | Warianty wierzchołków | Warianty fragmentów (nieprzezroczyste) | Warianty fragmentów (mieszane) |
 |---|---|---|---|
-| mesh, skinned, instanced | po jednym na drogę | `shadow`, `depth`, `scene` albo `scene_after_depth` | `blend` |
-| impostor | karta silnika | `scene` albo `scene_after_depth` z `Light` materiału na upieczonych obrazach; `depth` silnika | brak |
-| bake (z `impostor`) | ten z instancji | `bake` | brak |
-| terrain | wysokości silnika, potem `Vertex` | `shadow`, `depth`, `scene` albo `scene_after_depth` | brak |
-| water | ten z siatek | `water` (patrz Teren i woda) | brak |
+| mesh, skinned, instanced | po jednym na ścieżkę | `shadow`, `depth`, `scene` albo `scene_after_depth` | `blend` |
+| impostor | karta silnika | `impostor` albo `impostor_after_depth` (`Light` materiału na wypieczonych obrazach) | brak |
+| bake (z `impostor`) | ten z mesh | `bake` | brak |
 
-- Powstaje tylko to, czego renderer może użyć: `scene` z MSAA, `scene_after_depth` bez niego (MSAA ustala się przy tworzeniu renderera). Materiał jest jednostronny albo dwustronny, więc potrzebuje jednego trybu odrzucania ścian; cienie rysuje się bez odrzucania.
-- Potoki na materiał nieprzezroczysty: 3 na drogę rysowania, plus 1 na pieczenie i 1 na impostory. Liście z przykładu (mesh, instanced, impostor): 8 potoków. Mieszany: 1 na drogę. Zwykły materiał zachowuje oba tryby odrzucania i swoje przełączniki w czasie działania (mapa normalnych, ORM, mapa okluzji, `normal_up`, `occlusion_direct`, cienkie liście), jak dziś, więc liczba potoków silnika nie rośnie: dziś około 60 na starcie, do zmierzenia z nowym kodem w `forest_scene` i w przykładzie.
-- **Potoki powstają przy wczytaniu shadera** (`Renderer::CreateMaterialShader`, wołane przez `AssetLibrary::LoadMaterialShader` i przed wysłaniem pierwszego modelu, który nazywa shader), w głównym wątku; nigdy przy pierwszym rysowaniu. Czas liczy `FrameStats`, a drukują `forest_scene` i przykład.
-- Obrazy impostorów: kolor z pokryciem, normalne z okluzją, jak dziś, plus trzeci obraz (RGBA8), gdy `MaterialCustom` ma pola oznaczone do pieczenia (*decyzja 6*), tak że `Light` działa na impostorach jak na siatce.
+- Powstaje tylko to, czego renderer może użyć: `scene` z MSAA, `scene_after_depth` bez. Powstają oba tryby odrzucania ścian (`Material` jest jedno- albo dwustronny przy rysowaniu); cienie rysowane są bez odrzucania.
+- **Potoki tworzy `Renderer::CreateMaterialShader`**, na wątku głównym, nigdy przy pierwszym rysowaniu; `GetMaterialShaderInfo` podaje ich liczbę i czas. Zmierzone: materiał testowy (4 ścieżki) 22 potoki w około 33 ms na Direct3D 12 i 2,6 ms na Vulkanie; liście z przykładu 13.
 
 ## Wiązania
 
-SDL GPU daje etapowi 16 tekstur z samplerami, 8 tekstur do odczytu (storage), 8 buforów storage i 4 bufory stałych (`MAX_TEXTURE_SAMPLERS_PER_STAGE` i pozostałe w `SDL_sysgpu.h` SDL, wydanie 3.4; sprawdzone u źródła 2026-11-03). GTX 980 pozwala na więcej na obu backendach, więc granicą są liczby SDL (poziom wiązań zasobów Direct3D 12 tej karty: tier 2, z pamięci, do sprawdzenia; nie wiąże SDL). Dziś oświetlający shader pikseli używa 11 tekstur (13 w przebiegu mieszania), 4 buforów stałych i 1 bufora storage.
+SDL GPU daje etapowi 16 tekstur z samplerami, 8 tekstur storage, 8 buforów storage i 4 bufory uniform (`SDL_sysgpu.h`, wydanie 3.4, sprawdzone 2026-11-03).
 
-Shader pikseli wariantu z oświetleniem, w kolejności SDL (najpierw tekstury z samplerami, potem tekstury storage, potem bufory storage; SDL numeruje każdy rodzaj od 0, a na Vulkanie storage idą po samplerach w zestawie 2):
+Shader fragmentów oświetlonego wariantu:
 
 | Miejsca | Co |
 |---|---|
-| tekstury 0 do 7 | własne materiału, w kolejności przydzielonej przy budowaniu (nieużyte dostają atrapę); z `MATERIAL_READS_SCENE` miejsce 7 to kolor sceny za powierzchnią |
-| tekstury 8 do 13 | klatki: kaskady cieni słońca (porównanie), cienie reflektorów (porównanie), mapa światła nieba (sześcian z poziomami), cień chmur, zasłonięcie nieba, okluzja otoczenia z ekranu |
-| tekstury 14 i 15 | przebiegu: `blend` obraz mgły wolumetrycznej i głębia sceny; impostory ich dwa upieczone obrazy |
-| bufor storage 0 | światła punktowe i reflektory z kafelkami |
-| bufory stałych 0 do 3 | klatka (z wartościami przebiegu mieszania, przeniesionymi tam z ich własnego bufora), materiał (część silnika, potem `MaterialParameters`), dane rysowania, światła |
+| tekstury 0 do 7 | materiału, w kolejności deklaracji; z `MATERIAL_READS_SCENE` miejsce 7 to scena za powierzchnią |
+| tekstury 8 do 13 | klatki: kaskady cienia słońca, cienie reflektorów, mapa światła nieba, cień chmur, zasłonięcie nieba, zasłonięcie otoczenia |
+| tekstury 14 i 15 | przebiegu: `blend` obraz mgły wolumetrycznej i głębia sceny; impostory ich obrazy |
+| bufor storage (t16) | światła punktowe i reflektory z kafelkami |
+| bufory uniform 0 do 3 | klatka, materiał (część silnika, potem `MaterialParameters`), rysowanie (część silnika, potem `MaterialDrawData`), światła |
 
-- **8 tekstur materiału** w każdym wariancie (8 + 6 + 2 = 16), **7 z `MATERIAL_READS_SCENE`**, której ostatnie miejsce zajmuje scena za powierzchnią. Osiem to najwięcej, o ile prosi gra, i tyle miejsc ma jej format modelu; jej pękająca szyba (7 tekstur plus scena za nią) mieści się dokładnie. Materiał, który potrzebuje więcej, używa `Texture2DArray` (jedno miejsce, dowolnie wiele warstw jednego rozmiaru i formatu).
-- Okluzja otoczenia miała przejść do tekstury storage, żeby ósme miejsce zostało dla materiałów z załamaniem (decyzja 4). SDL GPU nie pozwala, by tekstura była naraz próbkowana i czytana jako storage (asercja w `SDL_CreateGPUTexture`, sprawdzone 2026-11-03), a inne shadery silnika próbkują ten sam obraz; zostaje więc zwykłą teksturą w miejscach klatki, czyli wariantem zapasowym z tej sekcji.
-- Cienie, mapa światła nieba i obraz mgły potrzebują filtrowania albo porównania, więc zostają teksturami z samplerami; zasoby klatki o różnych rozmiarach i formatach nie zmieszczą się w jednej tablicy.
-- Shader wierzchołków: tekstury 0 do 3 tekstury wierzchołków materiału, 4 mapa deptania, 5 wysokości terenu (droga terenu); bufor storage 0 macierze instancji albo stawów; bufory stałych 0 klatka, 1 obiekt, 2 materiał, 3 dane rysowania.
-- **Sterty deskryptorów SDL i nasze łatki** (`ports/sdl3`, [rendering.md](rendering.md), Backend): SDL kopiuje całą tabelę tekstur potoku przy każdej zmianie materiału, choćby związano mniej miejsc, więc tabela 16 widoków kosztuje 16 widoków tam, gdzie dzisiejsza 11: sterta widoków (65536) zmienia się wtedy po około 4100 zmianach materiału na jednym buforze poleceń zamiast 5950. Zmiana sterty jest poprawna dzięki pierwszej łatce (sterty zmieniają się, zanim rysowanie cokolwiek zapisze), tylko wolniejsza; zmian materiału w klatce jest dużo mniej (`forest_scene` najwyżej kilkaset). Druga łatka zapisuje tabelę samplerów tylko przy zmianie obiektu samplera; wszystkie tekstury materiałów mają jeden sampler, więc samplerów nie przybywa. Sprawdzą to znowu `descriptor_heap_test` i `many_materials_test` z nowym układem.
+- Zasłonięcie otoczenia miało przejść na teksturę storage, żeby zwolnić ósme miejsce dla `MATERIAL_READS_SCENE` (decyzja 4). SDL GPU odrzuca teksturę jednocześnie próbkowaną i czytaną jako storage (asercja w `SDL_CreateGPUTexture`), a inne shadery silnika ją próbkują, więc zostaje próbkowana i taki materiał ma 7 tekstur.
+- Shader wierzchołków: tekstury 0 do 3 tekstury wierzchołków materiału, 4 mapa deptania; bufor storage macierze instancji albo stawów; bufory uniform klatka, obiekt, materiał, dane rysowania (bieżące i poprzednie).
+- SDL kopiuje całą tabelę tekstur przy każdej zmianie materiału; tabele 16 miejsc kosztują 16 widoków tam, gdzie stare 11. Z naszymi łatkami SDL ([rendering.md](rendering.md), Backend) zmiana sterty jest poprawna, tylko wolniejsza; `descriptor_heap_test` i `many_materials_test` przechodzą z tym układem.
 
 ## Poziom 2: biblioteka HLSL
 
-Instalowana z silnikiem (`include/poligon/shaders/poligon/*.hlsli`, na ścieżce dołączania `poligon_add_material_shader`), z wersją kontraktu. Funkcje biorą wartości, nigdy wiązań; wiązania, układy buforów stałych i bufor świateł zostają prywatne (`engine/src/render/shaders/internal`).
+Instalowana z silnikiem (`include/poligon/shaders/poligon/*.hlsli`, na ścieżce dołączania obu funkcji CMake), wersjonowana z kontraktem. Funkcje przyjmują wartości; wiązania i układy buforów zostają prywatne (`engine/src/render/shaders/internal`).
 
 | Nagłówek | Co |
 |---|---|
-| `poligon/material.hlsli` | struktury kontraktu, `POLIGON_MATERIAL_TEXTURE`, `DefaultSurface`, `StandardSurface`, `DefaultLight`, `DefaultAmbient`, `ApplyNormalMap` |
-| `poligon/frame.hlsli` | wartości klatki przez funkcje: kamera, jej poprzednie macierze i przesunięcie (jitter), kierunek i kolor słońca, czas, wiatr, rozmiar wewnętrzny i wyjściowy |
-| `poligon/brdf.hlsli` | `SurfaceReflection` (GGX), `EnvironmentBrdf`, człon cienkich liści |
+| `poligon/material.hlsli` | kontrakt materiału: struktury, `POLIGON_MATERIAL_TEXTURE`, `DefaultSurface`, `ApplyNormalMap` |
+| `poligon/pass.hlsli` | kontrakt przebiegu (Poziom 3) |
+| `poligon/surface.hlsli` | `MaterialSurface`, `LightInput`, `ShadingContext`, `SunLight`, `LocalLightInput`, `DefaultLight`, `DefaultLightReflection`, `ThinLeafLight`, `DefaultAmbient`, `DefaultAmbientParts` |
+| `poligon/frame.hlsli` | położenie i kierunek kamery, kierunek i kolor słońca |
+| `poligon/brdf.hlsli` | odbicie GGX, `EnvironmentBrdf` |
 | `poligon/shadows.hlsli` | `SunVisibility`, `SpotShadow`, `CloudShadow` |
-| `poligon/sky_light.hlsli` | `SkyIrradiance`, `SkyRadiance`, `SkyVisibility`, `HorizonSky` |
-| `poligon/fog.hlsli` | `ApplyDistanceFog`, `ApplyAerialPerspective`, mgła wolumetryczna przed powierzchnią mieszaną |
-| `poligon/atmosphere.hlsli`, `poligon/clouds.hlsli` | model nieba i chmury, dla przebiegów |
-| `poligon/wind.hlsli` | `ApplyWind`, `WindGust` (wiatr silnika jako funkcje) |
-| `poligon/normals.hlsli`, `poligon/depth.hlsli`, `poligon/color.hlsli`, `poligon/noise.hlsli` | mapa normalnych i układ styczny, głębia na położenie i normalne z głębi, sRGB i luminancja, `InterleavedGradientNoise`, skróty (hash), `KeptByFade` |
+| `poligon/sky_light.hlsli`, `poligon/sky.hlsli` | `SkyIrradiance`, `SkyRadiance`, `SkyVisibility`, `HorizonSky`, `SkyColor` |
+| `poligon/lights.hlsli` | światła punktowe i reflektory klatki |
+| `poligon/fog.hlsli` | `ApplyDistanceFog`, `ApplyAerialPerspective` |
+| `poligon/wind.hlsli` | `ApplyWind`, `WindNoise` |
+| `poligon/normals.hlsli`, `poligon/depth.hlsli`, `poligon/color.hlsli`, `poligon/noise.hlsli`, `poligon/geometry.hlsli` | mapy normalnych, głębia na odległość i położenie, sRGB i luminancja, `InterleavedGradientNoise`, `KeptByFade`, ściany sześcianu |
+
+Własne shadery silnika dołączają te same nagłówki (`shaders/common/*.hlsli` dołączają teraz bibliotekę), więc poprawka w niej trafia do każdego shadera.
 
 ## Poziom 3: własne przebiegi
 
-```cpp
-poligon::RenderPassDesc desc;
-desc.point = poligon::RenderPassPoint::AfterOpaque;
-desc.shader = library.LoadPassShader("forest_fins", error);
-desc.targets = {{"fins_color", poligon::TextureFormat::Rgba16Float, 0.5f}};   // własny, na widok, pół rozmiaru wewnętrznego
-const poligon::RenderPassHandle fins = renderer.CreateRenderPass(desc);       // tu powstają potoki
-// co klatkę, między BeginFrame a EndFrame:
-renderer.DrawRenderPass(fins, poligon::FullscreenTriangle{}, &uniforms, sizeof(uniforms));
+```hlsl
+// pulse.pass.hlsl (examples/render/custom_pass)
+#define PASS_HAS_PARAMETERS
+struct PassParameters { float3 center; float radius; };
+static const PassParameters kPassDefaults = {float3(0.0, 0.0, 0.0), 10.0};
+#include "poligon/pass.hlsli"
+POLIGON_PASS_TEXTURE(Texture2D<float>, scene_depth)
+struct PassOutput { float4 light : SV_Target0; };
+PassOutput Pass(PassInput input) {
+    float depth = scene_depth.Load(int3(int2(input.position.xy), 0));
+    float3 place = WorldPositionFromDepth(input.uv, depth, PassInverseViewProjection());
+    float ring = saturate(1.0 - abs(length(place.xz - pass_parameters.center.xz) - pass_parameters.radius));
+    PassOutput output;
+    output.light = float4(ring * float3(0.2, 2.0, 3.0), 1.0);
+    return output;
+}
 ```
 
-- Shader przebiegu to para wierzchołki i piksele albo shader obliczeniowy (`poligon_add_render_pass_shader`), z teksturami deklarowanymi jak w materiałach. Nazwę zasobu klatki wiąże silnik; pozostałe to własne cele przebiegu albo tekstury, które gra ustawia po nazwie.
-- Co rysuje: trójkąt na cały ekran, siatkę z instancjami albo wywołanie obliczeń; ma własny bufor stałych i własne cele i bufory, trzymane na widok (okno i każdy cel renderowania), więc działają historie.
-- `DrawRenderPass` dodaje uruchomienie w tej klatce, jak `DrawMesh`; przebiegi jednego punktu idą w kolejności wywołań.
+```cpp
+// poligon_add_render_pass_shader(my_game NAME pulse SOURCE shaders/pulse.pass.hlsl)
+poligon::RenderPassDesc desc;
+desc.point = poligon::RenderPassPoint::AfterWater;
+desc.shader = &package;                                       // LoadShaderPackage("shaders/pulse.pshader", ...)
+desc.outputs = {{"scene", poligon::RenderPassBlend::Add}};
+const poligon::RenderPassHandle pulse = renderer.CreateRenderPass(desc, error);   // potok powstaje tutaj
+// w każdej klatce, między BeginFrame a EndFrame:
+poligon::RenderPassCall call(pulse);
+call.SetParameter("radius", 12.0f);
+renderer.DrawRenderPass(call);
+```
 
-| Punkt | Gdzie | Rozdzielczość | Zasoby klatki do odczytu |
-|---|---|---|---|
-| `AfterOpaque` | po scenie, pasach na terenie i dekalach, przed wodą | wewnętrzna, z przesunięciem | głębia, kolor sceny (kopia), ruch, okluzja otoczenia, cienie, cień chmur, zasłonięcie nieba, mapa światła nieba |
-| `AfterWater` | po wodzie, przed chmurami i mgłą | wewnętrzna | to samo, z wodą w głębi i kolorze |
-| `BeforeBlend` | po mgle, przed materiałami mieszanymi | wewnętrzna | to samo, obraz mgły |
-| `AfterBlend` | po materiałach mieszanych, przed TAA | wewnętrzna | to samo |
-| `BeforeToneMapping` | po TAA, cząsteczkach i bloomie | wyjściowa | kolor po TAA, głębia (powiększona), ekspozycja |
-| `AfterToneMapping` | po tone mappingu i korekcji kolorów, przed nakładką 2D | wyjściowa | obraz do wyświetlenia |
-| `AfterOverlay` | po nakładce 2D, przed oknami debugowania | wyjściowa | obraz do wyświetlenia |
+- **Rodzaje** (`PASS_KIND`): `PASS_KIND_FULLSCREEN` (domyślny; `PassOutput Pass(PassInput input)` na piksel), `PASS_KIND_MESH` (`PassVaryings PassVertex(PassVertexInput input)`, potem `PassOutput Pass(PassVaryings input)`, dla `RenderPassCall::mesh` z `transforms` względem `origin`; `PASS_WRITES_DEPTH` zapisuje głębię sceny, tylko w `AfterOpaque`; `RenderPassDesc::double_sided`), `PASS_KIND_COMPUTE` (`void PassCompute(uint3 id)` w grupach `PASS_THREADS_X/Y/Z`, domyślnie 8 x 8 x 1; zapisuje cele przebiegu zadeklarowane `POLIGON_PASS_STORAGE_TEXTURE`; `RenderPassCall::groups`, a domyślnie tyle, by pokryć pierwszą teksturę storage).
+- **Wyjścia**: `PassOutput` to własna struktura shadera z `SV_Target0` do `SV_Target3`; `RenderPassDesc::outputs` podaje dla każdego `"scene"` albo cel przebiegu oraz mieszanie (`Replace`, `Add`, `Alpha`). Wyjścia jednego przebiegu mają jeden rozmiar.
+- **Cele** (`RenderPassDesc::targets`): własne obrazy przebiegu: `name`, `format` (`Rgba8`, `Rgba16Float`, `Rg16Float`, `R16Float`, `R32Float`), `scale` rozmiaru punktu, `history` (dwa obrazy zamieniane co klatkę; poprzednia klatka czytana jako `NAZWA_history`, zero w pierwszej klatce, po zmianie rozmiaru i po przeskoku kamery; `PassHasHistory()` mówi, który przypadek), `clear` (czyszczony co klatkę przed pierwszym zapisem). Tworzone na widok: okno i każdy render target mają własne, więc historie są na kamerę. `GetRenderPassTexture(pass, name, view)` daje cel jako teksturę dla materiałów i innych przebiegów.
+- **Tekstury po nazwie**: `scene_color` (scena w punkcie; kopia, gdy przebieg też zapisuje scenę), `scene_depth` (odwrócona: 1 blisko, 0 niebo; w punktach po TAA nadal rozmiar rysowania), `motion` (wektory ruchu TAA; zero bez TAA), `ambient_occlusion` (biała, gdy wyłączone); nazwa celu; `NAZWA_history`; wszystko inne ustawia wywołanie (`RenderPassCall::SetTexture`; rysowanie bez niej zatrzymuje program z komunikatem). Najwyżej 16 tekstur próbkowanych i 8 storage. Samplery: liniowy z obcinaniem; punktowy dla `scene_depth` i `motion`.
+- **Klatka**, przez funkcje `pass.hlsli`: `PassViewProjection` (z jitterem przed TAA), `PassInverseViewProjection`, `PassUnjitteredViewProjection`, `PassPreviousViewProjection`, `PassProjectionInfo`, `PassCameraPosition`, `PassTime`, `PassSize`, `PassSceneSize`, `PassOutputSize`, `PassJitter`, `PassTemporalAa`, `PassFrameIndex`, `PassHasHistory`, `PassSunDirection`, `PassSunColor`. Położenia są względem kamery, jak rysuje renderer. `pass_parameters.NAZWA` czyta parametr (`PassParameters`, najwyżej 1024 bajty).
+- `DrawRenderPass` dodaje uruchomienie do tej klatki; uruchomienia jednego punktu idą w kolejności wywołań. Potoki tworzy `CreateRenderPass`; obrazy powstają, gdy przebieg pierwszy raz działa w widoku.
 
-- Punkty przed TAA działają w rozmiarze wewnętrznym (`render_scale`), z przesuniętą kamerą; stałe klatki dają przesunięcie, poprzednie macierze i oba rozmiary, więc przebieg, który tam zapisuje kolor albo głębię, jest wygładzany z resztą. Późniejsze punkty działają w rozmiarze wyjściowym.
-- Z celami renderowania (`CreateRenderTarget`) przebiegi działają w klatce celu tak jak w klatce okna, na zasobach celu.
-- Co punkt może zapisać: kolor sceny, własne cele i głębię w `AfterOpaque` (przebieg, który dodaje geometrię; geometria, która ma rzucać cień, jest raczej materiałem na siatce).
+| Punkt | Gdzie | Rozmiar |
+|---|---|---|
+| `AfterOpaque` | po scenie, pasach terenu i kalkomaniach, przed wodą | rysowania (`render_scale`), z jitterem |
+| `AfterWater` | po wodzie, przed chmurami i mgłą | rysowania, z jitterem |
+| `BeforeBlend` | po chmurach i mgle, przed materiałami mieszanymi | rysowania, z jitterem |
+| `AfterBlend` | po materiałach mieszanych, przed TAA | rysowania, z jitterem |
+| `BeforeToneMapping` | po TAA, cząsteczkach i bloomie | wyjścia z TAA, rysowania bez |
+| `AfterToneMapping` | po mapowaniu tonów i gradacji, przed nakładką 2D | wyjścia |
+| `AfterOverlay` | po nakładce 2D, przed oknami debugowania | wyjścia |
 
-## Teren i woda
-
-- **Teren** dostaje ten sam mechanizm, jako drogę rysowania `terrain`: najpierw część wierzchołków silnika (wysokości z obrazu, łaty, fartuchy), potem `Vertex` materiału. Mieszanie warstw silnika staje się funkcją biblioteki, `SampleTerrainLayers(input)`, która zwraca zmieszaną powierzchnię warstw; wbudowany materiał terenu to `Surface`, który ją wywołuje. Materiał terenu gry też ją wywołuje i zmienia wynik: śnieg na zmieszanym podłożu według części zwróconej w górę i masek położonych po świecie, mokra ziemia z mapy. `Surface` na warstwę odrzuciłem: przy czterech warstwach na piksel działałby cztery razy, a każdy punkt zaczepienia potrzebowałby tekstur warstw we własnych miejscach.
-- **Woda** też, jako droga rysowania `water` w swoim miejscu klatki (po scenie, czyta kopie koloru i głębi sceny, zapisuje głębię, jak dziś). Woda silnika staje się wbudowanym materiałem na niej; jej fale, załamanie, pochłanianie, odbicia z ekranu i wygaszanie przy brzegu stają się funkcjami biblioteki (`poligon/water.hlsli`), więc morze albo rzeka gry to materiał, który wywołuje je we własnej kolejności. `DrawWater` zostaje jako wywołanie dla wbudowanej. Woda płynąca na siatkach to materiał mieszany z `MATERIAL_READS_SCENE` na drodze `mesh` albo materiał wody na siatce, jak pasuje.
+- Przed TAA przebieg rysuje kamerą z jitterem, więc TAA wygładza go razem ze sceną. Po mapowaniu tonów scena jest obrazem sRGB do wyświetlenia (shader czyta i pisze wartości liniowe; konwertuje karta).
+- Przebieg, który testuje lub czyta głębię sceny, uruchamia przebieg głębi w klatkach, które inaczej by go pominęły.
+- Nie dane przebiegom (na razie): obrazy cieni, cień chmur, zasłonięcie nieba, mapa światła nieba, obraz mgły i ekspozycja. Przebieg, który ich potrzebuje, jest materiałem albo czeka na punkt, który je przekaże.
 
 ## Lista assetów i tekstury
 
-- `shader NAZWA` (osobny asset, źródłem jest zbudowany `.pshader`) jest gotowany do folderu albo archiwum; blok `material NAZWA_MATERIAŁU` modelu wskazuje go przez `shader NAZWA`, ustawia `parameter NAZWA WARTOŚCI` i `texture NAZWA ...`. Cooker czyta refleksję z paczki: nazwa, której shader nie ma, zła liczba albo typ wartości, miejsce na teksturę złego rodzaju (2D zamiast tablicy) to błąd z numerem linii; program wczytujący sprawdza to samo z paczką przy wczytaniu.
-- Tekstury materiału są brane po nazwie: obrazy glTF trafiają do standardowych nazw (`base_color`, `normal`, `orm`, `emissive`, `occlusion`), gdy shader je ma; każde inne miejsce ustawia lista z pliku obrazu albo z obrazu modelu (`from normal`, `from base_color`...).
-- **Kanały** (dla każdej tekstury, nie tylko modeli): `channels` wybiera dla czerwonego, zielonego, niebieskiego i alfy wyniku kanał źródła (`r g b a`) albo `0`/`1`; `format` kompresuje wynik: `bc1` (rgb), `bc3` (rgb i alfa), `bc4` (jeden kanał), `bc5` (dwa kanały), `rgba8`. Tak alfa mapy normalnych, dziś gubiona w BC5, staje się osobną teksturą: `texture thickness from normal channels a format bc4 color 0`. `color` mówi, czy wartości są kolorami sRGB. Z jednego obrazu może powstać kilka tekstur; każdą gotuje się i dzieli jak inne (`shared_textures`, z kanałami w skrócie nazwy).
-- BC7 (lepsza jakość koloru z alfą) wymagałby nowej biblioteki (stb_dxt nie ma BC7); nie planuję.
+```
+shader leaves
+source shaders/leaves.pshader            # zbudowana paczka, względem folderu źródeł
+
+model trees/aspen
+source veg/aspen.gltf
+material Leaves                           # materiał modelu po nazwie, * dla wszystkich
+material_shader leaves
+parameter translucency_color 1.6 1.7 1.1
+material_texture thickness from normal channels a format bc4 color 0
+material_texture crown_occlusion file veg/aspen_crown.png
+```
+
+- Asset `shader` jest cookowany bez zmian (`NAZWA.pshader`); `AssetLibrary::LoadMaterialShader` ładuje go raz i tworzy jego potoki; modele, których materiały wskazują shader, ładują go przed wysłaniem na kartę.
+- Blok `material`: `material_shader NAZWA`, `parameter NAZWA WARTOŚCI` (sprawdzane z paczką: nieznana nazwa, zła liczba albo wartość złego typu to błąd z numerem wiersza), `material_texture NAZWA from MIEJSCE` (`base_color`, `normal`, `orm`, `emissive`, `occlusion`: własny obraz materiału w pliku modelu) albo `file ŚCIEŻKA`, z `channels`, `format`, `color`. Tekstury shadera nazwane jak własne obrazy materiału dostają te obrazy bez wiersza.
+- **Kanały** (assety tekstur i tekstury materiałów): `channels` wybiera dla wyniku kanał źródła na każdej pozycji (`r g b a`, `0`, `1`; jedna litera daje teksturę jednokanałową); `format` `bc1`, `bc3`, `bc4`, `bc5`, `rgba8` (domyślnie z kanałów: jeden BC4, dwa BC5); `color 0|1`. Tak alfa mapy normalnych, tracona w BC5, staje się `material_texture thickness from normal channels a`. Każdy wynik jest cookowany i dzielony jak każda inna tekstura.
+- `.pmodel` w formacie 7 (wersja cookowania 8): materiały pamiętają nazwę shadera, parametry i tekstury; siatki swój dodatkowy strumień, gdy jest czytany.
+- BC7 wymagałoby nowej biblioteki (stb_dxt nie ma BC7); nie planowane.
 
 ## Budowanie
 
-- Shadery kompiluje się **tylko przy budowaniu gry**: DXC do DXIL i SPIR-V, jak dziś shadery silnika. Bez kompilatora w czasie działania; `dxcompiler.dll` nie jest dołączany do gry.
-- `poligon_shader_tool`, nasz program budowany z silnikiem (strona narzędzi), robi jeden shader:
-  1. kompiluje **próbnik** materiału: przełączniki i `kMaterialDefaults` zapisane do bufora wyjścia shadera obliczeniowego; DXC zwija je do stałych, które narzędzie czyta z SPIR-V (sprawdzone 2026-11-03: `float3(2.89, 3.06, 1.9125)` dochodzi jako trzy dokładne wzory bitów). Tak znajdują się wartości domyślne, bo DXC bez słowa gubi inicjalizatory pól bufora stałych (sprawdzone: nie ma ich ani w DXIL, ani w jego refleksji);
-  2. czyta nazwy, typy, przesunięcia i kolejność tekstur z refleksji DXIL (`IDxcUtils::CreateReflection`, `ID3D12ShaderReflection`, z `dxcompiler.dll`, który i tak kompiluje);
-  3. pisze plik wejściowy każdego wariantu (wstęp silnika z przydzielonymi numerami wiązań, `#include` pliku gry, `main` silnika) i kompiluje każdy do DXIL i SPIR-V;
-  4. sprawdza liczby każdego wariantu z tym, co silnik poda SDL, i zapisuje `.pshader` oraz plik zależności (DXC `-MF`), więc zmiana dowolnego dołączanego pliku go przebudowuje.
-- **Błędy**: komunikaty DXC wskazują plik i linię gry (sprawdzone: błąd w dołączonym pliku jest zgłaszany jako `leaves.material.hlsl:6:15`). Błąd, który DXC zgłasza w pliku wygenerowanym (funkcja o złej sygnaturze), narzędzie przepisuje na słowa kontraktu z uwagą DXC wskazującą linię gry; test kompiluje zepsute shadery i sprawdza miejsce.
-- Własne shadery silnika idą przez to samo narzędzie i są wbudowane w bibliotekę jak dziś (tablice bajtów), więc silnik dalej nie szuka plików shaderów w czasie działania; paczki gry są assetami.
-- **Paczka deweloperska** (`poligon-dev`) dostaje `poligon_shader_tool`, DXC (`dxc.exe`, `dxcompiler.dll`, `dxil.dll`), nagłówki biblioteki i obie funkcje CMake, więc gra budowana z paczki kompiluje swoje shadery bez vcpkg. `dxil.dll` jest na własnej licencji Microsoftu (`LICENSE-MS.txt` wydań DXC), nie NCSA: do przeczytania, zanim trafi do paczki (*decyzja 8*).
-- **Przeładowanie na żywo** przyjdzie później i nic go nie blokuje: paczka to plik wczytywany w czasie działania, a potoki powstają z niej, więc przeładowanie to zbudowanie jej od nowa, wczytanie i odtworzenie jej potoków między klatkami.
-
-## Co sprawdziłem przed wyborem (2026-11-03)
-
-- **SDL_shadercross** (github.com/libsdl-org/SDL_shadercross, licencja zlib; potrzebuje SPIRV-Cross, Apache 2.0 z pamięci, i DXC): jego refleksja (`SDL_ShaderCross_ReflectGraphicsSPIRV`) czyta SPIR-V i daje tylko liczby, których potrzebuje SDL (samplery, tekstury storage, bufory storage, bufory stałych), oraz nazwy wejść i wyjść wierzchołków; bez nazw tekstur i pól buforów stałych, bez wartości domyślnych. Jego droga HLSL do DXIL idzie przez SPIR-V i SPIRV-Cross, a silnik kompiluje DXIL wprost. Dodałby bibliotekę i dał mniej, niż daje już DXC, więc go nie używam; jego liczby narzędzie sprawdza samo.
-- **DXC** (narzędzie budowania `directx-dxc`, które mamy, wersja 1.9.2602): refleksja DXIL daje nazwę, typ i przesunięcie każdego pola bufora stałych oraz nazwę, rodzaj i rejestr każdej tekstury (widać w `dxc -dumpbin`); tekstury zadeklarowane bez rejestru dostają numery w kolejności deklaracji (`-auto-binding-space 2`), i tak budowanie poznaje kolejność materiału; `-MF` zapisuje plik zależności; błędy w dołączonym pliku podają ten plik i linię. SPIR-V dla układu SDL potrzebuje `[[vk::combinedImageSampler]]` na teksturze i jej samplerze, a DXC nie ma przełącznika, który połączyłby je sam (stąd decyzja 1). Inicjalizatory pól buforów stałych znikają bez ostrzeżenia (stąd próbnik).
+- Shadery kompilują się **tylko przy budowaniu gry**: DXC do DXIL i SPIR-V. Bez kompilatora w czasie działania; nic z DXC nie jedzie z grą.
+- `poligon_shader_tool` (`tools/shader_tool`), budowany z silnikiem:
+  1. kompilacja **refleksyjna** shadera do SPIR-V z zachowaniem wszystkich wiązań: pola parametrów i danych rysowania z typami i przesunięciami, tekstury w kolejności deklaracji (wiązania `__COUNTER__` w zestawach używanych przez tryb refleksji makr);
+  2. **sonda**: shader obliczeniowy zapisujący przełączniki i wartości domyślne do bufora; DXC zwija je do stałych odczytywanych z SPIR-V. DXC bez słowa gubi inicjalizatory pól bufora stałych, stąd sonda;
+  3. każdy wariant (materiał) albo etap (przebieg), do DXIL i SPIR-V, z pliku wejściowego pisanego przez narzędzie (numery miejsc, `#include` pliku gry, main silnika z `engine/src/render/shaders/internal`);
+  4. sprawdzenie każdego wiązania z tym, co silnik poda SDL (materiał sięgający zasobu, którego przebieg nie ma, np. światła w przebiegu cieni, to błąd z nazwą wariantu), potem `.pshader` i plik zależności, więc zmiana dowolnego dołączonego pliku przebudowuje paczkę.
+- `poligon_add_material_shader(CEL NAME n SOURCE f [OUTPUT_DIRECTORY d])` i `poligon_add_render_pass_shader(...)` (`cmake/PoligonShaders.cmake`) budują `d/n.pshader` (domyślnie `bin/shaders`) przed CELEM.
+- **Błędy**: komunikaty DXC wskazują plik i wiersz gry. Błąd w plikach silnika (funkcja o złej sygnaturze) dostaje wiersz mówiący, że materiał nie pasuje do kontraktu, przed notatką DXC z wierszem gry. Sprawdzają to `shader_tool_reports_body`, `shader_tool_reports_signature` i `shader_tool_reports_pass`.
+- Standardowy materiał silnika to paczka budowana tym samym narzędziem i wbudowana w bibliotekę.
+- `--dxc FOLDER` mówi narzędziu, gdzie są `dxcompiler.dll` i `dxil.dll` z DXC (domyślnie folder narzędzia, do którego kopiuje je budowanie silnika).
+- **poligon-dev** zawiera narzędzie, bibliotekę i prywatne pliki wejściowe (`shaders/internal`) oraz obie funkcje CMake, ale **bez DXC** (decyzja 8, niżej): gra ustawia `POLIGON_DXC_DIR` na folder z `dxcompiler.dll` i `dxil.dll` (`tools/directx-dxc` z vcpkg albo `bin/x64` wydania DXC).
+- **Przeładowanie na żywo** przyjdzie później i nic go nie blokuje: przebudować paczkę, wczytać ją i odtworzyć potoki między klatkami.
 
 ## Wersja kontraktu
 
-`POLIGON_SHADER_CONTRACT_VERSION` (na początku 1) jest w `poligon/material.hlsli` i w każdej paczce. Paczka innej wersji głównej jest odrzucana przy wczytaniu z komunikatem, który ją nazywa i podaje obie wersje; wersja poboczna tylko dodaje (nowe pola na końcu struktury, nowe funkcje, nowe punkty). Stabilne API: nazwy i sygnatury funkcji powyżej, pola struktur, przełączniki, `POLIGON_MATERIAL_TEXTURE`, limity (8 tekstur, 256 bajtów parametrów, 512 danych rysowania, 64 bajty dodatkowego strumienia), drogi rysowania i punkty przebiegów. Poza nim: numery miejsc, układy buforów, kolejność przebiegów klatki poza punktami.
+`POLIGON_SHADER_CONTRACT_VERSION_MAJOR` i `_MINOR` (1.0) są w `poligon/material.hlsli`, `poligon/pass.hlsli` i w każdej paczce. Paczka innej wersji głównej jest odrzucana przy wczytaniu, z obiema wersjami w komunikacie; wersja poboczna tylko dodaje. Stałe: nazwy i sygnatury funkcji, pola struktur, przełączniki, makra tekstur, limity, ścieżki rysowania i punkty przebiegów. Niestałe: numery miejsc, układy buforów, kolejność przebiegów klatki poza punktami.
 
 ## Materiały wbudowane na tym samym mechanizmie
 
-Zwykły materiał (PBR, wycięcie, mieszanie, `normal_up`, `occlusion_direct`, mapa okluzji na `uv1`, emisja, cienkie liście), rysowanie i pieczenie impostorów, teren i woda stają się paczkami silnika na tym kontrakcie. Warunek: `forest_scene` i każdy test obrazu dają te same obrazy (co do bitu albo w progach z wyjaśnieniem każdej różnicy), a medium w czterech widokach mieści się w szumie.
+Materiał standardowy (PBR, wycinanie, mieszanie, `normal_up`, `occlusion_direct`, mapa zasłonięcia na `uv1`, emisja, cienkie liście) to `engine/src/render/shaders/materials/standard.material.hlsl`, paczka budowana narzędziem i wbudowana; rysowanie i wypiekanie impostorów idzie przez warianty materiału. Obrazy: 7 testów obrazowych różni się od poprzednich jednym pikselem o 1/255, a `forest_scene` najwyżej 0,06 % pikseli o najwyżej 3/255, z tej samej arytmetyki w innej kolejności (funkcje biblioteki zamiast kodu wklejonego w shader); każdy inny test jest identyczny co do bitu.
+
+## Czego nie zrobiono
+
+- **Teren i woda jako ścieżki rysowania** (decyzja 5): teren i woda mają nadal własne shadery, które dołączają bibliotekę. Przeniesienie wymaga mieszania warstw terenu jako `SampleTerrainLayers`, kroków wody jako funkcji `poligon/water.hlsli`, wariantu wierzchołków `terrain` czytającego wysokości i przebiegu wody na potokach materiałów, z porównaniem obrazów jak przy materiale standardowym.
+- **Własne wartości materiału na impostorach** (decyzja 6): `Light` działa na impostorach z wyzerowanym `custom`; trzeci wypiekany obraz dla `MaterialCustom` nie powstaje.
+- **Poprzednie dane rysowania** tylko dla rysowań z `object_id`.
+- **Dwa renderery naraz** w jednym procesie nie są obsługiwane (zamknięcie jednego wyłącza wideo SDL; testy tworzą je po kolei).
 
 ## Limity
 
 | Co | Limit | Dlaczego |
 |---|---|---|
-| tekstury materiału | 8 (tablica liczy się jako jedna) | 16 miejsc SDL bez miejsc klatki i przebiegu |
-| parametry | 256 bajtów | wiersz bufora stałych materiału na rysowanie zostaje mały |
-| dane rysowania | 512 bajtów | 10 walców i łata to 192 |
-| dodatkowy strumień wierzchołków | 64 bajty na wierzchołek | kolor, styczna, 8 liczb |
-| tekstury wierzchołków | 4 | pozostałe zajmują mapa deptania i wysokości terenu |
+| tekstury materiału | 8, albo 7 z `MATERIAL_READS_SCENE` | 16 miejsc SDL minus miejsca klatki i przebiegu |
+| tekstury wierzchołków materiału | 4 | piąte miejsce zajmuje mapa deptania |
+| parametry | 256 bajtów | wiersz bufora uniform materiału na rysowanie zostaje mały |
+| dane rysowania | 512 bajtów | 10 walców i płat to 192 |
+| dodatkowy strumień wierzchołków | 64 bajty na wierzchołek | kolor, styczna, 8 floatów |
+| tekstury przebiegu | 16 próbkowanych, 8 storage | limity SDL na etap |
+| wyjścia przebiegu | 4 | |
+| parametry przebiegu | 1024 bajty | |
 | punkty przebiegów | 7 | tabela wyżej |
 
-## Testy i przykłady (planowane)
+## Testy i przykłady
 
-Każdy na obu backendach, w stylu [building.md](building.md) (małe obrazy, jeden renderer na test): `Vertex` z cieniami i wektorami ruchu przesuniętej geometrii; `Surface` z teksturami i parametrami z listy assetów; `Light` ze zmienionym wzorem domyślnym; każda droga rysowania (mesh, instanced, skinned, `Vegetation` z poziomami i impostorem upieczonym przez shader, `GroundCover`); mieszanie; każdy punkt przebiegu własnego; cel renderowania; shader, który się nie kompiluje, z poprawnym miejscem błędu. Przykłady: `examples/render/material_shader`, `examples/render/custom_pass`.
+Na obu backendach, z warstwą debugowania: `material_shader_test` (parametry i tekstury po nazwie, dane rysowania, emisja z `Surface`, `Light` zastępujący domyślny, `Vertex` na obrazie, w cieniach i wektorach ruchu, ścieżki mesh, instanced, skinned i impostor z impostorem wypieczonym przez shader, mieszanie, dodatkowy strumień, złe nazwy i typy), `material_paths_test` (poziomy `Vegetation`, impostor wypieczony przez shader, `GroundCover`), `material_assets_test` (lista assetów, alfa mapy normalnych jako BC4, dodatkowy strumień z `COLOR_0`, pomyłki z numerem wiersza), `render_pass_test` (przebieg w każdym z siedmiu punktów, czytanie sceny przy jej zapisie, cel z historią i jej wyzerowanie przy przeskoku kamery, przebieg obliczeniowy, którego cel pokazuje inny przebieg przez `GetRenderPassTexture`, przebieg siatek zapisujący głębię i zasłonięty przez scenę z przodu, przebieg w widoku render targetu, przebieg pod TAA, pomyłki w opisie), testy `shader_tool_reports_*` i przykłady `material_shader` i `custom_pass`. `tools\package_dev.ps1` buduje `example_game` z poligon-dev z jednym shaderem materiału i jednym przebiegiem w każdej konfiguracji.
 
 ## Decyzje
 
-Przyjęte przez autora 2026-11-03; każda jest oznaczona w tekście wyżej.
+Przyjęte przez autora 2026-11-03; każda jest zaznaczona w tekście wyżej.
 
-1. Tekstury deklaruje jedno makro, `POLIGON_MATERIAL_TEXTURE(TYP, NAZWA)`, bo SPIR-V dla SDL wymaga pary tekstura i sampler w jednym wiązaniu, a DXC nie połączy ich bez atrybutów.
-2. Wartości domyślne parametrów w `static const MaterialParameters kMaterialDefaults`, czytane przez kompilację próbnika.
-3. Własne narzędzie budowania na refleksji DXC; SDL_shadercross nie jest używany.
-4. 8 tekstur materiału; okluzja otoczenia jako tekstura storage. (W SDL GPU niemożliwe, patrz Wiązania: obowiązuje wariant zapasowy, 7 tekstur dla `MATERIAL_READS_SCENE`.)
-5. Teren i woda na tym samym mechanizmie (drogi rysowania `terrain` i `water`).
-6. `Light` materiału na impostorach, z najwyżej czterema własnymi wartościami w trzecim obrazie.
+1. Tekstury deklarowane jednym makrem, `POLIGON_MATERIAL_TEXTURE(TYP, NAZWA)`, bo SPIR-V dla SDL wymaga pary tekstura i sampler pod jednym wiązaniem, a DXC nie sparuje ich bez atrybutów.
+2. Wartości domyślne parametrów w `static const MaterialParameters kMaterialDefaults`, odczytywane kompilacją sondy.
+3. Własne narzędzie budowania na refleksji DXC; SDL_shadercross nie jest używany (jego refleksja daje tylko liczby, bez nazw i przesunięć; dodałby bibliotekę i dał mniej niż już daje DXC).
+4. 8 tekstur materiału; zasłonięcie otoczenia jako tekstura storage. (W SDL GPU niemożliwe, zob. Wiązania: 7 tekstur dla `MATERIAL_READS_SCENE`.)
+5. Teren i woda na tym samym mechanizmie (ścieżki `terrain` i `water`). (Jeszcze nie zrobione, zob. Czego nie zrobiono.)
+6. `Light` materiału na impostorach, z najwyżej czterema własnymi wartościami w trzecim obrazie. (`Light` tak; trzeci obraz jeszcze nie.)
 7. Dodatkowy strumień wierzchołków o stałym układzie (64 bajty) zamiast atrybutów definiowanych dowolnie przez materiał.
-8. DXC z `dxil.dll` w `poligon-dev`, po przeczytaniu jego licencji.
+8. DXC z `dxil.dll` w `poligon-dev`, po przeczytaniu licencji. Przeczytana 2026-11-03 (`LICENSE-MS.txt` wydania DXC, którego używa vcpkg): binaria wydania są na licencji Microsoft DirectX Shader Compiler, która pozwala rozpowszechniać tylko kod wymieniony na „liście plików do dystrybucji w oprogramowaniu” (wydanie takiej listy nie ma) i tylko w aplikacji, która dodaje istotną funkcję, wiążąc każdego odbiorcę warunkami chroniącymi Microsoft i zwalniając Microsoft z odpowiedzialności. Nie ma jej na liście licencji z reguły 2 i nie jest jasno dozwolona, więc **paczka nie zawiera DXC**, dopóki autor nie zdecyduje; gra wskazuje własną kopię przez `POLIGON_DXC_DIR`.

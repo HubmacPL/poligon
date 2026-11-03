@@ -5,6 +5,8 @@
 //                       --library DIR --internal DIR [--work DIR] [--depfile FILE]
 //   poligon_shader_tool pass SOURCE.pass.hlsl OUTPUT.pshader ...  (the same options)
 //
+// --dxc DIR: the folder holding DXC's dxcompiler.dll and dxil.dll (default: the program's own).
+//
 // --library: the folder holding poligon/*.hlsli (the public HLSL library); --internal: the
 // engine's private entry files; --work: where the generated entry files go (default: next to
 // the output). The depfile, in Make's syntax, lists every file read, for Ninja's DEPFILE.
@@ -72,6 +74,7 @@ struct Options {
     std::string internal;
     std::string work;
     std::string depfile;
+    std::string dxc;
 };
 
 // One variant the engine knows how to build: its entry file in the internal folder, the stage,
@@ -841,7 +844,7 @@ bool WriteDepfile(const fs::path& depfile, const fs::path& output, const std::se
 int Usage() {
     std::fprintf(stderr,
                  "usage: poligon_shader_tool material|pass SOURCE OUTPUT --name NAME --library DIR --internal DIR [--work DIR] "
-                 "[--depfile FILE]\n");
+                 "[--depfile FILE] [--dxc DIR]\n");
     return 2;
 }
 
@@ -869,6 +872,8 @@ int main(int argc, char** argv) {
             if (!value(options.work)) return Usage();
         } else if (argument == "--depfile") {
             if (!value(options.depfile)) return Usage();
+        } else if (argument == "--dxc") {
+            if (!value(options.dxc)) return Usage();
         } else if (argument.rfind("--", 0) == 0) {
             return Usage();
         } else {
@@ -886,9 +891,10 @@ int main(int argc, char** argv) {
         options.work = (fs::path(options.output).parent_path() / (fs::path(options.output).stem().string() + "_variants")).string();
     }
 
-    DxcCompiler compiler;
+    std::string dxc_error;
+    DxcCompiler compiler(options.dxc, dxc_error);
     if (!compiler.IsReady()) {
-        std::fprintf(stderr, "poligon_shader_tool: cannot start the shader compiler (dxcompiler.dll)\n");
+        std::fprintf(stderr, "poligon_shader_tool: %s\n", dxc_error.c_str());
         return 1;
     }
     Built built;

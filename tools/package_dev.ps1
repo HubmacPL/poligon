@@ -2,8 +2,9 @@
 #   build\release_package\poligon-dev-VERSION-windows-x64.zip
 # holding the headers, the engine's libraries in Debug, RelWithDebInfo and with AddressSanitizer,
 # find_package(poligon), the tools and every library the engine links (deps\), without the shader
-# compiler. Then the example game is built from the package's folder in all three
-# configurations, without vcpkg, and run.
+# compiler (DXC, whose license is Microsoft's: a game points POLIGON_DXC_DIR at its own copy). Then
+# the example game, with a material shader and a render pass of its own, is built from the
+# package's folder in all three configurations, without vcpkg, and run.
 # Usage:  powershell -ExecutionPolicy Bypass -File tools\package_dev.ps1 [-Version 0.1.0]
 param(
     [string]$Version = '0.1.0'
@@ -87,16 +88,23 @@ game switches by replacing that line with find_package.
 
 - include\       the engine's headers; those of the libraries are in deps\include
 - tools\         asset_cooker, impostor_baker, model_viewer, image_tool, terrain_tool,
-                 image_compare, state_compare; in CMake they are programs of those names
+                 image_compare, state_compare, poligon_shader_tool; in CMake they are programs
+                 of those names
 - deps\          every library the engine links, with SDL 3.4.18 as altered by us (not the
                  original: ports\sdl3 in the repository), used whatever else the game has
 - licenses\      the license texts; LICENSE and THIRD_PARTY_LICENSES.md list what is what
 
-Not here: the shader compiler, and with it the engine's way of embedding a game's own shaders.
+A game's own shaders: tools\poligon_shader_tool.exe with poligon_add_material_shader and
+poligon_add_render_pass_shader (cmake\PoligonShaders.cmake), the HLSL library in
+include\poligon\shaders and the engine's entry files in shaders\internal. Not here: DXC, whose
+license is Microsoft's; configure with -DPOLIGON_DXC_DIR=<a folder with dxcompiler.dll and
+dxil.dll>, such as vcpkg's tools\directx-dxc or bin\x64 of a DXC release.
 Documentation: docs\en\building.md in the repository.
 "@ | Out-File -Encoding utf8 (Join-Path $stage 'README.txt')
 
-    # Built as a game would be: no toolchain file and no vcpkg in the environment.
+    # Built as a game would be: no toolchain file and no vcpkg in the environment. Its shaders take
+    # DXC from vcpkg's folder, as the package has none.
+    $dxcFolder = Join-Path $root 'vcpkg_installed\x64-windows\tools\directx-dxc'
     $vcpkgRoot = $env:VCPKG_ROOT
     $env:VCPKG_ROOT = $null
     $checks = @(
@@ -110,11 +118,11 @@ Documentation: docs\en\building.md in the repository.
         if (Test-Path $build) { Remove-Item -Recurse -Force $build }
         Invoke-Step "example game configure ($($check.Name))" {
             cmake -S (Join-Path $stage 'example_game') -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$($check.Type)" `
-                "-DPOLIGON_ASAN=$($check.Asan)" "-DCMAKE_PREFIX_PATH=$stage"
+                "-DPOLIGON_ASAN=$($check.Asan)" "-DCMAKE_PREFIX_PATH=$stage" "-DPOLIGON_DXC_DIR=$dxcFolder"
         }
         Invoke-Step "example game build ($($check.Name))" { cmake --build $build }
         Invoke-Step "example game run ($($check.Name))" {
-            $output = & (Join-Path $build 'bin\example_game.exe') (Join-Path $build 'again.png')
+            $output = & (Join-Path $build 'bin\example_game.exe') (Join-Path $build 'again.png') (Join-Path $build 'bin\shaders')
             $code = $LASTEXITCODE
             $output
             if ($code -eq 0 -and $output -notcontains "sanitized: $($check.Sanitized)") {

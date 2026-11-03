@@ -3,6 +3,8 @@
 #   lib/debug, lib/release, lib/asan   the engine's libraries of that build
 #   cmake/                             what find_package(poligon) reads; asan/ for the sanitized set
 #   tools/                             the tools, from the release build only
+#   shaders/internal/                  the engine's entry files for a game's shaders (with the
+#                                      library in include/poligon/shaders and cmake/PoligonShaders.cmake)
 # Debug and release share one export, with a file per configuration, as usual. AddressSanitizer
 # is not a CMake configuration of its own (it is RelWithDebInfo too), so it has an export of its own.
 include(CMakePackageConfigHelpers)
@@ -28,8 +30,12 @@ install(EXPORT poligonTargets DESTINATION ${poligon_export_dir})
 if(poligon_kind STREQUAL "release")
   install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/include/ DESTINATION include)
   install(TARGETS asset_cooker impostor_baker model_viewer image_tool terrain_tool image_compare state_compare
+                  poligon_shader_tool
           EXPORT poligonTools
           RUNTIME DESTINATION tools)
+  # A game's shaders: the private entry files the shader tool includes, and the CMake functions.
+  install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/src/render/shaders/internal/ DESTINATION shaders/internal)
+  install(FILES ${PROJECT_SOURCE_DIR}/cmake/PoligonShaders.cmake DESTINATION cmake)
   install(EXPORT poligonTools DESTINATION cmake)
   write_basic_package_version_file(${CMAKE_BINARY_DIR}/poligonConfigVersion.cmake
                                    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)

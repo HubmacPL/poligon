@@ -1,7 +1,9 @@
 # find_package(poligon) for a game built on the poligon-dev package, which holds the engine and
 # everything it links, so the game needs neither Poligon's source nor vcpkg. Gives the targets of
 # add_subdirectory (poligon_runtime, poligon_engine, poligon_build_options), the tools as programs
-# (asset_cooker, image_compare...) and poligon_copy_runtime.
+# (asset_cooker, image_compare, poligon_shader_tool...), poligon_copy_runtime, and
+# poligon_add_material_shader and poligon_add_render_pass_shader for the game's own shaders, which
+# need POLIGON_DXC_DIR: a folder with DXC's dxcompiler.dll and dxil.dll (the package has no DXC).
 #
 # Debug uses lib/debug, every other configuration lib/release. With POLIGON_ASAN set before
 # find_package, lib/asan, and everything of the game in this folder and below is sanitized too:
@@ -50,6 +52,12 @@ else()
   include("${CMAKE_CURRENT_LIST_DIR}/poligonTargets.cmake")
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/poligonTools.cmake")
+
+# A game's shaders (docs/en/shaders.md): the library, the engine's entry files and DXC's folder.
+set(POLIGON_SHADER_LIBRARY_DIR "${POLIGON_PACKAGE_DIR}/include/poligon/shaders")
+set(POLIGON_SHADER_INTERNAL_DIR "${POLIGON_PACKAGE_DIR}/shaders/internal")
+set(POLIGON_DXC_DIR "" CACHE PATH "A folder with DXC's dxcompiler.dll and dxil.dll, for the game's shaders")
+include("${CMAKE_CURRENT_LIST_DIR}/PoligonShaders.cmake")
 
 # Copies the DLLs a program needs next to it, after it is built, for its configuration.
 function(poligon_copy_runtime target)
