@@ -862,6 +862,111 @@ struct Impostor {
 // Meshes and textures live until they are destroyed or the Renderer is.
 // Unrecoverable problems (no usable graphics device, calls in the wrong order) end the
 // process through FatalError.
+// --- Render passes of a game (docs/en/shaders.md, Level 3) ---
+//
+// A render pass runs a game's pass shader (built by poligon_add_render_pass_shader into a
+// .pshader) at a fixed point of the frame: a full-screen pass over every pixel, meshes with
+// instances, or a compute dispatch. It reads frame resources by name, writes the scene's color
+// or images of its own (kept per view: the window and every render target, so histories work),
+// and takes parameters and textures set by name on each call.
+
+// Where in the frame a pass runs. The first four run at the scene's drawn size (render_scale)
+// with the jittered camera, so TAA smooths what they draw; the last three at the output size.
+enum class RenderPassPoint : std::uint8_t {
+    AfterOpaque,        // after the scene, ground strips and decals, before water
+    AfterWater,         // after water, before clouds and fog
+    BeforeBlend,        // after clouds and fog, before blended materials
+    AfterBlend,         // after blended materials, before TAA
+    BeforeToneMapping,  // after TAA, particles and bloom (the output size with TAA, else the drawn size)
+    AfterToneMapping,   // after tone mapping and grading, before the 2D overlay (displayable colors)
+    AfterOverlay,       // after the 2D overlay, before the debug windows
+};
+inline constexpr int kRenderPassPointCount = 7;
+
+// Limits of a render pass shader.
+inline constexpr int kMaxRenderPassTextures = 16;        // sampled textures, all names together
+inline constexpr int kMaxRenderPassStorageTextures = 8;  // images a compute pass writes
+inline constexpr int kMaxRenderPassOutputs = 4;          // SV_Target0 to SV_Target3
+inline constexpr int kRenderPassParameterBytes = 1024;   // PassParameters
+
+// Formats of a pass's own images.
+enum class RenderPassFormat : std::uint8_t { Rgba8, Rgba16Float, Rg16Float, R16Float, R32Float };
+
+// An image of a pass's own, made per view. Its size is `scale` times the size the pass's point
+// runs at (at least 1 pixel).
+struct RenderPassTarget {
+    std::string name;  // the shader's texture of that name reads it
+    RenderPassFormat format = RenderPassFormat::Rgba16Float;
+    float scale = 1.0f;
+    // Keep last frame's content as NAME_history (two images, swapped every frame). Zero on the
+    // first frame, after a resize and after a camera cut (PassHasHistory() in the shader).
+    bool history = false;
+    // Cleared to zero every frame before the pass's first call writes it (a full-screen or mesh
+    // pass's output). Off: the image keeps what it held.
+    bool clear = true;
+};
+
+// How a full-screen or mesh pass's output is laid onto its image.
+enum class RenderPassBlend : std::uint8_t {
+    Replace,   // the output replaces the image (alpha too)
+    Add,       // rgb added; the image's alpha kept
+    Alpha,     // rgb mixed by the output's alpha; the image's alpha kept
+};
+
+struct RenderPassOutput {
+    // "scene": the frame's color at the pass's point (HDR before tone mapping, displayable
+    // after); or the name of one of the pass's targets.
+    std::string target = "scene";
+    RenderPassBlend blend = RenderPassBlend::Replace;
+};
+
+struct RenderPassDesc {
+    RenderPassPoint point = RenderPassPoint::AfterOpaque;
+    const ShaderPackage* shader = nullptr;  // a render pass package; must outlive the pass
+    std::vector<RenderPassTarget> targets;
+    // One per SV_Target of the shader's PassOutput, in order (full-screen and mesh passes).
+    std::vector<RenderPassOutput> outputs;
+    // Mesh passes: draw both sides of every triangle (otherwise back faces are left out).
+    bool double_sided = false;
+};
+
+// Identifies a pass made by Renderer::CreateRenderPass. An id of 0 is never valid.
+struct RenderPassHandle {
+    std::uint32_t id = 0;
+    const ShaderPackage* package = nullptr;
+};
+
+// What one run of a pass gets: parameters and textures by name (checked against the package,
+// as Material::SetParameter is), and what it draws.
+struct RenderPassCall {
+    explicit RenderPassCall(RenderPassHandle pass);
+
+    bool SetParameter(const char* name, float value, std::string* error = nullptr);
+    bool SetParameter(const char* name, glm::vec2 value, std::string* error = nullptr);
+    bool SetParameter(const char* name, glm::vec3 value, std::string* error = nullptr);
+    bool SetParameter(const char* name, glm::vec4 value, std::string* error = nullptr);
+    bool SetParameter(const char* name, int value, std::string* error = nullptr);
+    bool SetParameter(const char* name, unsigned int value, std::string* error = nullptr);
+    bool SetParameter(const char* name, const glm::mat4& value, std::string* error = nullptr);
+    bool SetParameter(const char* name, int index, glm::vec4 value, std::string* error = nullptr);
+    // A texture the game gives (not a frame resource and not one of the pass's targets).
+    bool SetTexture(const char* name, TextureHandle texture, std::string* error = nullptr);
+
+    // Mesh passes: the mesh, and its instances' transforms relative to `origin` (copied when
+    // the call is queued).
+    MeshHandle mesh;
+    glm::dvec3 origin{0.0};
+    const glm::mat4* transforms = nullptr;
+    int instance_count = 0;
+    // Compute passes: thread groups; zero: enough to cover the pass's first storage texture
+    // (its size divided by PASS_THREADS_X and _Y, rounded up).
+    glm::ivec3 groups{0, 0, 0};
+
+    RenderPassHandle pass;
+    std::vector<std::uint8_t> parameters;  // the package's defaults, then what was set
+    std::vector<std::pair<std::uint8_t, TextureHandle>> textures;  // sampled slot, texture
+};
+
 class Renderer {
 public:
     explicit Renderer(const RendererConfig& config);
@@ -1077,6 +1182,28 @@ public:
         double create_milliseconds = 0.0;
     };
     MaterialShaderInfo GetMaterialShaderInfo(MaterialShaderHandle shader) const;
+
+    // Makes a render pass (docs/en/shaders.md, Level 3) from a render pass package: its
+    // pipeline here, never at a first draw; its images when it first runs in a view. Returns an
+    // invalid handle (id 0) and fills `error` when the package is not a render pass shader, the
+    // outputs do not match its PassOutput, a texture name cannot be bound (a target read while
+    // written, a history of a target that keeps none, a frame resource of the wrong kind), or a
+    // switch does not fit the point. Outside BeginFrame and EndFrame.
+    RenderPassHandle CreateRenderPass(const RenderPassDesc& desc, std::string& error);
+    // Frees its pipeline and images. Outside BeginFrame and EndFrame.
+    void DestroyRenderPass(RenderPassHandle pass);
+    // Queues a run of the pass for this frame, at its point; the runs of one point go in the
+    // order of the calls. Between BeginFrame and EndFrame.
+    void DrawRenderPass(const RenderPassCall& call);
+    // A target of a pass in a view (the window, or a render target), as a texture materials and
+    // other passes may read: it holds what the pass last wrote there. Outside BeginFrame and
+    // EndFrame; the handle stays valid until the pass is destroyed.
+    TextureHandle GetRenderPassTexture(RenderPassHandle pass, const char* target, RenderTargetHandle view = RenderTargetHandle{});
+    struct RenderPassInfo {
+        int pipeline_count = 0;
+        double create_milliseconds = 0.0;
+    };
+    RenderPassInfo GetRenderPassInfo(RenderPassHandle pass) const;
     void EndFrame();
 
     // Copies the last finished frame from the graphics card into `image`.

@@ -96,3 +96,15 @@ target_include_directories(descriptor_heap_test PRIVATE ${CMAKE_CURRENT_BINARY_D
 target_link_libraries(descriptor_heap_test PRIVATE SDL3::SDL3)
 # More material changes in a frame than a sampler heap holds, through the renderer.
 poligon_add_render_test(many_materials_test)
+
+# A game's render passes (docs/en/shaders.md, Level 3), built by poligon_shader_tool like a game's.
+poligon_add_render_test(render_pass_test ${CMAKE_BINARY_DIR}/bin/shaders)
+foreach(pass mark swap count ramp show mesh)
+  poligon_add_render_pass_shader(render_pass_test NAME pass_${pass} SOURCE shaders/pass_${pass}.pass.hlsl)
+endforeach()
+add_test(NAME shader_tool_reports_pass
+         COMMAND poligon_shader_tool pass ${CMAKE_CURRENT_SOURCE_DIR}/shaders/broken_pass.pass.hlsl
+                 ${CMAKE_BINARY_DIR}/test_output/broken_pass.pshader --name broken_pass
+                 --library ${POLIGON_SHADER_LIBRARY_DIR} --internal ${POLIGON_SHADER_INTERNAL_DIR}
+                 --work ${CMAKE_BINARY_DIR}/test_output/broken_pass)
+set_tests_properties(shader_tool_reports_pass PROPERTIES LABELS render PASS_REGULAR_EXPRESSION "broken_pass[.]pass[.]hlsl: storage textures .* are for compute passes")

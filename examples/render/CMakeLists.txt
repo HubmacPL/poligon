@@ -21,3 +21,7 @@ poligon_add_example(sea_horizon ${CMAKE_BINARY_DIR}/test_output/example_sea_hori
 poligon_add_example(material_shader ${CMAKE_BINARY_DIR}/test_output/example_material_shader.png
                     ${CMAKE_BINARY_DIR}/bin/shaders/example_leaves.pshader)
 poligon_add_material_shader(example_material_shader NAME example_leaves SOURCE material_shader/leaves.material.hlsl)
+# A game's render pass (docs/en/shaders.md, Level 3), built at build time like a game's.
+poligon_add_example(custom_pass ${CMAKE_BINARY_DIR}/test_output/example_custom_pass.png
+                    ${CMAKE_BINARY_DIR}/bin/shaders/example_pulse.pshader)
+poligon_add_render_pass_shader(example_custom_pass NAME example_pulse SOURCE custom_pass/pulse.pass.hlsl)

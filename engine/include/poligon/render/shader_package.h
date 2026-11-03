@@ -32,6 +32,18 @@ enum ShaderPackageFlags : std::uint32_t {
     kShaderBlendOptional = 1u << 8,
 };
 
+// A render pass package keeps its kind (PASS_KIND; the same bits as PASS_KIND_*) in `paths`,
+// and in `flags` these bits and, from kShaderPassOutputShift, how many outputs its PassOutput has.
+enum ShaderPassKindBits : std::uint32_t {
+    kShaderPassFullscreen = 1u << 0,
+    kShaderPassMesh = 1u << 1,
+    kShaderPassCompute = 1u << 2,
+};
+enum ShaderPassFlags : std::uint32_t {
+    kShaderPassWritesDepth = 1u << 0,
+};
+inline constexpr std::uint32_t kShaderPassOutputShift = 8;
+
 // The draw paths a material is compiled for (MATERIAL_PATHS; the same bits as MATERIAL_PATH_*).
 enum ShaderPathBits : std::uint32_t {
     kShaderPathMesh = 1u << 0,
@@ -64,12 +76,13 @@ struct ShaderParameterBlock {
     std::vector<std::uint8_t> defaults;  // `size` bytes
 };
 
-enum class ShaderTextureKind : std::uint8_t { Texture2D, Texture2DArray, TextureCube, Texture3D };
+// StorageTexture2D: an image a compute pass writes (POLIGON_PASS_STORAGE_TEXTURE, RWTexture2D).
+enum class ShaderTextureKind : std::uint8_t { Texture2D, Texture2DArray, TextureCube, Texture3D, StorageTexture2D };
 
 struct ShaderTexture {
     std::string name;
     ShaderTextureKind kind = ShaderTextureKind::Texture2D;
-    std::uint8_t slot = 0;  // texture slot of the stage, in declaration order
+    std::uint8_t slot = 0;  // texture slot of the stage, in declaration order (storage textures counted apart)
     bool vertex = false;    // a vertex texture (POLIGON_MATERIAL_VERTEX_TEXTURE)
 };
 
@@ -96,8 +109,8 @@ struct ShaderPackage {
     ShaderPackageKind kind = ShaderPackageKind::Material;
     std::uint32_t contract_major = kShaderContractMajor;
     std::uint32_t contract_minor = kShaderContractMinor;
-    std::uint32_t flags = 0;  // ShaderPackageFlags
-    std::uint32_t paths = 0;  // ShaderPathBits
+    std::uint32_t flags = 0;  // ShaderPackageFlags (a render pass: ShaderPassFlags and its output count)
+    std::uint32_t paths = 0;  // ShaderPathBits (a render pass: one of ShaderPassKindBits)
     ShaderParameterBlock parameters;
     ShaderParameterBlock draw_data;
     std::vector<ShaderTexture> textures;

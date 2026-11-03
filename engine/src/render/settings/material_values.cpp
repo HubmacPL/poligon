@@ -52,6 +52,8 @@ const ShaderParameter* FindIn(const ShaderParameterBlock& block, const char* nam
     return nullptr;
 }
 
+bool CopyValue(const ShaderParameter& parameter_ref, std::uint8_t* bytes, size_t byte_count, int index, const GivenValue& value);
+
 // Writes `value` into `bytes` where the block keeps `name` (element `index` of an array, or -1).
 bool WriteValue(const MaterialShaderHandle& shader, bool draw_data, std::shared_ptr<const MaterialShaderValues>& values,
                 const char* name, int index, const GivenValue& value, std::string* error) {
@@ -80,6 +82,12 @@ bool WriteValue(const MaterialShaderHandle& shader, bool draw_data, std::shared_
     MaterialShaderValues& writable = Writable(values);
     std::uint8_t* bytes = draw_data ? writable.draw_data.data() : writable.parameters.data();
     const size_t byte_count = draw_data ? writable.draw_data.size() : writable.parameters.size();
+    return CopyValue(*parameter, bytes, byte_count, index, value);
+}
+
+// Copies a value checked against `parameter` into a block's bytes.
+bool CopyValue(const ShaderParameter& parameter_ref, std::uint8_t* bytes, size_t byte_count, int index, const GivenValue& value) {
+    const ShaderParameter* parameter = &parameter_ref;
     size_t offset = parameter->offset + (index >= 0 ? static_cast<size_t>(index) * parameter->array_stride : 0);
     if (value.rows > 1) {
         // A float4x4: column by column (as glm keeps it), matrix_stride apart.
@@ -177,6 +185,87 @@ bool Material::SetParameterWords(const char* name, const std::uint32_t* words, i
     }
     GivenValue value{parameter->type, parameter->rows, parameter->columns, words};
     return WriteValue(shader, false, shader_values, name, -1, value, error);
+}
+
+namespace {
+
+// A render pass's parameter, as WriteValue does for a material's.
+bool WritePassValue(RenderPassCall& call, const char* name, int index, const GivenValue& value, std::string* error) {
+    if (call.pass.package == nullptr) {
+        Report(error, std::string("the call has no render pass, so it has no parameter '") + name + "'");
+        return false;
+    }
+    const ShaderPackage& package = *call.pass.package;
+    const ShaderParameter* parameter = FindIn(package.parameters, name);
+    if (parameter == nullptr) {
+        Report(error, "render pass '" + package.name + "' has no PassParameters member '" + name + "'");
+        return false;
+    }
+    if (parameter->type != value.type || parameter->rows != value.rows || parameter->columns != value.columns) {
+        Report(error, "render pass '" + package.name + "': '" + name + "' is " + ShaderValueTypeName(*parameter) + ", given " +
+                          GivenName(value));
+        return false;
+    }
+    if ((index >= 0) != (parameter->array_count > 0) || (index >= 0 && static_cast<std::uint32_t>(index) >= parameter->array_count)) {
+        Report(error, "render pass '" + package.name + "': '" + name + "' is " + ShaderValueTypeName(*parameter) +
+                          (index >= 0 ? ", element " + std::to_string(index) + " given" : ", set it element by element"));
+        return false;
+    }
+    return CopyValue(*parameter, call.parameters.data(), call.parameters.size(), index, value);
+}
+
+} // namespace
+
+RenderPassCall::RenderPassCall(RenderPassHandle render_pass) : pass(render_pass) {
+    if (pass.package != nullptr) {
+        parameters = pass.package->parameters.defaults;
+    }
+}
+
+bool RenderPassCall::SetParameter(const char* name, float value, std::string* error) {
+    return WritePassValue(*this, name, -1, {ShaderValueType::Float, 1, 1, &value}, error);
+}
+bool RenderPassCall::SetParameter(const char* name, glm::vec2 value, std::string* error) {
+    return WritePassValue(*this, name, -1, {ShaderValueType::Float, 1, 2, &value}, error);
+}
+bool RenderPassCall::SetParameter(const char* name, glm::vec3 value, std::string* error) {
+    return WritePassValue(*this, name, -1, {ShaderValueType::Float, 1, 3, &value}, error);
+}
+bool RenderPassCall::SetParameter(const char* name, glm::vec4 value, std::string* error) {
+    return WritePassValue(*this, name, -1, {ShaderValueType::Float, 1, 4, &value}, error);
+}
+bool RenderPassCall::SetParameter(const char* name, int value, std::string* error) {
+    return WritePassValue(*this, name, -1, {ShaderValueType::Int, 1, 1, &value}, error);
+}
+bool RenderPassCall::SetParameter(const char* name, unsigned int value, std::string* error) {
+    return WritePassValue(*this, name, -1, {ShaderValueType::Uint, 1, 1, &value}, error);
+}
+bool RenderPassCall::SetParameter(const char* name, const glm::mat4& value, std::string* error) {
+    return WritePassValue(*this, name, -1, {ShaderValueType::Float, 4, 4, &value}, error);
+}
+bool RenderPassCall::SetParameter(const char* name, int index, glm::vec4 value, std::string* error) {
+    return WritePassValue(*this, name, index, {ShaderValueType::Float, 1, 4, &value}, error);
+}
+
+bool RenderPassCall::SetTexture(const char* name, TextureHandle value, std::string* error) {
+    if (pass.package == nullptr) {
+        Report(error, std::string("the call has no render pass, so it has no texture '") + name + "'");
+        return false;
+    }
+    for (const ShaderTexture& slot : pass.package->textures) {
+        if (slot.name == name && slot.kind != ShaderTextureKind::StorageTexture2D) {
+            for (auto& [set_slot, texture] : textures) {
+                if (set_slot == slot.slot) {
+                    texture = value;
+                    return true;
+                }
+            }
+            textures.emplace_back(slot.slot, value);
+            return true;
+        }
+    }
+    Report(error, "render pass '" + pass.package->name + "' has no texture '" + name + "'");
+    return false;
 }
 
 bool Material::SetTexture(const char* name, TextureHandle value, std::string* error) {

@@ -486,6 +486,66 @@ struct DrawUniforms {
     std::uint8_t data[2 * kMaterialDrawDataBytes] = {};
 };
 
+// A game's render pass's images in one view (the window, or a render target): each target's
+// one or two images (two with history), made at the size its point runs at.
+struct RenderPassViewImages {
+    struct Target {
+        SDL_GPUTexture* textures[2] = {nullptr, nullptr};
+        int width = 0;
+        int height = 0;
+        int current = 0;              // the image written this frame; the other is the history
+        bool fresh = false;           // just made: cleared before its first use
+        bool cleared_this_frame = false;
+        std::uint32_t texture_id = 0; // Renderer::GetRenderPassTexture's, or 0
+    };
+    std::vector<Target> targets;
+    bool history_valid = false;
+    std::uint64_t last_submission = ~std::uint64_t{0};  // the frame it last ran in (submission count)
+    // The scene's color copied for a pass that reads and writes it, at the output size.
+    SDL_GPUTexture* scene_copy = nullptr;
+    glm::ivec2 copy_size{0};
+    SDL_GPUTextureFormat copy_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+};
+
+// A game's render pass (Renderer::CreateRenderPass): its package, description, pipeline and
+// images per view (by RenderTargetHandle id; 0 is the window).
+struct RenderPassData {
+    std::unique_ptr<ShaderPackage> package;  // what RenderPassHandle::package points at
+    RenderPassDesc desc;
+    bool alive = false;
+    SDL_GPUShader* vertex_shader = nullptr;
+    SDL_GPUShader* fragment_shader = nullptr;
+    SDL_GPUGraphicsPipeline* pipeline = nullptr;
+    SDL_GPUComputePipeline* compute_pipeline = nullptr;
+    Uint32 threads[2] = {8, 8};
+    int pipeline_count = 0;
+    double create_milliseconds = 0.0;
+    std::vector<int> output_targets;  // per output: index into desc.targets, -1 = the scene
+    bool writes_scene = false;
+    bool uses_depth = false;          // a mesh pass with the scene's depth as its depth target
+    // What each texture of the package is bound to.
+    struct TextureSource {
+        std::uint8_t slot = 0;
+        bool storage = false;  // written by a compute pass
+        int target = -1;       // one of the pass's targets
+        bool history = false;  // ...its previous frame
+        std::string frame;     // a frame resource
+    };
+    std::vector<TextureSource> texture_sources;
+    std::unordered_map<std::uint32_t, RenderPassViewImages> views;
+};
+
+// One DrawRenderPass call, played at its point.
+struct RenderPassRun {
+    std::uint32_t pass = 0;
+    std::vector<std::uint8_t> parameters;
+    std::vector<std::pair<std::uint8_t, TextureHandle>> textures;
+    MeshHandle mesh;
+    std::vector<glm::mat4> instances;  // relative to the camera
+    glm::ivec3 groups{0};
+    Uint32 first_instance = 0;  // in the frame's instance buffer
+};
+
 // A material shader on the graphics card: its package's reflection and its pipelines, per pass,
 // kind of mesh and cull mode (0: back faces culled, 1: none); impostors per scene pass; baking.
 struct MaterialShaderData {
@@ -904,6 +964,24 @@ struct Renderer::Impl {
     std::deque<ShaderPackage> material_shader_packages;
     SDL_GPUShader* CreateShaderFromVariant(const ShaderVariant& variant) const;
     void CreateMaterialPipelines(const ShaderPackage& package, MaterialShaderData& data);
+    // A game's render passes (renderer/render_passes.cpp). render_passes[0] is never used, so
+    // that handle id 0 stays invalid.
+    std::vector<RenderPassData> render_passes = std::vector<RenderPassData>(1);
+    std::vector<RenderPassRun> render_pass_runs[kRenderPassPointCount];
+    std::vector<glm::mat4> render_pass_instance_data;
+    DynamicBuffer render_pass_instances;
+    TextureHandle black_texture;  // bound as motion without TAA
+    static constexpr std::uint64_t kNoSubmission = ~std::uint64_t{0};
+    std::string CreateRenderPassPipelines(const RenderPassDesc& desc, RenderPassData& data);
+    void ReleaseRenderPass(RenderPassData& data);
+    void ReleaseRenderPassView(RenderPassViewImages& images);
+    glm::ivec2 RenderPassBaseSize(RenderPassPoint point, bool taa_on) const;
+    RenderPassViewImages& RenderPassView(RenderPassData& data, bool taa_on);
+    void UploadRenderPassInstances(SDL_GPUCommandBuffer* commands);
+    // Whether a run queued this frame tests the scene's depth or reads it (the depth pass then runs).
+    bool RenderPassesNeedDepth() const;
+    struct FrameContext;
+    void RunRenderPasses(FrameContext& frame, RenderPassPoint point);
     void ReleaseMaterialShader(MaterialShaderData& data);
     // A material's uniform buffer (the engine's part, then its parameters) into `out` (at least
     // 16 + kMaterialParameterBytes); returns its size.
@@ -1281,6 +1359,9 @@ struct Renderer::Impl {
         glm::mat4 world_view_projection{1.0f};
         glm::vec2 jitter_pixels{0.0f};
         glm::vec3 light_direction{0.0f, -1.0f, 0.0f};
+        // The view's frame number at the frame's start, and whether the camera jumped (TAA's cut).
+        std::uint64_t frame_number = 0;
+        bool camera_cut = false;
         // What runs this frame.
         bool taa_on = false;
         bool shadows_on = false;

@@ -142,6 +142,11 @@ Renderer::~Renderer() {
         for (const auto& [submission, fence] : impl_->submitted) {
             SDL_ReleaseGPUFence(impl_->device, fence);
         }
+        // Render passes' images are also in `textures` (GetRenderPassTexture): released here, not there.
+        for (RenderPassData& pass : impl_->render_passes) {
+            impl_->ReleaseRenderPass(pass);
+        }
+        ReleaseDynamicBuffer(impl_->device, impl_->render_pass_instances);
         impl_->ReleaseOcclusion();
         impl_->ReleaseGtao();
         impl_->ReleaseGtaoTargets();
@@ -281,6 +286,9 @@ void Renderer::BeginFrame(const Camera& camera, const DirectionalLight& light, c
     impl_->ApplyAtmosphere();
     impl_->draw_commands.clear();
     impl_->blended_commands.clear();
+    for (std::vector<RenderPassRun>& runs : impl_->render_pass_runs) {
+        runs.clear();
+    }
     impl_->lights.records.clear();
     impl_->water_commands.clear();
     // The sky occlusion map, copied to the card when it changed.
@@ -902,6 +910,8 @@ void Renderer::EndFrame() {
     // one every frame (see TaaUniforms). Everything that renders the scene uses the shifted
     // camera; reprojection uses the unshifted one.
     frame.taa_on = impl.post.temporal_aa;
+    frame.frame_number = impl.frame_index;
+    frame.camera_cut = impl.frame_index == 0 || glm::distance(camera.position, impl.previous_camera_position) > kTaaCutDistance;
     if (frame.taa_on && impl.has_taa_history && glm::distance(camera.position, impl.previous_camera_position) > kTaaCutDistance) {
         impl.has_taa_history = false;
     }
@@ -993,6 +1003,7 @@ void Renderer::EndFrame() {
                             impl.instance_transfer, impl.instance_transfer_capacity);
     }
     impl.UploadJointMatrices(commands);
+    impl.UploadRenderPassInstances(commands);
     impl.stats.meshes_submitted = static_cast<int>(impl.draw_commands.size());
     impl.stats.meshes_drawn = static_cast<int>(impl.visible_commands.size());
 
@@ -1011,10 +1022,14 @@ void Renderer::EndFrame() {
     impl.RenderScenePass(frame);
     impl.RenderGroundStripPass(frame);
     impl.RenderDecalPass(frame);
+    impl.RunRenderPasses(frame, RenderPassPoint::AfterOpaque);
     impl.RenderWaterPass(frame);
+    impl.RunRenderPasses(frame, RenderPassPoint::AfterWater);
     impl.RenderCloudPass(frame);
     impl.RenderFogPass(frame);
+    impl.RunRenderPasses(frame, RenderPassPoint::BeforeBlend);
     impl.RenderBlendPass(frame);
+    impl.RunRenderPasses(frame, RenderPassPoint::AfterBlend);
     impl.RenderTemporalAaPass(frame);
     impl.RenderParticlePass(frame);
     impl.previous_view_projection = unshifted_view_projection;
@@ -1023,6 +1038,7 @@ void Renderer::EndFrame() {
     impl.has_previous_wind = true;
     ++impl.frame_index;
     impl.RenderBloomPass(frame);
+    impl.RunRenderPasses(frame, RenderPassPoint::BeforeToneMapping);
     impl.RenderOutputPass(frame);
 
     if (impl.window != nullptr && impl.active_target == 0) {

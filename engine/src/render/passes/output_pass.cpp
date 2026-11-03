@@ -94,8 +94,11 @@ void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
                                 sizeof(uniforms));
     }
 
+    impl.RunRenderPasses(frame, RenderPassPoint::AfterToneMapping);
+
     // --- Pass 7b: 2D (HUD, text), over the tone-mapped picture. ---
     impl.RenderOverlayPass(frame);
+    impl.RunRenderPasses(frame, RenderPassPoint::AfterOverlay);
 
     // --- Pass 8: debug windows, drawn over the finished picture. ---
     if (impl.debug_ui_active) {

@@ -27,6 +27,7 @@ add_library(poligon_render STATIC
   renderer/occlusion.cpp
   renderer/pipelines.cpp
   renderer/renderer.cpp
+  renderer/render_passes.cpp
   renderer/render_targets.cpp
   renderer/targets.cpp
   resources/atmosphere.cpp
