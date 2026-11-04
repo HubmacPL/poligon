@@ -38,6 +38,14 @@ enum class DebugView {
     Bloom,             // the blurred image that bloom mixes in
     CloudShadow,       // the cloud shadow image seen from above (north up, the camera in the middle): white = sunlit
     Motion,            // motion vectors (with TAA): gray-yellow = still, red and green = moved, blue = worked out from depth
+    // What a material's Light gets on lit meshes and impostors, as color, without lighting or
+    // tone mapping (the rest of the frame is drawn as usual), to compare a plant's mesh with its
+    // impostor (docs/en/shaders.md, Impostors):
+    LightNormal,  // the normal: 0.5 + 0.5 * normal per axis (world)
+    LightSpread,  // how far the normals under the pixel agree (ImpostorNormalLength): white = all, darker = spread
+    LightCustom,  // red, green: MaterialCustom's first two values as the impostor keeps them; blue: the share of
+                  // the pixel the material's own parts made (1 on a mesh with MaterialCustom, else 0)
+    LightShadow,  // red: the sun's shadow (1 = lit); green: direct occlusion; blue: translucent
 };
 
 // A color lookup table on the graphics card (Renderer::CreateColorLut).

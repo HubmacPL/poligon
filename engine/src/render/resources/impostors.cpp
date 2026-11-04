@@ -284,11 +284,10 @@ ImpostorHandle Renderer::CreateImpostor(const Impostor& impostor) {
         const std::uint32_t indices[6] = {0, 1, 2, 0, 2, 3};
         impl_->impostor_card = CreateMesh(corners, 4, indices, 6);
     }
-    if (impl_->black_texture.id == 0) {
-        // What a material with custom values reads on an impostor baked without them: zeros.
+    if (impl_->impostor_custom_fallback.id == 0) {
         TextureOptions data_options;
         data_options.is_color = false;
-        impl_->black_texture = CreateTexture(MakeSolidImage(1, 1, 0, 0, 0, 0), data_options);
+        impl_->impostor_custom_fallback = CreateTexture(MakeSolidImage(1, 1, 0, 0, 255, 255), data_options);
     }
     TextureOptions color_options;
     color_options.is_color = true;
@@ -325,11 +324,10 @@ ImpostorHandle Renderer::CreateImpostor(const CompressedImage& color, const Comp
         const std::uint32_t indices[6] = {0, 1, 2, 0, 2, 3};
         impl_->impostor_card = CreateMesh(corners, 4, indices, 6);
     }
-    if (impl_->black_texture.id == 0) {
-        // What a material with custom values reads on an impostor baked without them: zeros.
+    if (impl_->impostor_custom_fallback.id == 0) {
         TextureOptions data_options;
         data_options.is_color = false;
-        impl_->black_texture = CreateTexture(MakeSolidImage(1, 1, 0, 0, 0, 0), data_options);
+        impl_->impostor_custom_fallback = CreateTexture(MakeSolidImage(1, 1, 0, 0, 255, 255), data_options);
     }
     ImpostorData data;
     data.color = CreateTexture(color);

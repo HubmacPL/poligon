@@ -60,3 +60,7 @@ add_executable(land_files_test land_files_test.cpp)
 target_link_libraries(land_files_test PRIVATE poligon_engine poligon_build_options)
 add_test(NAME land_files_test COMMAND land_files_test ${CMAKE_BINARY_DIR}/test_output)
 poligon_add_render_test(terrain_occlusion_test)
+# What an impostor hands a material's Light against the mesh's leaves: the spread of the normals,
+# the share of the material under each pixel, translucent.
+poligon_add_render_test(impostor_light_test ${CMAKE_BINARY_DIR}/bin/shaders/test_leaf.pshader)
+poligon_add_material_shader(impostor_light_test NAME test_leaf SOURCE shaders/test_leaf.material.hlsl)

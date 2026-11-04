@@ -34,7 +34,7 @@ SamplerState lut_sampler : register(s4, space2);
 
 cbuffer TonemapUniforms : register(b0, space3) {
     float4 parameters;     // x: exposure (brightness multiplier), y: 0 = none, 1 = ACES filmic curve, 2 = AgX, 3 = AgX punchy, z: bloom share, w: automatic exposure on
-    float4 auto_exposure;  // x: brightness the average is brought to, y: lowest multiplier, z: highest multiplier, w: debug view (0 = off, 1 = show red as gray, 2 = show color, 3 = show motion)
+    float4 auto_exposure;  // x: brightness the average is brought to, y: lowest multiplier, z: highest multiplier, w: debug view (0 = off, 1 = show red as gray, 2 = show color, 3 = show motion, 4 = show color as it is)
     float4 white_balance;  // rgb: multipliers from temperature and tint (1 = neutral)
     float4 grading;        // x: saturation, y: contrast, z: vignette strength, w: sharpening
     float4 input;          // x: 1 = the scene image has the output's size, 0 = smaller, stretched
@@ -87,6 +87,9 @@ float4 main(FragmentInput input_pixel) : SV_Target0 {
     }
     if (auto_exposure.w > 0.5) {
         float4 debug = debug_texture.SampleLevel(debug_sampler, input_pixel.uv, 0.0);
+        if (auto_exposure.w > 3.5) {
+            return float4(saturate(debug.rgb), 1.0);
+        }
         if (auto_exposure.w > 2.5) {
             // Motion since the previous frame: gray-yellow = still, more red = moved left, less
             // = right, more green = moved up; blue = none written (worked out from depth).

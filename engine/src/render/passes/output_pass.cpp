@@ -47,6 +47,14 @@ void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
             debug_image = taa_on ? impl.motion_target : white;
             debug_mode = taa_on ? 3.0f : 1.0f;
             break;
+        case DebugView::LightNormal:
+        case DebugView::LightSpread:
+        case DebugView::LightCustom:
+        case DebugView::LightShadow:
+            // The scene pass wrote the values as colors: shown as they are.
+            debug_image = scene_image;
+            debug_mode = 4.0f;
+            break;
         }
 
         SDL_GPUTextureSamplerBinding bindings[5]{};

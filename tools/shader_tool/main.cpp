@@ -571,7 +571,8 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
     if ((package.flags & kShaderHasWater) != 0 && (package.paths & kShaderPathWater) == 0) {
         return Fail(source.generic_string() + ": MATERIAL_HAS_WATER without MATERIAL_PATH_WATER in MATERIAL_PATHS");
     }
-    // Impostors keep MaterialCustom in a third picture: four values of 0 to 1, read in slot 7.
+    // Impostors keep MaterialCustom in a third picture, read in slot 7: two values of 0 to 1 (its
+    // other two are the engine's: the share of the material's own parts and translucent).
     const bool impostor_custom = (package.paths & kShaderPathImpostor) != 0 && (package.flags & kShaderHasCustom) != 0;
     std::string pack = "float4 PoligonPackCustom(MaterialCustom custom) {\n    float4 packed = float4(0.0, 0.0, 0.0, 0.0);\n";
     std::string unpack = "MaterialCustom PoligonUnpackCustom(float4 packed) {\n    MaterialCustom custom = (MaterialCustom)0;\n";
@@ -584,9 +585,9 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         const char* lanes = "xyzw";
         int lane = 0;
         for (const ShaderParameter& member : custom.parameters) {
-            if (member.type != ShaderValueType::Float || member.rows != 1 || member.array_count != 0 || lane + member.columns > 4) {
-                return Fail(source.generic_string() + ": with MATERIAL_PATH_IMPOSTOR, MaterialCustom holds at most four floats "
-                                                      "(float to float4 members, 0 to 1), which impostors keep in a third picture; '" +
+            if (member.type != ShaderValueType::Float || member.rows != 1 || member.array_count != 0 || lane + member.columns > 2) {
+                return Fail(source.generic_string() + ": with MATERIAL_PATH_IMPOSTOR, MaterialCustom holds at most two floats "
+                                                      "(float or float2 members, 0 to 1), which impostors keep in a third picture; '" +
                             member.name + "' does not fit");
             }
             const std::string target = std::string(lanes + lane, lanes + lane + member.columns);
@@ -624,8 +625,8 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         text += entry.defines;
         text += slots;
         text += "#include \"" + HlslPath(source) + "\"\n";
-        if (variant_name == "fragment_bake" || variant_name.rfind("fragment_impostor", 0) == 0) {
-            text += custom_functions;
+        if (entry.stage == ShaderStage::Fragment) {
+            text += custom_functions;  // the bake and impostors, and the debug view LightCustom
         }
         text += std::string("#include \"") + entry.entry + "\"\n";
         const fs::path file = work / (variant_name + ".hlsl");

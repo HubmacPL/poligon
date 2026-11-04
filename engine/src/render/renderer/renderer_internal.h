@@ -998,6 +998,9 @@ struct Renderer::Impl {
     std::vector<glm::mat4> render_pass_instance_data;
     DynamicBuffer render_pass_instances;
     TextureHandle black_texture;  // bound as motion without TAA
+    // What a material with custom values reads on an impostor baked without them: values 0, all
+    // of the pixel its own (its Light lights it), translucent (as every impostor without them).
+    TextureHandle impostor_custom_fallback;
     static constexpr std::uint64_t kNoSubmission = ~std::uint64_t{0};
     std::string CreateRenderPassPipelines(const RenderPassDesc& desc, RenderPassData& data);
     void ReleaseRenderPass(RenderPassData& data);

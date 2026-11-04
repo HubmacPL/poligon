@@ -142,8 +142,10 @@ void Renderer::Impl::RenderScenePass(FrameContext& frame) {
         // Volumetric fog is added after the scene pass; the simple fog is then left out here.
         frame_uniforms.fog = glm::vec4(environment.fog_color.r, environment.fog_color.g, environment.fog_color.b,
                                        fog_on ? 0.0f : environment.fog_density);
+        // z: the debug view of what a material's Light gets (1 to 4, DebugView::LightNormal on).
+        const int light_view = static_cast<int>(impl.post.debug_view) - static_cast<int>(DebugView::LightNormal) + 1;
         frame_uniforms.screen = glm::vec4(ao_on ? 1.0f : 0.0f, environment.show_shadow_cascades && shadows_on ? 1.0f : 0.0f,
-                                          0.0f, 0.0f);
+                                          light_view > 0 ? static_cast<float>(light_view) : 0.0f, 0.0f);
         frame_uniforms.options = glm::vec4(shadows_on ? 1.0f : 0.0f, impl.msaa_samples > 1 ? 1.0f : 0.0f,
                                            environment.sky_light ? 1.0f : 0.0f,
                                            1.0f / static_cast<float>(impl.config.shadow_map_size * 2));

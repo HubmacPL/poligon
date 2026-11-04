@@ -81,6 +81,16 @@ float4 main(MaterialInterpolants input, bool is_front_face : SV_IsFrontFace) : S
         }
     }
 
+#ifndef POLIGON_VARIANT_FRAGMENT_BLEND
+    if (screen.z > 0.5) {
+#ifdef MATERIAL_HAS_CUSTOM
+        const float own_share = 1.0;
+#else
+        const float own_share = 0.0;
+#endif
+        return float4(LightInputsView(surface, input.world_position, own_share, (int)screen.z), coverage);
+    }
+#endif
     float3 color = ShadeMaterialSurface(surface, input.world_position, input.clip_position.xy);
 #ifdef POLIGON_VARIANT_FRAGMENT_BLEND
 #ifndef MATERIAL_OWN_FOG

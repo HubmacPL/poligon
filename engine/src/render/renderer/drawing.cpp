@@ -343,7 +343,7 @@ void Renderer::Impl::DrawImpostorBatch(SDL_GPUCommandBuffer* commands, SDL_GPURe
         const bool has_custom = (ShaderOf(batch.material).package.flags & kShaderHasCustom) != 0;
         SDL_GPUTextureSamplerBinding custom{};
         if (has_custom) {
-            custom.texture = textures[(impostor.custom.id != 0 ? impostor.custom : black_texture).id - 1];
+            custom.texture = textures[(impostor.custom.id != 0 ? impostor.custom : impostor_custom_fallback).id - 1];
             custom.sampler = texture_sampler;
         }
         BindMaterial(commands, pass, mesh_pass, batch.material, ao_on, draw, atlases, has_custom ? &custom : nullptr);

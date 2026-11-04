@@ -141,7 +141,8 @@ bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes,
             error = broken;
             return false;
         }
-        parsed.has_impostor_custom = has_custom != 0;
+        // Version 8's third picture had four of the material's values; now two are the engine's.
+        parsed.has_impostor_custom = has_custom != 0 && version >= 9;
     }
     for (Model& lod : loaded.lod_models) {
         // A skinned simpler level was exported with its own copy of the skeleton, whose joints

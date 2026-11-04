@@ -5,7 +5,10 @@
 // (vegetation/impostor.vert.hlsl). The baked pictures take the pass's slots 14 and 15, and with
 // MATERIAL_HAS_CUSTOM the third one, the material's MaterialCustom, slot 7 (such a material has
 // seven textures of its own); the material's own textures stay bound, its Surface is not called.
+// The third picture's first two values are the material's, the third the share of the pixel its
+// own parts made (the rest is lit by the engine's light), the fourth whether it is translucent.
 // Private to the engine.
+#define POLIGON_IMPOSTOR_SHARE
 #include "poligon_internal/fragment_common.hlsli"
 #define IMPOSTOR_FRAGMENT
 #define IMPOSTOR_NORMALS
@@ -56,6 +59,9 @@ float4 main(ImpostorInterpolants input) : SV_Target0 {
 
     float3 local_normal = texel.normal;
     float3 normal = normalize(input.axis_x * local_normal.x + input.axis_y * local_normal.y + input.axis_z * local_normal.z);
+    // The baked normals blended here (filtering, smaller copies, four frames) are of many
+    // leaves: the shorter their mean, the wider they spread (Toksvig: variance = (1 - l) / l).
+    float normal_length = clamp(length(local_normal) / max(texel.color.a, 0.0001), 0.001, 1.0);
     MaterialSurface surface;
     surface.base_color = texel.color.rgb * input.blend_fade.w;
     surface.alpha = 1.0;
@@ -65,9 +71,17 @@ float4 main(ImpostorInterpolants input) : SV_Target0 {
     surface.direct_occlusion = lerp(1.0, surface.occlusion, draw_engine_more.x);
     surface.normal = normal;
     surface.geometric_normal = normal;
+#ifdef MATERIAL_HAS_CUSTOM
+    surface.translucent = texel.custom.w > 0.5;
+    poligon_own_share = saturate(texel.custom.z);
+#else
     surface.translucent = true;
+#endif
     surface.emission = float3(0.0, 0.0, 0.0);
-    surface.normal_variance = 0.0;
+    surface.normal_variance = (1.0 - normal_length) / normal_length;
     surface.custom = PoligonUnpackCustom(texel.custom);
+    if (screen.z > 0.5) {
+        return float4(LightInputsView(surface, input.world_position, poligon_own_share, (int)screen.z), 1.0);
+    }
     return float4(ShadeMaterialSurface(surface, input.world_position, input.clip_position.xy), 1.0);
 }

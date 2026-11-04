@@ -27,7 +27,7 @@ bool SaveImpostor(const char* path, const Impostor& impostor) {
     }
     file.precision(9);
     const bool has_custom = impostor.custom.width != 0;
-    file << "poligon-impostor 3\nframes_per_side " << impostor.frames_per_side << "\ncenter " << impostor.center.x << ' '
+    file << "poligon-impostor 4\nframes_per_side " << impostor.frames_per_side << "\ncenter " << impostor.center.x << ' '
          << impostor.center.y << ' ' << impostor.center.z << "\nradius " << impostor.radius << "\ncustom " << (has_custom ? 1 : 0)
          << '\n';
     file.close();
@@ -45,8 +45,8 @@ bool LoadImpostor(const char* path, Impostor& impostor, std::string& error) {
     std::string word;
     int version = 0;
     Impostor loaded;
-    if (!(file >> word >> version) || word != "poligon-impostor" || version < 1 || version > 3) {
-        error = std::string(path) + " is not a version 1, 2 or 3 impostor file";
+    if (!(file >> word >> version) || word != "poligon-impostor" || version < 1 || version > 4) {
+        error = std::string(path) + " is not a version 1 to 4 impostor file";
         return false;
     }
     if (!(file >> word >> loaded.frames_per_side) || word != "frames_per_side" ||
@@ -76,6 +76,15 @@ bool LoadImpostor(const char* path, Impostor& impostor, std::string& error) {
         (has_custom != 0 && (loaded.custom.width != loaded.color.width || loaded.custom.height != loaded.color.height))) {
         error = std::string(path) + ": the color, normal and custom pictures must be square and of the same size";
         return false;
+    }
+    if (version == 3 && has_custom != 0) {
+        // Version 3's third picture had four of the material's values; the last two are now the
+        // share of the pixel the material's own parts made and translucent: all and yes, as
+        // such an impostor was drawn.
+        for (size_t i = 0; i < loaded.custom.pixels.size(); i += 4) {
+            loaded.custom.pixels[i + 2] = 255;
+            loaded.custom.pixels[i + 3] = 255;
+        }
     }
     if (version == 1) {
         // The normal picture's alpha was coverage: no occlusion (1) everywhere.

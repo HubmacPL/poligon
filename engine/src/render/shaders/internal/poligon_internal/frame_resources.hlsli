@@ -87,7 +87,7 @@ cbuffer FrameUniforms : register(b0, space3) {
     float4 sky_ground;
     float4 fog;                   // rgb: color, a: density per meter
     float4 options;               // x: shadows on, y: alpha to coverage on, z: sky reflections on, w: shadow texel size
-    float4 screen;                // x: screen-space ambient occlusion on, y: tint by shadow cascade (debug)
+    float4 screen;                // x: screen-space ambient occlusion on, y: tint by shadow cascade (debug), z: LightInputsView's view (debug)
     float4 cascade_scale;         // share of its tile's width and height each cascade uses
     float4 cloud_shadow_area;     // xy: world x and z of the cloud shadow image's corner, z: 1 / its size in meters, w: 1 = on
     float4 sky_occlusion_area;    // xy: world x and z of the sky occlusion map's first point, z: 1 / its size in meters, w: 1 = on

@@ -36,6 +36,14 @@ struct MaterialSurface {
     MaterialCustom custom;
 };
 
+// The length the mean of the normals under a pixel would have (1: they all agree), from
+// normal_variance as Toksvig relates them (variance = (1 - length) / length). On impostors,
+// where the baked normals of many leaves are averaged before Light runs, `normal * length` is
+// that mean: a Light that is not linear in the normal can use it to stay closer to the mesh.
+float ImpostorNormalLength(MaterialSurface surface) {
+    return 1.0 / (1.0 + max(surface.normal_variance, 0.0));
+}
+
 static const uint LIGHT_KIND_SUN = 0;
 static const uint LIGHT_KIND_POINT = 1;
 static const uint LIGHT_KIND_SPOT = 2;
