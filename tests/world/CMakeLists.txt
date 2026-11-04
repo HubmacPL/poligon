@@ -64,3 +64,5 @@ poligon_add_render_test(terrain_occlusion_test)
 # the share of the material under each pixel, translucent.
 poligon_add_render_test(impostor_light_test ${CMAKE_BINARY_DIR}/bin/shaders/test_leaf.pshader)
 poligon_add_material_shader(impostor_light_test NAME test_leaf SOURCE shaders/test_leaf.material.hlsl)
+# The far forest: strips of painted trees beyond the plants' patches.
+poligon_add_render_test(far_forest_test ${CMAKE_BINARY_DIR}/test_output)

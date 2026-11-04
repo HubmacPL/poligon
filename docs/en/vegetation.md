@@ -145,6 +145,28 @@ pine.levels.back().impostor = pine_card;                    // ... as the impost
 - One impostor of 8 x 8 frames of 128 px is two 1024 x 1024 images, 11 MB on the graphics card with mipmaps; compressed textures will cut that later.
 - Limits: a card is flat, so its outline does not change when the camera moves only a little closer or sideways, and it does not hide the ground behind it as a solid crown would; meant for 100 m and more. The model's sphere is pictured at its full size in every frame, so a tall thin tree fills only part of each frame.
 
+## Far forest
+
+Plants stand only on the patches of their window (7 x 7 in `forest_scene`); beyond it the land would be bare. `FarForest` (`poligon/world/far_forest.h`) draws forests there as upright strips of painted trees, theHunter Classic's "fins": strips stand along lines `strip_spacing` meters apart (64 m) in both directions, `strip_height` meters tall, on `LandInfo::background`'s heights and sunk `sink` meters into it, each showing `strip_texture` (trees standing on its bottom edge, transparent above, repeating every `texture_length` meters along the strip). A density map over the land (`density`, a `HeightMap` with values 0 to 1 at the background's coordinates) says where: the strip's coverage is the picture's alpha times the density, and a piece with no density at either end is left out. Seen from afar, on slopes and against the sky, they give the forest's outline and color.
+
+```cpp
+poligon::FarForestSettings settings;
+settings.density = forest_density;     // 0 to 1 over the land
+settings.strip_texture = strip;
+poligon::FarForest far_forest(renderer, land.GetInfo(), settings);
+// every frame, before BeginFrame:
+far_forest.Update(camera.position, streamer.GetAttached(plant_source));
+// between BeginFrame and EndFrame:
+far_forest.Draw(renderer);
+```
+
+- Strips are drawn on patches within `radius` (7) of the camera's that have no plants (the patches given to `Update`), and fade in, dithered as levels of detail fade, over `fade_width` meters (300) from the rectangle around the patches with plants.
+- One mesh holds every patch's strips: one draw call in the depth and scene passes, none in shadows (they cast none; they lie beyond the shadows' reach). Each patch's strips are made once and kept; the mesh is put together again when the camera's patch or the patches with plants change (a copy). They are lit as ground facing up, as a canopy seen from afar is, with the scene's fog and haze. The material is the engine's own shader (`far_forest.material.hlsl`, built and embedded like the standard material); `GetMaterial()` changes its color or `fade_width`.
+- Only drawn: nothing touches the game state.
+- Cost: 216 patches of forest everywhere (27 648 strip pieces) at 1920 x 1080 on the GTX 980, 0.1 to 0.2 ms a frame, looking along the ground and from 150 m up.
+- Example `examples/world/far_forest`; test `tests/world/far_forest_test.cpp` (strips only on forest patches without plants within the radius, the mesh made only when the patches change, the forest on the horizon towards it and nothing towards the bare half, the fade).
+- Limits: the strips' bottoms follow the coarse background heights, so they may stand a little high or low against the finer land of held patches (`sink` hides the first); a strip is flat, so from high above the lines show as lines. `forest_scene` has no far forest: its rules plant trees only within 1.2 km of the start, inside its plants' window.
+
 ## In forest_scene
 
 Pine, spruce, birch and oak have impostors in `poligon-assets/source/impostors` (baked with `impostor_baker ... --keep-origin`). Their levels: full mesh to 28 m, medium to 70 m, low to 150 m, impostor to 1700 m, each fading over the last tenth. Big trees now stand out to 1200 m from the start (about 55000 of them; undergrowth stays within 250 m, physics within 500 m), and the open wedge east of the start ends at 400 m, so the far forest shows in the panorama. Measured (headless, release, 150 frames): 7.7 ms from the brow of the hill with the forest to the horizon (9.9 ms with meshes out to 450 m and nothing beyond), 13.1 ms inside the forest.

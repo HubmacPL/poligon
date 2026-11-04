@@ -18,3 +18,4 @@ poligon_add_example(streamed_land ${CMAKE_BINARY_DIR}/test_output/example_stream
 poligon_add_example(footprints)
 poligon_add_example(level ${CMAKE_BINARY_DIR}/test_output/example_level.txt)
 poligon_add_example(terrain_occlusion)
+poligon_add_example(far_forest ${CMAKE_BINARY_DIR}/test_output/example_far_forest.png)

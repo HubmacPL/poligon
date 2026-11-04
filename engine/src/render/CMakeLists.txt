@@ -133,7 +133,13 @@ endfunction()
 #   name:   the package's name
 #   symbol: array name, for example kStandardMaterialPackage
 #   header: header name prefix, for example standard_material -> standard_material_package.h
+#   target (optional): the library the package goes into, poligon_render by default (the world
+#           library's far forest has one too); it gets generated/ as a private include folder.
 function(poligon_embed_material source name symbol header)
+  set(target poligon_render)
+  if(ARGC GREATER 4)
+    set(target ${ARGV4})
+  endif()
   set(input ${CMAKE_CURRENT_SOURCE_DIR}/${source})
   set(output_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/poligon_shaders)
   set(package ${output_dir}/${header}.pshader)
@@ -149,7 +155,8 @@ function(poligon_embed_material source name symbol header)
     DEPFILE ${output_dir}/${header}.d
     COMMENT "Building material shader ${source}"
     VERBATIM)
-  target_sources(poligon_render PRIVATE ${output_dir}/${header}_package.h)
+  target_sources(${target} PRIVATE ${output_dir}/${header}_package.h)
+  target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 endfunction()
 
 poligon_embed_material(shaders/materials/standard.material.hlsl standard kStandardMaterialPackage standard_material)

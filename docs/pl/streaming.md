@@ -78,7 +78,7 @@ Gra z lądem zrobionym gdzie indziej (prawdziwe dane wysokościowe, własne mapy
 
 Za oknem ląd nadal jest: strumieniowany `Terrain` rysuje go z `LandInfo::background` (wysokości całego lądu co 64 m, z wagami warstw podłoża w tych samych punktach) wszędzie tam, gdzie żadna łata nie jest trzymana. Zgrubne wysokości są doprowadzone do 64 komórek na łatę (8 m przy łatach 512 m), żeby najmniejszy kwadrat tła był dokładnie jedną łatą; kwadrat z trzymanymi łatami w środku jest dzielony aż do pojedynczych łat, a te są pomijane, a dalekie kwadraty rosną do 2, 4, 8... łat według tej samej reguły odległości co kwadraty samych łat. To jedno wywołanie `DrawTerrain` więcej, czyli jedno rysowanie więcej na przebieg; mgiełka i mgła renderera kryją je jak każdy ląd. `SetBackgroundVisible(false)` je wyłącza; `TerrainStats::background_patches` liczy jego kwadraty.
 
-Impostory lasu na dalekich łatach nie są jeszcze rysowane (patrz Znane ograniczenia).
+Lasy na dalekich łatach rysuje `FarForest`, pasy namalowanych drzew stawiane według mapy gęstości ([vegetation.md](vegetation.md), Daleki las).
 
 Co sprawdza `terrain_streaming_test` na 512 m wygenerowanego lądu pociętego na 4 x 4 łaty po 128 m, na obu backendach:
 
@@ -122,6 +122,6 @@ Co zostało wobec lądu trzymanego w całości przy tych samych shaderach: 0,18%
 - `Load` i `Attach` źródła Immediate działają oba w `RequirePatches`, bez limitu na tick, więc łata droga w dołączaniu (setki brył wypukłych) daje jeden długi tick.
 - Strony strumieniowanego terenu są ustalane przy jego tworzeniu; okno większe niż liczba stron kończy program komunikatem.
 - Zasłonięcie nieba sięga najdalej o jedną łatę (`reach` do rozmiaru łaty).
-- Bez lasu poza oknem roślin: dalekie łaty pokazują goły ląd tła. Impostory stawiane z mapy gęstości lasu nie zostały zbudowane: w `forest_scene`, jedynej mierzonej scenie, reguły sadzą drzewa tylko do 1,2 km od startu, więc nie ma dalekiego lasu, którego koszt dałoby się zmierzyć wobec granicy 1 ms w high.
+- Poza oknem roślin lasy są pasami (`FarForest`), nie drzewami: ich obrys i kolor, nie pojedyncze korony. Impostory stawiane z mapy gęstości, droższe, nie zostały zbudowane.
 - Tam, gdzie trzymana łata styka się z tłem, drobny i zgrubny ląd mogą różnić się o kilka metrów; fartuchy łat kryją szczelinę, nie stopień.
 - Rośliny łaty są sadzone dwa razy, gdy strumieniowane są i rośliny rysowane, i ich kolizje (planter działa raz na źródło); kosztuje to czas wczytywania, nie pamięć.

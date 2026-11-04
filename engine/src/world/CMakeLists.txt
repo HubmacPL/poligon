@@ -14,6 +14,7 @@ add_library(poligon_world STATIC
   terrain/generator/large_scale.cpp
   terrain/generator/maps.cpp
   terrain/generator/terrain_generator.cpp
+  vegetation/far_forest.cpp
   vegetation/ground_cover.cpp
   vegetation/plant_rules.cpp
   vegetation/plants.cpp
@@ -25,3 +26,5 @@ add_library(poligon_world STATIC
 )
 target_link_libraries(poligon_world PUBLIC poligon_assets poligon_physics poligon_render)
 target_link_libraries(poligon_world PRIVATE poligon_build_options)
+# The far forest's strips: one of the engine's material shaders (poligon_embed_material, render's CMakeLists).
+poligon_embed_material(vegetation/far_forest.material.hlsl far_forest kFarForestMaterialPackage far_forest_material poligon_world)

@@ -78,7 +78,7 @@ A game with land made elsewhere (real elevation data, its own maps: a height eve
 
 Beyond the window the land is still there: a streamed `Terrain` draws it from `LandInfo::background` (the whole land's heights a point every 64 m, with ground layer weights at the same points) wherever no patch is held. The coarse heights are brought to 64 cells per patch (8 m for 512 m patches), so that the background's smallest square is exactly one patch; a square with held patches inside is split down to single patches and those are left out, and far squares grow to 2, 4, 8... patches by the same distance rule as the patches' own squares. It is one more `DrawTerrain` call, so one more draw call per pass; the haze and fog of the renderer cover it like any land. `SetBackgroundVisible(false)` turns it off; `TerrainStats::background_patches` counts its squares.
 
-Forest impostors on far patches are not drawn yet (see Known limits).
+Forests on far patches are drawn by `FarForest`, strips of painted trees placed by a density map ([vegetation.md](vegetation.md), Far forest).
 
 What `terrain_streaming_test` checks, on 512 m of generated land cut into 4 x 4 patches of 128 m, on both backends:
 
@@ -122,6 +122,6 @@ What is left against the land held whole with the same shaders: 0.18% (start), 0
 - An Immediate source's `Load` and `Attach` both run in `RequirePatches`, with no limit per tick, so a patch that is dear to attach (hundreds of convex hulls) shows as one long tick.
 - A streamed terrain's pages are fixed when it is made; a window larger than its pages ends the program with a message.
 - Sky occlusion looks at most one patch far (`reach` up to the patch size).
-- No forest beyond the plants' window: far patches show bare background land. Impostors placed from a forest density map were not built: in `forest_scene`, the only measured scene, the rules plant trees only within 1.2 km of the start, so there is no far forest whose cost could be measured against the limit of 1 ms in high.
+- Beyond the plants' window forests are strips (`FarForest`), not trees: their outline and color, not single crowns. Impostors placed from a density map, dearer, were not built.
 - Where a held patch meets the background, the fine and the coarse land may differ by up to a few meters; the patches' skirts hide the gap, not the step.
 - A patch's plants are placed twice when both the drawn plants and their colliders are streamed (the planter runs once per source); it costs loading time, not memory.

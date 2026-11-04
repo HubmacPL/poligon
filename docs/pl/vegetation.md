@@ -145,6 +145,28 @@ pine.levels.back().impostor = pine_card;                    // ... jako impostor
 - Jeden impostor z 8 × 8 klatek po 128 px to dwa obrazy 1024 × 1024, 11 MB na karcie graficznej z mipmapami; kompresja tekstur zmniejszy to później.
 - Ograniczenia: karta jest płaska, więc jej obrys nie zmienia się, gdy kamera przesunie się tylko trochę bliżej albo w bok, i nie zasłania ziemi za sobą tak jak pełna korona; przeznaczona na 100 m i dalej. Kula modelu jest pokazana w pełnym rozmiarze w każdej klatce, więc wysokie, smukłe drzewo wypełnia tylko część klatki.
 
+## Daleki las
+
+Rośliny stoją tylko na łatach swojego okna (7 x 7 w `forest_scene`); dalej ląd byłby goły. `FarForest` (`poligon/world/far_forest.h`) rysuje tam lasy jako pionowe pasy namalowanych drzew, „płetwy” z theHunter Classic: pasy stoją wzdłuż linii co `strip_spacing` metrów (64 m) w obu kierunkach, mają `strip_height` metrów wysokości, stoją na wysokościach `LandInfo::background` i są zagłębione w nie o `sink` metrów, a każdy pokazuje `strip_texture` (drzewa stojące na dolnej krawędzi, przezroczyste nad nimi, powtarzane co `texture_length` metrów wzdłuż pasa). Mapa gęstości nad lądem (`density`, `HeightMap` z wartościami od 0 do 1 we współrzędnych tła) mówi, gdzie: pokrycie pasa to alfa obrazu razy gęstość, a kawałek bez gęstości na obu końcach jest pomijany. Z daleka, na stokach i na tle nieba, dają obrys i kolor lasu.
+
+```cpp
+poligon::FarForestSettings settings;
+settings.density = forest_density;     // od 0 do 1 nad lądem
+settings.strip_texture = strip;
+poligon::FarForest far_forest(renderer, land.GetInfo(), settings);
+// co klatkę, przed BeginFrame:
+far_forest.Update(camera.position, streamer.GetAttached(plant_source));
+// między BeginFrame a EndFrame:
+far_forest.Draw(renderer);
+```
+
+- Pasy są rysowane na łatach w promieniu `radius` (7) od łaty kamery, które nie mają roślin (łaty podane do `Update`), i wtapiają się ditheringiem, jak poziomy szczegółów, na `fade_width` metrach (300) od prostokąta wokół łat z roślinami.
+- Jedna siatka trzyma pasy wszystkich łat: jedno wywołanie rysowania w przebiegu głębi i sceny, żadnego w cieniach (nie rzucają cienia; leżą poza zasięgiem cieni). Pasy każdej łaty są robione raz i trzymane; siatka jest składana na nowo, gdy zmieni się łata kamery albo łaty z roślinami (kopia). Są oświetlone jak ziemia zwrócona w górę, tak jak korony widziane z daleka, z mgłą i zamgleniem sceny. Materiał to własny shader silnika (`far_forest.material.hlsl`, budowany i osadzany jak materiał standardowy); `GetMaterial()` zmienia jego kolor albo `fade_width`.
+- Tylko rysowane: nic nie dotyka stanu gry.
+- Koszt: 216 łat lasu wszędzie (27 648 kawałków pasów) w 1920 x 1080 na GTX 980, 0,1 do 0,2 ms na klatkę, patrząc wzdłuż ziemi i ze 150 m w górze.
+- Przykład `examples/world/far_forest`; test `tests/world/far_forest_test.cpp` (pasy tylko na łatach lasu bez roślin w promieniu, siatka robiona tylko przy zmianie łat, las na horyzoncie w jego stronę i nic w stronę gołej połowy, wtapianie).
+- Ograniczenia: dolne krawędzie pasów idą po grubych wysokościach tła, więc wobec dokładniejszego lądu trzymanych łat mogą stać trochę za wysoko albo za nisko (`sink` ukrywa pierwsze); pas jest płaski, więc z dużej wysokości linie widać jako linie. `forest_scene` nie ma dalekiego lasu: jego reguły sadzą drzewa tylko do 1,2 km od startu, w oknie roślin.
+
 ## W forest_scene
 
 Sosna, świerk, brzoza i dąb mają impostory w `poligon-assets/source/impostors` (wypalone przez `impostor_baker ... --keep-origin`). Ich poziomy: pełna siatka do 28 m, średnia do 70 m, niska do 150 m, impostor do 1700 m, każdy z przejściem na ostatniej dziesiątej części. Duże drzewa stoją teraz do 1200 m od startu (około 55000; podszyt zostaje w promieniu 250 m, fizyka 500 m), a otwarty klin na wschód od startu kończy się na 400 m, więc daleki las widać w panoramie. Zmierzone (bez okna, release, 150 klatek): 7,7 ms ze skraju wzgórza z lasem po horyzont (9,9 ms z siatkami do 450 m i niczym dalej), 13,1 ms w lesie.
