@@ -6,6 +6,9 @@
 #include <string>
 
 #include <ozz/animation/offline/animation_builder.h>
+#include <ozz/animation/offline/motion_extractor.h>
+#include <ozz/animation/offline/raw_track.h>
+#include <ozz/animation/offline/track_builder.h>
 #include <ozz/animation/offline/raw_animation.h>
 #include <ozz/animation/offline/raw_skeleton.h>
 #include <ozz/animation/offline/skeleton_builder.h>
@@ -51,9 +54,47 @@ float TidyTime(float time, float duration, float previous) {
     return time < previous ? previous : time;
 }
 
+// Root motion tracks from keys given in seconds (strictly rising ratios, as ozz wants them; a
+// key at the time of the one before it is dropped). A part without keys stays still.
+AnimationClipMotion MotionFromKeys(const RootMotionKeys& keys, float duration, const std::string& clip_name) {
+    ozz::animation::offline::RawFloat3Track translations;
+    ozz::animation::offline::RawQuaternionTrack rotations;
+    float previous = -1.0f;
+    for (size_t k = 0; k < keys.times.size(); ++k) {
+        const float ratio = glm::clamp(keys.times[k] / duration, 0.0f, 1.0f);
+        if (ratio <= previous) {
+            continue;
+        }
+        previous = ratio;
+        if (k < keys.translations.size()) {
+            translations.keyframes.push_back({ozz::animation::offline::RawTrackInterpolation::kLinear, ratio, ToOzz(keys.translations[k])});
+        }
+        if (k < keys.rotations.size()) {
+            rotations.keyframes.push_back(
+                {ozz::animation::offline::RawTrackInterpolation::kLinear, ratio, ToOzz(glm::normalize(keys.rotations[k]))});
+        }
+    }
+    if (translations.keyframes.empty()) {
+        translations.keyframes.push_back({ozz::animation::offline::RawTrackInterpolation::kLinear, 0.0f, ozz::math::Float3(0.0f)});
+    }
+    if (rotations.keyframes.empty()) {
+        rotations.keyframes.push_back(
+            {ozz::animation::offline::RawTrackInterpolation::kLinear, 0.0f, ozz::math::Quaternion::identity()});
+    }
+    AnimationClipMotion motion;
+    motion.translation = ozz::animation::offline::TrackBuilder()(translations);
+    motion.rotation = ozz::animation::offline::TrackBuilder()(rotations);
+    if (!motion.translation || !motion.rotation) {
+        const std::string message = "BuildAnimationSet: clip \"" + clip_name + "\" has root motion keys ozz cannot use";
+        FatalError(message.c_str());
+    }
+    return motion;
+}
+
 } // namespace
 
-std::unique_ptr<AnimationSet> BuildAnimationSet(const Skeleton& skeleton, const std::vector<AnimationClip>& clips) {
+std::unique_ptr<AnimationSet> BuildAnimationSet(const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
+                                                const RootMotionSettings* root_motion) {
     std::unique_ptr<AnimationSet> set(new AnimationSet());
     AnimationSet::Impl& impl = *set->impl_;
     if (skeleton.joints.empty()) {
@@ -78,6 +119,26 @@ std::unique_ptr<AnimationSet> BuildAnimationSet(const Skeleton& skeleton, const 
         impl.inverse_binds.push_back(skeleton.joints[i].inverse_bind);
     }
     impl.rest_matrices = ComputeJointMatrices(skeleton, GetRestPose(skeleton));
+
+    // The joint root motion is taken from, and its parent's rest place in the model's space,
+    // which takes the motion (found in that parent's space) into the model's.
+    int motion_joint = -1;
+    glm::quat frame_rotation(1.0f, 0.0f, 0.0f, 0.0f);
+    float frame_scale = 1.0f;
+    if (root_motion != nullptr) {
+        motion_joint = skeleton.FindJoint(root_motion->joint.c_str());
+        if (motion_joint < 0) {
+            const std::string message = "BuildAnimationSet: no joint \"" + root_motion->joint + "\" to take root motion from";
+            FatalError(message.c_str());
+        }
+        glm::mat4 parent_place(1.0f);
+        for (int joint = skeleton.joints[static_cast<size_t>(motion_joint)].parent; joint >= 0;
+             joint = skeleton.joints[static_cast<size_t>(joint)].parent) {
+            parent_place = skeleton.joints[static_cast<size_t>(joint)].rest.ToMatrix() * parent_place;
+        }
+        frame_scale = glm::length(glm::vec3(parent_place[0]));
+        frame_rotation = glm::normalize(glm::quat_cast(glm::mat3(parent_place) / frame_scale));
+    }
 
     for (const AnimationClip& clip : clips) {
         ozz::animation::offline::RawAnimation raw;
@@ -125,6 +186,34 @@ std::unique_ptr<AnimationSet> BuildAnimationSet(const Skeleton& skeleton, const 
             const std::string message = "BuildAnimationSet: clip \"" + clip.name + "\" has keys ozz cannot use";
             FatalError(message.c_str());
         }
+        AnimationClipMotion motion;
+        if (!clip.root_motion.times.empty()) {
+            motion = MotionFromKeys(clip.root_motion, raw.duration, clip.name);
+        } else if (motion_joint >= 0) {
+            // Out of the joint's track into motion tracks, the clip then playing in place.
+            ozz::animation::offline::MotionExtractor extractor;
+            extractor.root_joint = motion_joint;
+            using Reference = ozz::animation::offline::MotionExtractor::Reference;
+            extractor.position_settings = {true, root_motion->vertical, true, Reference::kAnimation, true, false};
+            extractor.rotation_settings = {false, root_motion->turn, false, Reference::kAnimation, root_motion->turn, false};
+            ozz::animation::offline::RawFloat3Track translations;
+            ozz::animation::offline::RawQuaternionTrack rotations;
+            ozz::animation::offline::RawAnimation in_place;
+            if (!extractor(raw, *impl.skeleton, &translations, &rotations, &in_place)) {
+                const std::string message = "BuildAnimationSet: cannot take root motion out of clip \"" + clip.name + "\"";
+                FatalError(message.c_str());
+            }
+            raw = std::move(in_place);
+            motion.translation = ozz::animation::offline::TrackBuilder()(translations);
+            motion.rotation = ozz::animation::offline::TrackBuilder()(rotations);
+            if (!motion.translation || !motion.rotation) {
+                const std::string message = "BuildAnimationSet: cannot build the root motion of clip \"" + clip.name + "\"";
+                FatalError(message.c_str());
+            }
+            motion.frame_rotation = frame_rotation;
+            motion.frame_scale = frame_scale;
+        }
+        impl.motions.push_back(std::move(motion));
         ozz::unique_ptr<ozz::animation::Animation> built = ozz::animation::offline::AnimationBuilder()(raw);
         if (!built) {
             const std::string message = "BuildAnimationSet: cannot build clip \"" + clip.name + "\"";

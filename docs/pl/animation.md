@@ -63,10 +63,43 @@ poligon::DrawModel(renderer, render_model, transform, matrices);
 - Shader czyta ten bufor jako zwykłe bajty (`ByteAddressBuffer`). Przy `StructuredBuffer` Direct3D 12 przez SDL GPU po cichu czyta zera i siatka znika, bez żadnego komunikatu warstwy diagnostycznej.
 - Odrzucanie używa pudełka, które obejmuje siatkę w bieżącej pozie: własne pudełko siatki przeniesione przez każdy staw.
 
+## Ruch korzenia
+
+Klipy często niosą ruch zwierzęcia po ziemi: chód przesuwa je o 0,78 m na pętlę, skręt je obraca. Grane w miejscu z prędkością ustawioną ręcznie ślizgają nogami. Z ruchem korzenia postać przesuwa ruch samego klipu.
+
+```cpp
+poligon::RootMotionSettings root_motion;
+root_motion.joint = "root";                      // staw, który w klipach idzie razem z postacią
+auto set = poligon::BuildAnimationSet(skeleton, clips, &root_motion);   // albo "root_motion root" w liście assetów
+// co tik:
+const poligon::RootMotion motion = player.Update(tick.delta_seconds);
+position += rotation * motion.translation;
+rotation = rotation * motion.rotation;
+```
+
+- `BuildAnimationSet(skeleton, clips, &settings)` wyjmuje ruch wskazanego stawu z każdego klipu `MotionExtractor`em z ozz-animation: jego kroki wzdłuż x i z, z `vertical` także wzdłuż y, a z `turn` (domyślnie włączone) jego obroty wokół y, liczone od pierwszej chwili klipu. Klip gra potem w miejscu (staw zostaje tam, gdzie był na początku), a ruch jest trzymany obok jako dwie ścieżki (`Float3Track` i `QuaternionTrack` z ozz). Staw może być korzeniem albo leżeć pod korzeniami, które się nie ruszają; ruch jest znajdowany w przestrzeni jego rodzica (której y musi wskazywać w górę) i oddawany w przestrzeni modelu, obrócony i przeskalowany spoczynkowym położeniem rodzica.
+- Klip może zamiast tego przynieść ruch korzenia jako klucze (`AnimationClip::root_motion`: czasy, przesunięcia, obroty w przestrzeni modelu), dla narzędzia, które ma go osobno od stawów; taki klip zostawia stawy, jakie są.
+- `AnimationPlayer::Update` zwraca, jak klipy przesunęły postać w tym kroku (`RootMotion`: przesunięcie i obrót od miejsca i kierunku, w którym postać stała): przez koniec zapętlonego klipu cały ruch klipu jeszcze raz za każdy miniony koniec; gdy jeden klip przechodzi w drugi, oba ruchy mieszane ich wagami (`MotionBlendingJob` z ozz), więc chód przechodzący w stanie zwalnia do zatrzymania. Klipy bez ruchu korzenia dają przekształcenie tożsamościowe. `AnimationSet::HasRootMotion(clip)` i `GetClipRootMotion(clip)` (ruch od początku do końca klipu) mówią, co klip niesie.
+- Ugotowane archiwum trzyma ścieżki za klipami; archiwa bez nich dalej się wczytują. W liście assetów: `root_motion STAW` (reszta linii, ze spacjami), `root_motion_vertical 1`, `root_motion_turn 0` ([assets.md](assets.md)).
+- Przykład `examples/animation/root_motion`; test `tests/animation/root_motion_test.cpp` (6 m z 3 s chodu po 2 m przez jego końce, cztery ćwierćobroty zamykające kwadrat, przejście zwalniające do zatrzymania, obrócony i przeskalowany armature, archiwum, klucze podane w kodzie).
+
+## Stan odtwarzacza
+
+`AnimationPlayer::GetState()` oddaje wszystko, co odtwarzacz pamięta, jako zwykłe wartości (`AnimationPlayerState`: klip, jego czas, prędkość i zapętlenie, klip zanikający z tym samym, długość i postęp przejścia), a `SetState(state)` to przywraca: odtwarzacz z cudzym stanem gra dalej dokładnie jak tamten, poza i ruch korzenia. Gra trzyma go w komponencie ECS, żeby zrzut i hash stanu obejmowały to, co robią jej zwierzęta. Biblioteka animacji nie zna flecs, więc gra sama rejestruje pola:
+
+```cpp
+world.component<poligon::AnimationPlayerState>()
+    .member<int>("clip").member<float>("time").member<float>("speed").member<bool>("loop")
+    .member<int>("fading_clip").member<float>("fading_time").member<float>("fading_speed").member<bool>("fading_loop")
+    .member<float>("fade_seconds").member<float>("fade_elapsed");
+// po Update:  entity.set<poligon::AnimationPlayerState>(player.GetState());
+// po wczytaniu stanu:  player.SetState(entity.get<poligon::AnimationPlayerState>());
+```
+
 ## Znane ograniczenia
 
 - Normalne siatki ze skinningiem są poprawne dla stawów, które się obracają i skalują równomiernie; nierównomierna skala stawu wymagałaby dodatkowej matematyki.
 - Pudełko do odrzucania jest bezpieczne, ale hojne dla modeli, których stawy leżą daleko od siebie.
 - Przejście miesza dwa klipy; przełączanie klipów szybciej, niż trwa przejście, porzuca najstarszy z małym przeskokiem.
-- Jeszcze nieużywane z ozz: mieszanie częściami ciała (chód plus obrót głowy), klipy addytywne, stawianie nóg na nierównym terenie. Stan odtwarzacza nie jest jeszcze częścią świata ECS ani zrzutu stanu; dojdzie z pierwszym obiektem gry, który go posiada.
-- Zwierzęta w `forest_scene` lekko się ślizgają: ich prędkość po ziemi jest ustawiona ręcznie, a nie wzięta z klipu.
+- Jeszcze nieużywane z ozz: mieszanie częściami ciała (chód plus obrót głowy), klipy addytywne, stawianie nóg na nierównym terenie.
+- Zwierzęta w `forest_scene` lekko się ślizgają: ich prędkość po ziemi jest ustawiona ręcznie, bo klipy lisa nie niosą własnego ruchu (zrobiono je w miejscu).

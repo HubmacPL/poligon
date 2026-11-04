@@ -543,7 +543,16 @@ bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& s
     // loading needs no building (empty when the model has no clips).
     std::vector<std::uint8_t> animation_archive;
     if (!model.animations.empty() && !model.skeleton.joints.empty()) {
-        animation_archive = BuildAnimationSet(model.skeleton, model.animations)->SaveArchive();
+        RootMotionSettings root_motion;
+        root_motion.joint = entry.root_motion_joint;
+        root_motion.vertical = entry.root_motion_vertical;
+        root_motion.turn = entry.root_motion_turn;
+        if (!root_motion.joint.empty() && model.skeleton.FindJoint(root_motion.joint.c_str()) < 0) {
+            error = "no joint \"" + root_motion.joint + "\" for root_motion";
+            return false;
+        }
+        animation_archive =
+            BuildAnimationSet(model.skeleton, model.animations, root_motion.joint.empty() ? nullptr : &root_motion)->SaveArchive();
     }
     writer.Array(animation_archive);
     writer.Array(slots);
@@ -690,6 +699,21 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
                 return fail("\"blend_as_cutout\" needs a material name, or * for all");
             }
             parsed.entries.back().blend_as_cutout.push_back(name);
+            continue;
+        }
+        if (key == "root_motion") {
+            // Takes the rest of the line: joint names may hold spaces.
+            if (parsed.entries.empty() || parsed.entries.back().kind != AssetKind::Model) {
+                return fail("\"root_motion\" is a setting of a model");
+            }
+            std::string name = value;
+            while (words >> extra) {
+                name += " " + extra;
+            }
+            if (name.empty()) {
+                return fail("\"root_motion\" needs the name of the joint that moves with the character");
+            }
+            parsed.entries.back().root_motion_joint = name;
             continue;
         }
         // A model's material block (see MaterialSettings).
@@ -851,6 +875,8 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
             (key == "impostor_frames" ? entry.impostor_frames : entry.impostor_size) = static_cast<int>(number);
         } else if (key == "impostor_keep_origin" && !is_texture && (value == "0" || value == "1")) {
             entry.impostor_keep_origin = value == "1";
+        } else if ((key == "root_motion_vertical" || key == "root_motion_turn") && !is_texture && (value == "0" || value == "1")) {
+            (key == "root_motion_vertical" ? entry.root_motion_vertical : entry.root_motion_turn) = value == "1";
         } else if (key == "occlusion_direct" && !is_texture) {
             entry.occlusion_direct = std::strtof(value.c_str(), &end);
             if (*end != '\0' || entry.occlusion_direct < 0.0f || entry.occlusion_direct > 1.0f) {

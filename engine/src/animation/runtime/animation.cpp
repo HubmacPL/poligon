@@ -6,12 +6,15 @@
 #include <ozz/animation/runtime/animation.h>
 #include <ozz/animation/runtime/blending_job.h>
 #include <ozz/animation/runtime/local_to_model_job.h>
+#include <ozz/animation/runtime/motion_blending_job.h>
+#include <ozz/animation/runtime/track_sampling_job.h>
 #include <ozz/animation/runtime/sampling_job.h>
 #include <ozz/animation/runtime/skeleton.h>
 #include <ozz/base/io/archive.h>
 #include <ozz/base/io/stream.h>
 #include <ozz/base/maths/simd_math.h>
 #include <ozz/base/maths/soa_transform.h>
+#include <ozz/base/maths/transform.h>
 #include <ozz/base/memory/unique_ptr.h>
 
 #include "poligon/core/fatal_error.h"
@@ -65,7 +68,57 @@ std::vector<glm::mat4> ComputeJointMatrices(const Skeleton& skeleton, const std:
 }
 
 
+RootMotion SampleClipMotion(const AnimationClipMotion& motion, float ratio) {
+    RootMotion result;
+    if (!motion.translation) {
+        return result;
+    }
+    ozz::math::Float3 translation;
+    ozz::animation::Float3TrackSamplingJob translation_job;
+    translation_job.track = motion.translation.get();
+    translation_job.ratio = ratio;
+    translation_job.result = &translation;
+    ozz::math::Quaternion rotation;
+    ozz::animation::QuaternionTrackSamplingJob rotation_job;
+    rotation_job.track = motion.rotation.get();
+    rotation_job.ratio = ratio;
+    rotation_job.result = &rotation;
+    if (!translation_job.Run() || !rotation_job.Run()) {
+        FatalError("AnimationPlayer: sampling root motion failed");
+    }
+    result.translation = {translation.x, translation.y, translation.z};
+    result.rotation = glm::normalize(glm::quat(rotation.w, rotation.x, rotation.y, rotation.z));
+    return result;
+}
 
+RootMotion Combine(const RootMotion& a, const RootMotion& b) {
+    RootMotion result;
+    result.translation = a.translation + a.rotation * b.translation;
+    result.rotation = glm::normalize(a.rotation * b.rotation);
+    return result;
+}
+
+RootMotion Inverse(const RootMotion& a) {
+    RootMotion result;
+    result.rotation = glm::conjugate(a.rotation);
+    result.translation = -(result.rotation * a.translation);
+    return result;
+}
+
+namespace {
+
+// A move found in a motion track's space, in the model's space.
+RootMotion ToModelSpace(const AnimationClipMotion& motion, const RootMotion& move) {
+    RootMotion result;
+    result.translation = motion.frame_rotation * (move.translation * motion.frame_scale);
+    result.rotation = glm::normalize(motion.frame_rotation * move.rotation * glm::conjugate(motion.frame_rotation));
+    return result;
+}
+
+// Root motion's section of an archive, after the clips (archives without it have no root motion).
+constexpr std::uint32_t kRootMotionTag = 0x31544d52;  // "RMT1"
+
+} // namespace
 
 AnimationSet::AnimationSet() : impl_(std::make_unique<Impl>()) {}
 
@@ -78,6 +131,27 @@ std::vector<std::uint8_t> AnimationSet::SaveArchive() const {
     archive << static_cast<std::uint32_t>(impl_->clips.size());
     for (const ozz::unique_ptr<ozz::animation::Animation>& clip : impl_->clips) {
         archive << *clip;
+    }
+    std::uint32_t moving = 0;
+    for (const AnimationClipMotion& motion : impl_->motions) {
+        moving += motion.translation ? 1u : 0u;
+    }
+    if (moving > 0) {
+        archive << kRootMotionTag;
+        archive << moving;
+        for (size_t i = 0; i < impl_->motions.size(); ++i) {
+            const AnimationClipMotion& motion = impl_->motions[i];
+            if (!motion.translation) {
+                continue;
+            }
+            archive << static_cast<std::uint32_t>(i);
+            archive << *motion.translation;
+            archive << *motion.rotation;
+            for (const float value : {motion.frame_rotation.x, motion.frame_rotation.y, motion.frame_rotation.z, motion.frame_rotation.w,
+                                      motion.frame_scale}) {
+                archive << value;
+            }
+        }
     }
     std::vector<std::uint8_t> bytes(stream.Size());
     stream.Seek(0, ozz::io::Stream::kSet);
@@ -130,6 +204,38 @@ std::unique_ptr<AnimationSet> AnimationSet::LoadArchive(const Skeleton& skeleton
         impl.clip_names.push_back(clip->name());
         impl.clips.push_back(std::move(clip));
     }
+    impl.motions.resize(impl.clips.size());
+    if (stream.Tell() < static_cast<int>(stream.Size())) {
+        std::uint32_t tag = 0;
+        std::uint32_t moving = 0;
+        archive >> tag;
+        archive >> moving;
+        if (tag != kRootMotionTag || moving > clip_count) {
+            error = "the animation archive's root motion is damaged";
+            return nullptr;
+        }
+        for (std::uint32_t k = 0; k < moving; ++k) {
+            std::uint32_t index = 0;
+            archive >> index;
+            if (index >= clip_count || !archive.TestTag<ozz::animation::Float3Track>()) {
+                error = "the animation archive's root motion is damaged";
+                return nullptr;
+            }
+            AnimationClipMotion& motion = impl.motions[index];
+            motion.translation = ozz::make_unique<ozz::animation::Float3Track>();
+            archive >> *motion.translation;
+            if (!archive.TestTag<ozz::animation::QuaternionTrack>()) {
+                error = "the animation archive's root motion is damaged";
+                return nullptr;
+            }
+            motion.rotation = ozz::make_unique<ozz::animation::QuaternionTrack>();
+            archive >> *motion.rotation;
+            for (float* value : {&motion.frame_rotation.x, &motion.frame_rotation.y, &motion.frame_rotation.z, &motion.frame_rotation.w,
+                                 &motion.frame_scale}) {
+                archive >> *value;
+            }
+        }
+    }
     for (const Joint& joint : skeleton.joints) {
         impl.inverse_binds.push_back(joint.inverse_bind);
     }
@@ -157,6 +263,21 @@ float AnimationSet::GetClipDuration(int clip) const {
         FatalError("AnimationSet::GetClipDuration: no such clip");
     }
     return impl_->clips[static_cast<size_t>(clip)]->duration();
+}
+
+bool AnimationSet::HasRootMotion(int clip) const {
+    if (clip < 0 || clip >= GetClipCount()) {
+        FatalError("AnimationSet::HasRootMotion: no such clip");
+    }
+    return impl_->motions[static_cast<size_t>(clip)].translation != nullptr;
+}
+
+RootMotion AnimationSet::GetClipRootMotion(int clip) const {
+    if (clip < 0 || clip >= GetClipCount()) {
+        FatalError("AnimationSet::GetClipRootMotion: no such clip");
+    }
+    const AnimationClipMotion& motion = impl_->motions[static_cast<size_t>(clip)];
+    return ToModelSpace(motion, Combine(Inverse(SampleClipMotion(motion, 0.0f)), SampleClipMotion(motion, 1.0f)));
 }
 
 int AnimationSet::FindClip(const char* name) const {
@@ -189,20 +310,43 @@ struct AnimationPlayer::Impl {
     std::vector<glm::mat4> matrices;
     bool matrices_are_current = false;
 
-    void Advance(Layer& layer, float delta_seconds) const {
+    // Moves the layer's time on and returns its clip's root motion over that time, in the
+    // model's space (identity for a clip without it).
+    RootMotion Advance(Layer& layer, float delta_seconds) const {
         if (layer.clip < 0) {
-            return;
+            return RootMotion{};
         }
         const float duration = set->clips[static_cast<size_t>(layer.clip)]->duration();
-        layer.time += delta_seconds * layer.speed;
+        const float start = layer.time;
+        const float unwrapped = layer.time + delta_seconds * layer.speed;
+        layer.time = unwrapped;
+        int loops = 0;  // ends of the clip passed, forwards (+) or backwards (-)
         if (layer.loop) {
             layer.time = std::fmod(layer.time, duration);
             if (layer.time < 0.0f) {
                 layer.time += duration;
             }
+            loops = static_cast<int>(std::floor(unwrapped / duration));
         } else {
             layer.time = layer.time < 0.0f ? 0.0f : layer.time > duration ? duration : layer.time;
         }
+        const AnimationClipMotion& motion = set->motions[static_cast<size_t>(layer.clip)];
+        if (!motion.translation) {
+            return RootMotion{};
+        }
+        // From where the clip had the character at the start to where it has it now, with the
+        // clip's whole movement (from its first moment to its last) once per end passed.
+        const RootMotion first_inverse = Inverse(SampleClipMotion(motion, 0.0f));
+        const RootMotion whole = Combine(first_inverse, SampleClipMotion(motion, 1.0f));
+        RootMotion move = Inverse(Combine(first_inverse, SampleClipMotion(motion, start / duration)));
+        for (int i = 0; i < loops; ++i) {
+            move = Combine(move, whole);
+        }
+        for (int i = 0; i > loops; --i) {
+            move = Combine(move, Inverse(whole));
+        }
+        move = Combine(move, Combine(first_inverse, SampleClipMotion(motion, layer.time / duration)));
+        return ToModelSpace(motion, move);
     }
 
     void Sample(Layer& layer) const {
@@ -255,13 +399,83 @@ void AnimationPlayer::SetSpeed(float speed) {
     impl_->current.speed = speed;
 }
 
-void AnimationPlayer::Update(float delta_seconds) {
-    impl_->Advance(impl_->current, delta_seconds);
-    if (impl_->fade_elapsed < impl_->fade_seconds) {
-        impl_->Advance(impl_->previous, delta_seconds);
-        impl_->fade_elapsed += delta_seconds;
+RootMotion AnimationPlayer::Update(float delta_seconds) {
+    Impl& impl = *impl_;
+    const RootMotion current = impl.Advance(impl.current, delta_seconds);
+    impl.matrices_are_current = false;
+    if (impl.fade_elapsed >= impl.fade_seconds) {
+        return current;
     }
-    impl_->matrices_are_current = false;
+    const RootMotion previous = impl.Advance(impl.previous, delta_seconds);
+    impl.fade_elapsed += delta_seconds;
+    // Both clips' movement, mixed by their weights at the step's end (as the pose is).
+    const float amount = impl.fade_elapsed < impl.fade_seconds ? impl.fade_elapsed / impl.fade_seconds : 1.0f;
+    ozz::math::Transform deltas[2];
+    const RootMotion* moves[2] = {&previous, &current};
+    for (int i = 0; i < 2; ++i) {
+        deltas[i].translation = ozz::math::Float3(moves[i]->translation.x, moves[i]->translation.y, moves[i]->translation.z);
+        deltas[i].rotation =
+            ozz::math::Quaternion(moves[i]->rotation.x, moves[i]->rotation.y, moves[i]->rotation.z, moves[i]->rotation.w);
+        deltas[i].scale = ozz::math::Float3::one();
+    }
+    ozz::animation::MotionBlendingJob::Layer layers[2];
+    layers[0].weight = 1.0f - amount;
+    layers[0].delta = &deltas[0];
+    layers[1].weight = amount;
+    layers[1].delta = &deltas[1];
+    ozz::math::Transform blended;
+    ozz::animation::MotionBlendingJob blend;
+    blend.layers = layers;
+    blend.output = &blended;
+    if (!blend.Run()) {
+        FatalError("AnimationPlayer: mixing root motion failed");
+    }
+    RootMotion result;
+    result.translation = {blended.translation.x, blended.translation.y, blended.translation.z};
+    result.rotation = glm::normalize(glm::quat(blended.rotation.w, blended.rotation.x, blended.rotation.y, blended.rotation.z));
+    return result;
+}
+
+AnimationPlayerState AnimationPlayer::GetState() const {
+    const Impl& impl = *impl_;
+    AnimationPlayerState state;
+    state.clip = impl.current.clip;
+    state.time = impl.current.time;
+    state.speed = impl.current.speed;
+    state.loop = impl.current.loop;
+    state.fading_clip = impl.previous.clip;
+    state.fading_time = impl.previous.time;
+    state.fading_speed = impl.previous.speed;
+    state.fading_loop = impl.previous.loop;
+    state.fade_seconds = impl.fade_seconds;
+    state.fade_elapsed = impl.fade_elapsed;
+    return state;
+}
+
+void AnimationPlayer::SetState(const AnimationPlayerState& state) {
+    Impl& impl = *impl_;
+    const int count = static_cast<int>(impl.set->clips.size());
+    if (state.clip < -1 || state.clip >= count || state.fading_clip < -1 || state.fading_clip >= count ||
+        (state.clip < 0 && state.fading_clip >= 0)) {
+        FatalError("AnimationPlayer::SetState: no such clip in the player's set");
+    }
+    impl.current.clip = state.clip;
+    impl.current.time = state.time;
+    impl.current.speed = state.speed;
+    impl.current.loop = state.loop;
+    impl.previous.clip = state.fading_clip;
+    impl.previous.time = state.fading_time;
+    impl.previous.speed = state.fading_speed;
+    impl.previous.loop = state.fading_loop;
+    impl.fade_seconds = state.fade_seconds;
+    impl.fade_elapsed = state.fade_elapsed;
+    impl.current.context->Invalidate();
+    impl.previous.context->Invalidate();
+    impl.matrices_are_current = false;
+    if (state.clip < 0) {
+        impl.matrices = impl.set->rest_matrices;
+        impl.matrices_are_current = true;
+    }
 }
 
 int AnimationPlayer::GetClip() const {

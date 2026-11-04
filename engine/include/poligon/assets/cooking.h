@@ -116,6 +116,12 @@ struct AssetEntry {
     int impostor_frames = 8;
     int impostor_size = 128;
     bool impostor_keep_origin = false;
+    // Root motion of the model's clips (RootMotionSettings in poligon/animation/animation_build.h):
+    // "root_motion JOINT" takes it from that joint; "root_motion_vertical 1" also up and down,
+    // "root_motion_turn 0" no turns. Empty: the clips play as the file has them.
+    std::string root_motion_joint;
+    bool root_motion_vertical = false;
+    bool root_motion_turn = true;
     // Largest size of the model's textures (0 = keep).
     int texture_max_size = 0;
     // Given to all the model's materials (ModelMaterial::occlusion_direct), 0 to 1.

@@ -63,10 +63,43 @@ poligon::DrawModel(renderer, render_model, transform, matrices);
 - The shader reads that buffer as plain bytes (`ByteAddressBuffer`). With `StructuredBuffer`, Direct3D 12 through SDL GPU silently reads zeros and the mesh disappears, with no message from the debug layer.
 - Culling uses a box that encloses the mesh in its current pose: the mesh's own box as moved by every joint.
 
+## Root motion
+
+Clips often carry the animal's movement over the ground: a walk moves it 0.78 m forward each loop, a turn swings it round. Played in place at a speed set by hand, the feet slide. With root motion the clip's own movement moves the character instead.
+
+```cpp
+poligon::RootMotionSettings root_motion;
+root_motion.joint = "root";                      // the joint that moves with the character in the clips
+auto set = poligon::BuildAnimationSet(skeleton, clips, &root_motion);   // or "root_motion root" in the asset list
+// every tick:
+const poligon::RootMotion motion = player.Update(tick.delta_seconds);
+position += rotation * motion.translation;
+rotation = rotation * motion.rotation;
+```
+
+- `BuildAnimationSet(skeleton, clips, &settings)` takes the named joint's movement out of every clip with ozz-animation's `MotionExtractor`: its steps along x and z, with `vertical` also along y, and with `turn` (on by default) its turns about y, measured from the clip's first moment. The clip then plays in place (the joint stays where it was at the start), and the movement is kept beside it as two tracks (ozz's `Float3Track` and `QuaternionTrack`). The joint may be a root or lie under roots that do not move; the movement is found in its parent's space (whose y must point up) and handed out in the model's, turned and scaled by the parent's rest place.
+- A clip may bring its root motion as keys instead (`AnimationClip::root_motion`: times, translations, rotations in the model's space), for a tool that has it apart from the joints; such a clip keeps its joints as they are.
+- `AnimationPlayer::Update` returns how the clips moved the character over the step (`RootMotion`: a translation and a rotation from where the character stood and faced): across the end of a looping clip, the clip's whole movement once more for every end passed; while one clip fades into another, both movements mixed by their weights (ozz's `MotionBlendingJob`), so a walk fading into an idle slows to a stop. Clips without root motion give the identity. `AnimationSet::HasRootMotion(clip)` and `GetClipRootMotion(clip)` (the movement from the clip's start to its end) tell what a clip carries.
+- The cooked archive keeps the tracks after the clips; archives without them still load. In the asset list: `root_motion JOINT` (the rest of the line, spaces included), `root_motion_vertical 1`, `root_motion_turn 0` ([assets.md](assets.md)).
+- Example `examples/animation/root_motion`; test `tests/animation/root_motion_test.cpp` (6 m from 3 s of a 2 m walk across its ends, four quarter turns closing a square, a fade slowing to a stop, a turned and scaled armature, the archive, keys given in code).
+
+## The player's state
+
+`AnimationPlayer::GetState()` gives everything the player remembers as plain values (`AnimationPlayerState`: the clip, its time, speed and looping, the clip fading out with the same, the fade's length and progress), and `SetState(state)` puts it back: a player given another's state plays on exactly as that one, pose and root motion. A game keeps it in an ECS component, so that the state dump and hash cover what its animals are doing. The animation library knows nothing of flecs, so the game registers the members itself:
+
+```cpp
+world.component<poligon::AnimationPlayerState>()
+    .member<int>("clip").member<float>("time").member<float>("speed").member<bool>("loop")
+    .member<int>("fading_clip").member<float>("fading_time").member<float>("fading_speed").member<bool>("fading_loop")
+    .member<float>("fade_seconds").member<float>("fade_elapsed");
+// after Update:  entity.set<poligon::AnimationPlayerState>(player.GetState());
+// after loading a state:  player.SetState(entity.get<poligon::AnimationPlayerState>());
+```
+
 ## Known limits
 
 - Normals of a skinned mesh are correct for joints that rotate and scale evenly; uneven scaling of a joint would need more math.
 - The culling box is safe but generous for models whose joints lie far apart.
 - A fade mixes two clips; switching clips faster than they fade drops the oldest one with a small jump.
-- Not yet used from ozz: mixing by body part (a walk plus a turn of the head), additive clips, placing feet on uneven ground. The player's state is not part of the ECS world or the state dump yet; that comes with the first game object that owns one.
-- Animals in `forest_scene` slide slightly: their speed over the ground is set by hand, not taken from the clip.
+- Not yet used from ozz: mixing by body part (a walk plus a turn of the head), additive clips, placing feet on uneven ground.
+- Animals in `forest_scene` slide slightly: their speed over the ground is set by hand, because the fox clips carry no movement of their own (they were made in place).

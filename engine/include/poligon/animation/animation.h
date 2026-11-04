@@ -54,10 +54,31 @@ struct AnimationChannel {
     std::vector<glm::vec3> scales;
 };
 
+// How a character moves over the ground ("root motion"): a step forward and a turn, in the
+// model's own space, from where it stood and where it faced. A game moves the character by it:
+//     position += character_rotation * motion.translation;
+//     character_rotation = character_rotation * motion.rotation;
+struct RootMotion {
+    glm::vec3 translation{0.0f};
+    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+};
+
+// A clip's root motion given as keys (by a tool that has it apart from the joints): times in
+// seconds, and where the character is and how it is turned at each, in the model's space.
+// Translations and rotations share the times; either may be left empty (no step, no turn).
+struct RootMotionKeys {
+    std::vector<float> times;
+    std::vector<glm::vec3> translations;
+    std::vector<glm::quat> rotations;
+};
+
 struct AnimationClip {
     std::string name;
     float duration_seconds = 0.0f;
     std::vector<AnimationChannel> channels;
+    // Root motion of its own; when empty, BuildAnimationSet takes it from a joint if asked to
+    // (RootMotionSettings), else the clip has none (it plays in place).
+    RootMotionKeys root_motion;
 };
 
 // A pose is one JointTransform per joint of a skeleton, each relative to the joint's parent.
@@ -69,6 +90,8 @@ std::vector<JointTransform> GetRestPose(const Skeleton& skeleton);
 // the matrix that takes a vertex from where it was modeled to where the posed joint puts it.
 // `pose` must have one entry per joint. Pass the result to Renderer::DrawSkinnedMesh.
 std::vector<glm::mat4> ComputeJointMatrices(const Skeleton& skeleton, const std::vector<JointTransform>& pose);
+
+struct RootMotionSettings;  // poligon/animation/animation_build.h
 
 // A skeleton and its clips prepared for playing, shared by every character that uses the
 // model. It comes from a cooked model (LoadedModel::animations, read from an archive by
@@ -85,6 +108,10 @@ public:
     int GetClipCount() const;
     const char* GetClipName(int clip) const;
     float GetClipDuration(int clip) const;
+    // Whether the clip carries root motion, and how far it moves the character from its start
+    // to its end (identity without root motion).
+    bool HasRootMotion(int clip) const;
+    RootMotion GetClipRootMotion(int clip) const;
     // Index of the clip with this name, or -1.
     int FindClip(const char* name) const;
 
@@ -101,9 +128,28 @@ public:
 private:
     AnimationSet();
     friend class AnimationPlayer;
-    friend std::unique_ptr<AnimationSet> BuildAnimationSet(const Skeleton& skeleton, const std::vector<AnimationClip>& clips);
+    friend std::unique_ptr<AnimationSet> BuildAnimationSet(const Skeleton& skeleton, const std::vector<AnimationClip>& clips,
+                                                           const RootMotionSettings* root_motion);
     struct Impl;
     std::unique_ptr<Impl> impl_;
+};
+
+// Everything an AnimationPlayer remembers, as plain values, so that a game can keep it in its
+// state (an ECS component: the state dump and hash then cover it) and put it back
+// (AnimationPlayer::SetState): a player given the same state plays on exactly as the one it was
+// taken from. `clip` is the clip the last Play started (-1: none), `fading_clip` the one fading
+// out (-1: none); fade_elapsed of fade_seconds of the fade are done.
+struct AnimationPlayerState {
+    int clip = -1;
+    float time = 0.0f;
+    float speed = 1.0f;
+    bool loop = true;
+    int fading_clip = -1;
+    float fading_time = 0.0f;
+    float fading_speed = 1.0f;
+    bool fading_loop = true;
+    float fade_seconds = 0.0f;
+    float fade_elapsed = 0.0f;
 };
 
 // Plays the clips of an AnimationSet for one character: keeps the time, fades from one
@@ -132,8 +178,11 @@ public:
     void Play(int clip, float fade_seconds = 0.25f, bool loop = true);
     // 1 = as recorded, 2 = twice as fast, 0 = frozen. Applies to the clip that Play started last.
     void SetSpeed(float speed);
-    // Moves time forward. Call once per tick with the tick's length.
-    void Update(float delta_seconds);
+    // Moves time forward. Call once per tick with the tick's length. Returns how the clips
+    // moved the character over that time (their root motion; while one clip fades into the
+    // next, both, mixed by their weights; across the end of a looping clip, its whole
+    // movement once more). Identity for clips without root motion.
+    RootMotion Update(float delta_seconds);
 
     // The clip started by the last Play, -1 before the first one.
     int GetClip() const;
@@ -141,6 +190,10 @@ public:
     float GetTime() const;
     // True when a clip that does not loop has reached its end.
     bool IsFinished() const;
+
+    // The player's state, and putting one back (clips must exist in the set).
+    AnimationPlayerState GetState() const;
+    void SetState(const AnimationPlayerState& state);
 
     // One matrix per joint for the current moment, for Renderer::DrawSkinnedMesh and
     // DrawModel. Before the first Play: the rest pose.
