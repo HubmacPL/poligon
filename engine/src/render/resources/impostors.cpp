@@ -65,6 +65,14 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
                                                      SDL_GPU_SAMPLECOUNT_1, &transparent, "impostor color image");
     SDL_GPUTexture* normal_target = impl.CreateTarget(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, color_usage, size, size,
                                                       SDL_GPU_SAMPLECOUNT_1, &transparent, "impostor normal image");
+    SDL_GPUTexture* custom_target = impl.CreateTarget(SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, color_usage, size, size,
+                                                      SDL_GPU_SAMPLECOUNT_1, &transparent, "impostor custom image");
+    // The third picture is kept when a part's shader has values of its own for Light.
+    bool keeps_custom = false;
+    for (int i = 0; i < count; ++i) {
+        keeps_custom = keeps_custom || (parts[i].material.blend != BlendMode::Blend &&
+                                        (impl.ShaderOf(parts[i].material).package.flags & kShaderHasCustom) != 0);
+    }
     SDL_GPUTexture* depth_target = impl.CreateTarget(kDepthFormat, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, size, size,
                                                      SDL_GPU_SAMPLECOUNT_1, nullptr, "impostor depth image");
 
@@ -73,9 +81,10 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     if (commands == nullptr) {
         FatalSdlError("cannot acquire command buffer");
     }
-    SDL_GPUColorTargetInfo color_infos[2]{};
-    for (int i = 0; i < 2; ++i) {
-        color_infos[i].texture = i == 0 ? color_target : normal_target;
+    SDL_GPUTexture* targets[3] = {color_target, normal_target, custom_target};
+    SDL_GPUColorTargetInfo color_infos[3]{};
+    for (int i = 0; i < 3; ++i) {
+        color_infos[i].texture = targets[i];
         color_infos[i].clear_color = transparent;
         color_infos[i].load_op = SDL_GPU_LOADOP_CLEAR;
         color_infos[i].store_op = SDL_GPU_STOREOP_STORE;
@@ -87,7 +96,7 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     depth_info.store_op = SDL_GPU_STOREOP_DONT_CARE;
     depth_info.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth_info.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, color_infos, 2, &depth_info);
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, color_infos, 3, &depth_info);
     if (pass == nullptr) {
         FatalSdlError("cannot begin impostor baking pass");
     }
@@ -162,19 +171,20 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     }
     SDL_EndGPURenderPass(pass);
 
-    // Both images back to the CPU.
+    // The images back to the CPU.
     const Uint32 byte_count = static_cast<Uint32>(size) * static_cast<Uint32>(size) * 4;
+    const int image_count = keeps_custom ? 3 : 2;
     SDL_GPUTransferBufferCreateInfo transfer_info{};
     transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-    transfer_info.size = byte_count * 2;
+    transfer_info.size = byte_count * static_cast<Uint32>(image_count);
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(impl.device, &transfer_info);
     if (transfer == nullptr) {
         FatalSdlError("cannot create download transfer buffer");
     }
     SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < image_count; ++i) {
         SDL_GPUTextureRegion source{};
-        source.texture = i == 0 ? color_target : normal_target;
+        source.texture = targets[i];
         source.w = static_cast<Uint32>(size);
         source.h = static_cast<Uint32>(size);
         source.d = 1;
@@ -201,10 +211,17 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
     impostor.normal.width = size;
     impostor.normal.height = size;
     impostor.normal.pixels.assign(pixels + byte_count, pixels + byte_count * 2);
+    impostor.custom = Image{};
+    if (keeps_custom) {
+        impostor.custom.width = size;
+        impostor.custom.height = size;
+        impostor.custom.pixels.assign(pixels + byte_count * 2, pixels + byte_count * 3);
+    }
     SDL_UnmapGPUTransferBuffer(impl.device, transfer);
     SDL_ReleaseGPUTransferBuffer(impl.device, transfer);
     ReleaseTrackedTexture(impl.device, color_target);
     ReleaseTrackedTexture(impl.device, normal_target);
+    ReleaseTrackedTexture(impl.device, custom_target);
     ReleaseTrackedTexture(impl.device, depth_target);
 
     // Filtering reads across the model's outline and into smaller copies of the images, so
@@ -221,11 +238,31 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
         occlusion.pixels[i * 4 + 2] = value;
         impostor.normal.pixels[i * 4 + 3] = impostor.color.pixels[i * 4 + 3];
     }
+    // The custom values the same way: the fourth spread through a picture of its own.
+    Image custom_alpha;
+    if (keeps_custom) {
+        custom_alpha = impostor.color;
+        for (size_t i = 0; i < pixel_count; ++i) {
+            const bool filled = impostor.color.pixels[i * 4 + 3] > 0;
+            const std::uint8_t value = filled ? impostor.custom.pixels[i * 4 + 3] : std::uint8_t{0};
+            custom_alpha.pixels[i * 4 + 0] = value;
+            custom_alpha.pixels[i * 4 + 1] = value;
+            custom_alpha.pixels[i * 4 + 2] = value;
+            impostor.custom.pixels[i * 4 + 3] = impostor.color.pixels[i * 4 + 3];
+        }
+    }
     BleedColorsIntoTransparentPixels(impostor.color, frame_size / 4);
     BleedColorsIntoTransparentPixels(impostor.normal, frame_size / 4);
     BleedColorsIntoTransparentPixels(occlusion, frame_size / 4);
     for (size_t i = 0; i < pixel_count; ++i) {
         impostor.normal.pixels[i * 4 + 3] = occlusion.pixels[i * 4 + 0];
+    }
+    if (keeps_custom) {
+        BleedColorsIntoTransparentPixels(impostor.custom, frame_size / 4);
+        BleedColorsIntoTransparentPixels(custom_alpha, frame_size / 4);
+        for (size_t i = 0; i < pixel_count; ++i) {
+            impostor.custom.pixels[i * 4 + 3] = custom_alpha.pixels[i * 4 + 0];
+        }
     }
     impostor.frames_per_side = frames_per_side;
     impostor.center = center;
@@ -235,8 +272,9 @@ void Renderer::BakeImpostor(const ImpostorPart* parts, int count, int frames_per
 ImpostorHandle Renderer::CreateImpostor(const Impostor& impostor) {
     if (impostor.frames_per_side < 2 || impostor.radius <= 0.0f || impostor.color.width < 2 ||
         impostor.color.width != impostor.color.height || impostor.normal.width != impostor.color.width ||
-        impostor.normal.height != impostor.color.height) {
-        FatalError("Renderer::CreateImpostor: needs square color and normal pictures of one size, 2 or more frames and a radius");
+        impostor.normal.height != impostor.color.height ||
+        (impostor.custom.width != 0 && (impostor.custom.width != impostor.color.width || impostor.custom.height != impostor.color.height))) {
+        FatalError("Renderer::CreateImpostor: needs square color and normal (and custom) pictures of one size, 2 or more frames and a radius");
     }
     if (impl_->impostor_card.id == 0) {
         const MeshVertex corners[4] = {{{-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}},
@@ -246,6 +284,12 @@ ImpostorHandle Renderer::CreateImpostor(const Impostor& impostor) {
         const std::uint32_t indices[6] = {0, 1, 2, 0, 2, 3};
         impl_->impostor_card = CreateMesh(corners, 4, indices, 6);
     }
+    if (impl_->black_texture.id == 0) {
+        // What a material with custom values reads on an impostor baked without them: zeros.
+        TextureOptions data_options;
+        data_options.is_color = false;
+        impl_->black_texture = CreateTexture(MakeSolidImage(1, 1, 0, 0, 0, 0), data_options);
+    }
     TextureOptions color_options;
     color_options.is_color = true;
     color_options.coverage_cutoff = kImpostorAlphaCutoff;
@@ -254,6 +298,9 @@ ImpostorHandle Renderer::CreateImpostor(const Impostor& impostor) {
     ImpostorData data;
     data.color = CreateTexture(impostor.color, color_options);
     data.normal = CreateTexture(impostor.normal, normal_options);
+    if (impostor.custom.width != 0) {
+        data.custom = CreateTexture(impostor.custom, normal_options);
+    }
     data.center = impostor.center;
     data.radius = impostor.radius;
     data.frames_per_side = impostor.frames_per_side;
@@ -264,9 +311,10 @@ ImpostorHandle Renderer::CreateImpostor(const Impostor& impostor) {
 }
 
 ImpostorHandle Renderer::CreateImpostor(const CompressedImage& color, const CompressedImage& normal, int frames_per_side,
-                                        const glm::vec3& center, float radius, bool normal_alpha_is_occlusion) {
+                                        const glm::vec3& center, float radius, bool normal_alpha_is_occlusion,
+                                        const CompressedImage* custom) {
     if (frames_per_side < 2 || radius <= 0.0f || color.width < 4 || color.width != color.height || normal.width != color.width ||
-        normal.height != color.height) {
+        normal.height != color.height || (custom != nullptr && (custom->width != color.width || custom->height != color.height))) {
         FatalError("Renderer::CreateImpostor: needs square color and normal pictures of one size, 2 or more frames and a radius");
     }
     if (impl_->impostor_card.id == 0) {
@@ -277,9 +325,18 @@ ImpostorHandle Renderer::CreateImpostor(const CompressedImage& color, const Comp
         const std::uint32_t indices[6] = {0, 1, 2, 0, 2, 3};
         impl_->impostor_card = CreateMesh(corners, 4, indices, 6);
     }
+    if (impl_->black_texture.id == 0) {
+        // What a material with custom values reads on an impostor baked without them: zeros.
+        TextureOptions data_options;
+        data_options.is_color = false;
+        impl_->black_texture = CreateTexture(MakeSolidImage(1, 1, 0, 0, 0, 0), data_options);
+    }
     ImpostorData data;
     data.color = CreateTexture(color);
     data.normal = CreateTexture(normal);
+    if (custom != nullptr) {
+        data.custom = CreateTexture(*custom);
+    }
     data.center = center;
     data.radius = radius;
     data.frames_per_side = frames_per_side;
@@ -300,6 +357,9 @@ void Renderer::DestroyImpostor(ImpostorHandle impostor) {
     ImpostorData& data = impl_->impostors[impostor.id - 1];
     DestroyTexture(data.color);
     DestroyTexture(data.normal);
+    if (data.custom.id != 0) {
+        DestroyTexture(data.custom);
+    }
     data = ImpostorData{};
 }
 

@@ -496,7 +496,7 @@ bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& s
         }
         WriteModelData(writer, simpler);
     }
-    // The impostor's two images, compressed with their alpha (BC3).
+    // The impostor's two images, compressed with their alpha (BC3), and the third when it has one.
     writer.Raw(static_cast<std::uint8_t>(entry.impostor.empty() ? 0 : 1));
     if (!entry.impostor.empty()) {
         Impostor impostor;
@@ -508,6 +508,10 @@ bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& s
         writer.Raw(impostor.radius);
         WriteImage(writer, CompressModelImage(impostor.color, TextureFormat::Bc3, true, 0.5f, 0));
         WriteImage(writer, CompressModelImage(impostor.normal, TextureFormat::Bc3, false, 0.0f, 0));
+        writer.Raw(static_cast<std::uint8_t>(impostor.custom.width != 0 ? 1 : 0));
+        if (impostor.custom.width != 0) {
+            WriteImage(writer, CompressModelImage(impostor.custom, TextureFormat::Bc3, false, 0.0f, 0));
+        }
     }
     std::error_code ignored;
     fs::create_directories(output.parent_path(), ignored);

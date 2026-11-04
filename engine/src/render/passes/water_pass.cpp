@@ -98,9 +98,7 @@ void Renderer::Impl::RenderWaterPass(FrameContext& frame) {
             const glm::vec4 engine(0.0f, 0.0f, 0.0f, impl.temporal_noise_offset);
             std::memcpy(uniforms, &engine, sizeof(engine));
             const std::uint32_t parameter_size = shader.package.parameters.size;
-            if (own_values) {
-                std::memcpy(uniforms + 16, shading.shader_values->parameters.data(), parameter_size);
-            }
+            impl.FillShaderParameters(shader, own_values ? shading.shader_values.get() : nullptr, uniforms + 16);
             SDL_PushGPUVertexUniformData(commands, 2, uniforms, 16 + parameter_size);
             SDL_PushGPUFragmentUniformData(commands, 1, uniforms, 16 + parameter_size);
             const std::uint32_t draw_size = shader.package.draw_data.size;

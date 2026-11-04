@@ -31,6 +31,7 @@ enum ShaderPackageFlags : std::uint32_t {
     kShaderHasSurface = 1u << 7,
     kShaderBlendOptional = 1u << 8,
     kShaderHasWater = 1u << 9,
+    kShaderHasCustom = 1u << 10,  // MATERIAL_HAS_CUSTOM: impostors keep MaterialCustom in a third picture
 };
 
 // A render pass package keeps its kind (PASS_KIND; the same bits as PASS_KIND_*) in `paths`,

@@ -334,16 +334,17 @@ void Renderer::Impl::CreatePipelines() {
     mesh_pass_infos[kSceneAfterDepthPass] = after_depth_info;
     mesh_pass_infos[kBlendPass] = blend_info;
 
-    // Baking impostors (Renderer::BakeImpostor): base color and normal into two images, no
-    // perspective, depth the usual way.
+    // Baking impostors (Renderer::BakeImpostor): base color, normal and the material's custom
+    // values into three images, no perspective, depth the usual way.
     bake_target_descriptions[0].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     bake_target_descriptions[1].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    bake_target_descriptions[2].format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
     bake_pass_info = mesh_info;
     bake_pass_info.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
     bake_pass_info.multisample_state.enable_alpha_to_coverage = false;
     bake_pass_info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
     bake_pass_info.target_info.color_target_descriptions = bake_target_descriptions;
-    bake_pass_info.target_info.num_color_targets = 2;
+    bake_pass_info.target_info.num_color_targets = 3;
 
     // The impostors' card, shared by every material's impostors.
     impostor_vertex_shader =

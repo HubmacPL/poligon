@@ -34,6 +34,8 @@ struct ParsedModel {
     Impostor impostor_shape;
     CompressedImage impostor_color;
     CompressedImage impostor_normal;
+    bool has_impostor_custom = false;
+    CompressedImage impostor_custom;  // version 8: the materials' MaterialCustom
     // What UploadParsedModel sends: image levels, vertices, indices, skin (shared textures
     // not included: they are counted where they are read).
     std::uint64_t upload_bytes = 0;
@@ -133,6 +135,14 @@ bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes,
         return false;
     }
     parsed.has_impostor = has_impostor != 0;
+    if (parsed.has_impostor && version >= 8) {
+        std::uint8_t has_custom = 0;
+        if (!reader.Raw(has_custom) || (has_custom != 0 && !ReadImage(reader, parsed.impostor_custom))) {
+            error = broken;
+            return false;
+        }
+        parsed.has_impostor_custom = has_custom != 0;
+    }
     for (Model& lod : loaded.lod_models) {
         // A skinned simpler level was exported with its own copy of the skeleton, whose joints
         // may be in another order: point its weights at the full model's joints by name, so
@@ -169,7 +179,8 @@ bool ParseModel(const std::string& name, const std::vector<std::uint8_t>& bytes,
         }
     }
     if (parsed.has_impostor) {
-        parsed.upload_bytes += CountImageBytes(parsed.impostor_color) + CountImageBytes(parsed.impostor_normal);
+        parsed.upload_bytes += CountImageBytes(parsed.impostor_color) + CountImageBytes(parsed.impostor_normal) +
+                               (parsed.has_impostor_custom ? CountImageBytes(parsed.impostor_custom) : 0);
     }
     return true;
 }
@@ -238,7 +249,8 @@ std::unique_ptr<LoadedModel> UploadParsedModel(Renderer& renderer, ParsedModel& 
         // Version 2 files hold impostors baked before occlusion went into the normal's alpha.
         loaded->impostor = renderer.CreateImpostor(parsed.impostor_color, parsed.impostor_normal,
                                                    parsed.impostor_shape.frames_per_side, parsed.impostor_shape.center,
-                                                   parsed.impostor_shape.radius, parsed.version >= 3);
+                                                   parsed.impostor_shape.radius, parsed.version >= 3,
+                                                   parsed.has_impostor_custom ? &parsed.impostor_custom : nullptr);
     }
     return loaded;
 }

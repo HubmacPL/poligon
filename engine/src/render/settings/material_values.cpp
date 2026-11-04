@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "poligon/render/renderer.h"
+#include "../renderer/renderer_internal.h"
 
 namespace poligon {
 
@@ -52,7 +53,32 @@ const ShaderParameter* FindIn(const ShaderParameterBlock& block, const char* nam
     return nullptr;
 }
 
-bool CopyValue(const ShaderParameter& parameter_ref, std::uint8_t* bytes, size_t byte_count, int index, const GivenValue& value);
+bool CopyValue(const ShaderParameter& parameter_ref, std::uint8_t* bytes, size_t byte_count, int index, const GivenValue& value,
+               std::uint64_t* written_words);
+
+// The member of `block` that `name` with `value` (element `index` of an array, or -1) may be
+// written to, or nullptr and `error`.
+const ShaderParameter* CheckValue(const ShaderPackage& package, bool draw_data, const char* name, int index, const GivenValue& value,
+                                  std::string* error) {
+    const ShaderParameterBlock& block = draw_data ? package.draw_data : package.parameters;
+    const ShaderParameter* parameter = FindIn(block, name);
+    const char* what = draw_data ? "MaterialDrawData" : "MaterialParameters";
+    if (parameter == nullptr) {
+        Report(error, "material shader '" + package.name + "' has no " + what + " member '" + name + "'");
+        return nullptr;
+    }
+    if (parameter->type != value.type || parameter->rows != value.rows || parameter->columns != value.columns) {
+        Report(error, "material shader '" + package.name + "': '" + name + "' is " + ShaderValueTypeName(*parameter) + ", given " +
+                          GivenName(value));
+        return nullptr;
+    }
+    if ((index >= 0) != (parameter->array_count > 0) || (index >= 0 && static_cast<std::uint32_t>(index) >= parameter->array_count)) {
+        Report(error, "material shader '" + package.name + "': '" + name + "' is " + ShaderValueTypeName(*parameter) +
+                          (index >= 0 ? ", element " + std::to_string(index) + " given" : ", set it element by element"));
+        return nullptr;
+    }
+    return parameter;
+}
 
 // Writes `value` into `bytes` where the block keeps `name` (element `index` of an array, or -1).
 bool WriteValue(const MaterialShaderHandle& shader, bool draw_data, std::shared_ptr<const MaterialShaderValues>& values,
@@ -62,31 +88,29 @@ bool WriteValue(const MaterialShaderHandle& shader, bool draw_data, std::shared_
                           " '" + name + "'");
         return false;
     }
-    const ShaderParameterBlock& block = draw_data ? shader.package->draw_data : shader.package->parameters;
-    const ShaderParameter* parameter = FindIn(block, name);
-    const char* what = draw_data ? "MaterialDrawData" : "MaterialParameters";
+    const ShaderParameter* parameter = CheckValue(*shader.package, draw_data, name, index, value, error);
     if (parameter == nullptr) {
-        Report(error, "material shader '" + shader.package->name + "' has no " + what + " member '" + name + "'");
-        return false;
-    }
-    if (parameter->type != value.type || parameter->rows != value.rows || parameter->columns != value.columns) {
-        Report(error, "material shader '" + shader.package->name + "': '" + name + "' is " + ShaderValueTypeName(*parameter) +
-                          ", given " + GivenName(value));
-        return false;
-    }
-    if ((index >= 0) != (parameter->array_count > 0) || (index >= 0 && static_cast<std::uint32_t>(index) >= parameter->array_count)) {
-        Report(error, "material shader '" + shader.package->name + "': '" + name + "' is " + ShaderValueTypeName(*parameter) +
-                          (index >= 0 ? ", element " + std::to_string(index) + " given" : ", set it element by element"));
         return false;
     }
     MaterialShaderValues& writable = Writable(values);
     std::uint8_t* bytes = draw_data ? writable.draw_data.data() : writable.parameters.data();
     const size_t byte_count = draw_data ? writable.draw_data.size() : writable.parameters.size();
-    return CopyValue(*parameter, bytes, byte_count, index, value);
+    return CopyValue(*parameter, bytes, byte_count, index, value, draw_data ? nullptr : &writable.parameters_set);
 }
 
-// Copies a value checked against `parameter` into a block's bytes.
-bool CopyValue(const ShaderParameter& parameter_ref, std::uint8_t* bytes, size_t byte_count, int index, const GivenValue& value) {
+// The bits of the 4-byte words from `offset` for `size` bytes.
+std::uint64_t WordBits(size_t offset, size_t size) {
+    std::uint64_t bits = 0;
+    for (size_t word = offset / 4; word < (offset + size + 3) / 4 && word < 64; ++word) {
+        bits |= std::uint64_t{1} << word;
+    }
+    return bits;
+}
+
+// Copies a value checked against `parameter` into a block's bytes; `written_words`, when given,
+// gets a bit for every 4 bytes written.
+bool CopyValue(const ShaderParameter& parameter_ref, std::uint8_t* bytes, size_t byte_count, int index, const GivenValue& value,
+               std::uint64_t* written_words) {
     const ShaderParameter* parameter = &parameter_ref;
     size_t offset = parameter->offset + (index >= 0 ? static_cast<size_t>(index) * parameter->array_stride : 0);
     if (value.rows > 1) {
@@ -97,6 +121,9 @@ bool CopyValue(const ShaderParameter& parameter_ref, std::uint8_t* bytes, size_t
                 return false;
             }
             std::memcpy(bytes + offset + column * parameter->matrix_stride, columns + column * 16, 16);
+            if (written_words != nullptr) {
+                *written_words |= WordBits(offset + column * parameter->matrix_stride, 16);
+            }
         }
         return true;
     }
@@ -105,10 +132,51 @@ bool CopyValue(const ShaderParameter& parameter_ref, std::uint8_t* bytes, size_t
         return false;
     }
     std::memcpy(bytes + offset, value.data, size);
+    if (written_words != nullptr) {
+        *written_words |= WordBits(offset, size);
+    }
     return true;
 }
 
+// A material shader's own value (Renderer::SetMaterialShaderParameter).
+bool WriteShaderValue(std::vector<MaterialShaderData>& shaders, MaterialShaderHandle shader, const char* name, int index,
+                      const GivenValue& value, std::string* error) {
+    if (shader.id == 0 || shader.id >= shaders.size() || !shaders[shader.id].alive) {
+        Report(error, std::string("parameter '") + name + "': not a material shader of a game (invalid, destroyed, or the standard material)");
+        return false;
+    }
+    MaterialShaderData& data = shaders[shader.id];
+    const ShaderParameter* parameter = CheckValue(data.package, false, name, index, value, error);
+    return parameter != nullptr && CopyValue(*parameter, data.parameters.data(), data.parameters.size(), index, value, nullptr);
+}
+
 } // namespace
+
+bool Renderer::SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, float value, std::string* error) {
+    return WriteShaderValue(impl_->material_shaders, shader, name, -1, {ShaderValueType::Float, 1, 1, &value}, error);
+}
+bool Renderer::SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, glm::vec2 value, std::string* error) {
+    return WriteShaderValue(impl_->material_shaders, shader, name, -1, {ShaderValueType::Float, 1, 2, &value}, error);
+}
+bool Renderer::SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, glm::vec3 value, std::string* error) {
+    return WriteShaderValue(impl_->material_shaders, shader, name, -1, {ShaderValueType::Float, 1, 3, &value}, error);
+}
+bool Renderer::SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, glm::vec4 value, std::string* error) {
+    return WriteShaderValue(impl_->material_shaders, shader, name, -1, {ShaderValueType::Float, 1, 4, &value}, error);
+}
+bool Renderer::SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, int value, std::string* error) {
+    return WriteShaderValue(impl_->material_shaders, shader, name, -1, {ShaderValueType::Int, 1, 1, &value}, error);
+}
+bool Renderer::SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, unsigned int value, std::string* error) {
+    return WriteShaderValue(impl_->material_shaders, shader, name, -1, {ShaderValueType::Uint, 1, 1, &value}, error);
+}
+bool Renderer::SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, const glm::mat4& value, std::string* error) {
+    return WriteShaderValue(impl_->material_shaders, shader, name, -1, {ShaderValueType::Float, 4, 4, &value}, error);
+}
+bool Renderer::SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, int index, glm::vec4 value,
+                                          std::string* error) {
+    return WriteShaderValue(impl_->material_shaders, shader, name, index, {ShaderValueType::Float, 1, 4, &value}, error);
+}
 
 void Material::SetShader(MaterialShaderHandle material_shader) {
     shader = material_shader;
@@ -211,7 +279,7 @@ bool WritePassValue(RenderPassCall& call, const char* name, int index, const Giv
                           (index >= 0 ? ", element " + std::to_string(index) + " given" : ", set it element by element"));
         return false;
     }
-    return CopyValue(*parameter, call.parameters.data(), call.parameters.size(), index, value);
+    return CopyValue(*parameter, call.parameters.data(), call.parameters.size(), index, value, nullptr);
 }
 
 } // namespace

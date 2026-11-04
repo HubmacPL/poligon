@@ -126,7 +126,7 @@ Header: `poligon/world/trample.h`. Test: the trample part of `tests/world/vegeta
 
 ## Impostors
 
-A species level drawn with a material shader that has the impostor path is baked with that shader's `Vertex` and `Surface`, and its impostor is drawn with the shader's `Light` (`VegetationLevel::impostor_material`, `DrawImpostorInstances` with a `Material`; [shaders.md](shaders.md)). Plants made from models pick the first material whose shader has the impostor path.
+A species level drawn with a material shader that has the impostor path is baked with that shader's `Vertex` and `Surface`, and its impostor is drawn with the shader's `Light` (`VegetationLevel::impostor_material`, `DrawImpostorInstances` with a `Material`; [shaders.md](shaders.md)). Plants made from models pick the first material whose shader has the impostor path. A shader with `MATERIAL_HAS_CUSTOM` keeps its custom values on the impostor in a third picture, and a kind's `PlantSettings::shader_parameters` reach its materials ([shaders.md](shaders.md), Values over a game's run, Impostors).
 
 ```cpp
 poligon::Impostor pictures;

@@ -1,8 +1,13 @@
 #include "poligon/world/plants.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <numeric>
 #include <string>
+
+#include "poligon/core/fatal_error.h"
+#include "poligon/render/shader_package.h"
 
 namespace poligon {
 
@@ -22,6 +27,36 @@ std::vector<Material> WindyMaterials(const LoadedModel& model, const PlantSettin
         material.normal_up = std::max(material.normal_up, settings.normal_up);
         material.casts_ambient_occlusion = material.casts_ambient_occlusion && settings.casts_ambient_occlusion;
         material.occlusion_direct = std::max(material.occlusion_direct, settings.occlusion_direct);
+    }
+    // The kind's shader parameters, to every material whose shader has them.
+    for (const PlantShaderParameter& given : settings.shader_parameters) {
+        bool taken = false;
+        for (Material& material : materials) {
+            const ShaderParameter* parameter = material.shader.package != nullptr ? material.shader.package->FindParameter(given.name)
+                                                                                   : nullptr;
+            if (parameter == nullptr) {
+                continue;
+            }
+            std::vector<std::uint32_t> words(given.values.size());
+            for (size_t i = 0; i < given.values.size(); ++i) {
+                if (parameter->type == ShaderValueType::Float) {
+                    std::memcpy(&words[i], &given.values[i], 4);
+                } else if (parameter->type == ShaderValueType::Int) {
+                    const std::int32_t rounded = static_cast<std::int32_t>(std::lround(given.values[i]));
+                    std::memcpy(&words[i], &rounded, 4);
+                } else {
+                    words[i] = static_cast<std::uint32_t>(std::lround(std::max(given.values[i], 0.0f)));
+                }
+            }
+            std::string error;
+            if (!material.SetParameterWords(given.name.c_str(), words.data(), static_cast<int>(words.size()), &error)) {
+                FatalError(("MakePlantKind: shader parameter '" + given.name + "': " + error).c_str());
+            }
+            taken = true;
+        }
+        if (!taken) {
+            FatalError(("MakePlantKind: no material of the model has a shader with the parameter '" + given.name + "'").c_str());
+        }
     }
     return materials;
 }

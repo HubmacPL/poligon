@@ -212,10 +212,10 @@ bool ReadModelData(Reader& reader, Model& model, int version) {
 }
 
 int GetModelFileVersion(const std::uint8_t* bytes, size_t size) {
-    const char* const headers[] = {kModelFileHeader, kModelFileHeaderVersion6, kModelFileHeaderVersion5, kModelFileHeaderVersion4,
-                                   kModelFileHeaderVersion3, kModelFileHeaderVersion2};
-    const int versions[] = {7, 6, 5, 4, 3, 2};
-    for (int i = 0; i < 6; ++i) {
+    const char* const headers[] = {kModelFileHeader, kModelFileHeaderVersion7, kModelFileHeaderVersion6, kModelFileHeaderVersion5,
+                                   kModelFileHeaderVersion4, kModelFileHeaderVersion3, kModelFileHeaderVersion2};
+    const int versions[] = {8, 7, 6, 5, 4, 3, 2};
+    for (int i = 0; i < 7; ++i) {
         const size_t length = std::strlen(headers[i]);
         if (size >= length && std::memcmp(bytes, headers[i], length) == 0) {
             return versions[i];

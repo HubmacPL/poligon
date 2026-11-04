@@ -32,15 +32,17 @@ namespace fs = std::filesystem;
 //    the model file names (kSharedTextureFolder).
 // 8: materials may name a material shader with its parameters and textures; meshes whose
 //    material's shader reads it carry the extra vertex stream; textures may pick channels.
-constexpr int kCookVersion = 8;
+// 9: impostors may carry a third picture, the materials' MaterialCustom.
+constexpr int kCookVersion = 9;
 
-// The first bytes of a cooked model file (.pmodel). Version 7 adds materials' shaders (name,
-// parameters, textures by name) and meshes' extra vertex stream. Older versions are still
-// read: version 6 (no shaders, no extra stream), version 5
+// The first bytes of a cooked model file (.pmodel). Version 8 adds the impostor's third picture
+// (a byte saying whether it is there, then the picture, BC3). Older versions are still read:
+// version 7 (no third picture), version 6 (also no shaders, no extra stream), version 5
 // (its images inside it), version 4 (also no blend: its materials stay as they were cooked,
 // BLEND ones cut out at 0.5), version 3 (also no occlusion_direct: 0) and version 2 (also no
 // uv1, no occlusion image: uv1 = uv).
-inline constexpr const char* kModelFileHeader = "poligon-model 7\n";
+inline constexpr const char* kModelFileHeader = "poligon-model 8\n";
+inline constexpr const char* kModelFileHeaderVersion7 = "poligon-model 7\n";
 inline constexpr const char* kModelFileHeaderVersion6 = "poligon-model 6\n";
 inline constexpr const char* kModelFileHeaderVersion5 = "poligon-model 5\n";
 inline constexpr const char* kModelFileHeaderVersion4 = "poligon-model 4\n";
@@ -57,7 +59,7 @@ constexpr int kModelImageSlots = 5;
 // file and one texture on the graphics card. Asset names may not start with it.
 inline constexpr const char* kSharedTextureFolder = "shared_textures/";
 
-// The version of a model file from its first bytes (2 to 7); 0 when it is not one. All
+// The version of a model file from its first bytes (2 to 8); 0 when it is not one. All
 // headers have the same length.
 int GetModelFileVersion(const std::uint8_t* bytes, size_t size);
 inline size_t GetModelFileHeaderLength() { return std::strlen(kModelFileHeader); }

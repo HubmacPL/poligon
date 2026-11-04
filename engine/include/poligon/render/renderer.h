@@ -487,9 +487,12 @@ enum class BlendMode {
 };
 
 // A material shader's values in a Material: its MaterialParameters and MaterialDrawData as the
-// shader reads them, and its textures by slot.
+// shader reads them, and its textures by slot. `parameters_set` has a bit for every 4 bytes of
+// the parameters the Material set itself (SetParameter, SetParameterWords); the others follow
+// the shader's current values (Renderer::SetMaterialShaderParameter).
 struct MaterialShaderValues {
     std::array<std::uint8_t, kMaterialParameterBytes> parameters{};
+    std::uint64_t parameters_set = 0;
     std::array<TextureHandle, kMaxMaterialTextures> textures{};
     std::array<TextureHandle, kMaxMaterialVertexTextures> vertex_textures{};
     std::array<std::uint8_t, kMaterialDrawDataBytes> draw_data{};
@@ -858,6 +861,10 @@ struct Impostor {
     // ambient occlusion (Material::orm_texture and occlusion_texture, 1 = open), spread past
     // the model's outline like the colors. The color's alpha says where the model is.
     Image normal;
+    // The materials' MaterialCustom (docs/en/shaders.md, Impostors): four values of 0 to 1 per
+    // pixel, as each part's shader packs them, spread past the outline like the colors. Empty
+    // when no part's shader has MATERIAL_HAS_CUSTOM; their Light then gets zeros on impostors.
+    Image custom;
     int frames_per_side = 0;
     // Middle of the model in its own coordinates, and the radius around it that each frame shows.
     glm::vec3 center{0.0f};
@@ -1162,9 +1169,11 @@ public:
     ImpostorHandle CreateImpostor(const Impostor& impostor);
     // The same from compressed pictures (as cooked; color with alpha, normal with alpha).
     // `normal_alpha_is_occlusion` false: pictures from before occlusion was baked, whose
-    // normal alpha is coverage; they are drawn without occlusion.
+    // normal alpha is coverage; they are drawn without occlusion. `custom`: the third picture
+    // (Impostor::custom), or nullptr.
     ImpostorHandle CreateImpostor(const CompressedImage& color, const CompressedImage& normal, int frames_per_side,
-                                  const glm::vec3& center, float radius, bool normal_alpha_is_occlusion = true);
+                                  const glm::vec3& center, float radius, bool normal_alpha_is_occlusion = true,
+                                  const CompressedImage* custom = nullptr);
     // Call outside BeginFrame/EndFrame. The handle must not be used afterwards.
     void DestroyImpostor(ImpostorHandle impostor);
     // Draws an impostor once per transform, like DrawMeshInstances: each copy is a card the
@@ -1197,6 +1206,23 @@ public:
         double create_milliseconds = 0.0;
     };
     MaterialShaderInfo GetMaterialShaderInfo(MaterialShaderHandle shader) const;
+    // Sets a material shader's parameter for every material of that shader that has not set it
+    // itself (Material::SetParameter, a `parameter` line of the asset list,
+    // PlantSettings::shader_parameters): what the shader's kMaterialDefaults gave until now, for a
+    // game's settings that change while it runs (a look file, tuning). Takes effect from the next
+    // EndFrame; may be called at any time. False, and `error` when given, for a name the shader
+    // does not have or a value of the wrong type (as Material::SetParameter).
+    bool SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, float value, std::string* error = nullptr);
+    bool SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, glm::vec2 value, std::string* error = nullptr);
+    bool SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, glm::vec3 value, std::string* error = nullptr);
+    bool SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, glm::vec4 value, std::string* error = nullptr);
+    bool SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, int value, std::string* error = nullptr);
+    bool SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, unsigned int value, std::string* error = nullptr);
+    bool SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, const glm::mat4& value,
+                                    std::string* error = nullptr);
+    // One element of an array parameter.
+    bool SetMaterialShaderParameter(MaterialShaderHandle shader, const char* name, int index, glm::vec4 value,
+                                    std::string* error = nullptr);
 
     // Makes a render pass (docs/en/shaders.md, Level 3) from a render pass package: its
     // pipeline here, never at a first draw; its images when it first runs in a view. Returns an

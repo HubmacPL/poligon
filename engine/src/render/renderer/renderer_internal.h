@@ -569,6 +569,9 @@ struct RenderPassRun {
 // kind of mesh and cull mode (0: back faces culled, 1: none); impostors per scene pass; baking.
 struct MaterialShaderData {
     ShaderPackage package;  // the variants' code is dropped once the pipelines are made
+    // The parameters of materials that did not set them themselves: the package's defaults
+    // until Renderer::SetMaterialShaderParameter changes them.
+    std::array<std::uint8_t, kMaterialParameterBytes> parameters{};
     SDL_GPUGraphicsPipeline* mesh[kMeshPassCount][kMeshKindCount][2] = {};
     SDL_GPUGraphicsPipeline* impostor[kMeshPassCount] = {};
     SDL_GPUGraphicsPipeline* bake[2] = {};
@@ -681,6 +684,7 @@ struct TerrainData {
 struct ImpostorData {
     TextureHandle color;
     TextureHandle normal;
+    TextureHandle custom;  // Impostor::custom, or none (black is bound)
     glm::vec3 center{0.0f};
     float radius = 0.0f;
     int frames_per_side = 0;
@@ -1017,9 +1021,11 @@ struct Renderer::Impl {
     void FillFrameTextures(bool ao_on, SDL_GPUTextureSamplerBinding* bindings) const;
     // A material's values and textures for one draw in `mesh_pass`: its uniform buffers, its
     // textures, and in lit passes the frame's textures (ambient occlusion among them) and the
-    // pass's (`pass_textures`: two, slots 14 and 15, null ones get a dummy).
+    // pass's (`pass_textures`: two, slots 14 and 15, null ones get a dummy); `slot7`, when given,
+    // takes the material's last slot (an impostor's custom picture).
     void BindMaterial(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, MeshPass mesh_pass, const Material& material,
-                      bool ao_on, const DrawUniforms& draw, const SDL_GPUTextureSamplerBinding* pass_textures = nullptr);
+                      bool ao_on, const DrawUniforms& draw, const SDL_GPUTextureSamplerBinding* pass_textures = nullptr,
+                      const SDL_GPUTextureSamplerBinding* slot7 = nullptr);
     // The pipeline states of the passes that draw meshes (made in CreatePipelines; shaders and
     // cull mode filled per material), the vertex inputs of each kind of mesh, and baking.
     SDL_GPUGraphicsPipelineCreateInfo mesh_pass_infos[kMeshPassCount] = {};
@@ -1054,10 +1060,14 @@ struct Renderer::Impl {
     void CheckMaterial(const char* caller, const Material& material, MeshKind kind, const Mesh* mesh) const;
     // Only that the shader and the textures are alive.
     void CheckMaterialValues(const char* caller, const Material& material) const;
+    // A material shader's MaterialParameters for a draw: the shader's current values, with the
+    // ones the material set itself (MaterialShaderValues::parameters_set) over them. Writes
+    // shader.package.parameters.size bytes.
+    void FillShaderParameters(const MaterialShaderData& shader, const MaterialShaderValues* values, std::uint8_t* out) const;
     SDL_GPUColorTargetDescription scene_target_description{};
     SDL_GPUColorTargetDescription motion_target_description{};
     SDL_GPUColorTargetDescription blend_target_description{};
-    SDL_GPUColorTargetDescription bake_target_descriptions[2] = {};
+    SDL_GPUColorTargetDescription bake_target_descriptions[3] = {};
     SDL_GPUGraphicsPipelineCreateInfo bake_pass_info{};
     SDL_GPUShader* impostor_vertex_shader = nullptr;
     // The nine textures of a lit mesh's fragment shader (mesh.frag.hlsl) for `material`.

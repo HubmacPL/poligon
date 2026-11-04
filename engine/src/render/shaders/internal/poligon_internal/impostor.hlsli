@@ -46,11 +46,20 @@ Texture2D<float4> impostor_normal_atlas : register(IMPOSTOR_NORMAL_T, space2);
 [[vk::combinedImageSampler]][[vk::binding(IMPOSTOR_NORMAL_BINDING, 2)]]
 SamplerState impostor_normal_sampler : register(IMPOSTOR_NORMAL_S, space2);
 #endif
+#ifdef IMPOSTOR_CUSTOM
+// The material's MaterialCustom (a third picture, black for an impostor baked without one), at
+// IMPOSTOR_CUSTOM_BINDING/_T/_S.
+[[vk::combinedImageSampler]][[vk::binding(IMPOSTOR_CUSTOM_BINDING, 2)]]
+Texture2D<float4> impostor_custom_atlas : register(IMPOSTOR_CUSTOM_T, space2);
+[[vk::combinedImageSampler]][[vk::binding(IMPOSTOR_CUSTOM_BINDING, 2)]]
+SamplerState impostor_custom_sampler : register(IMPOSTOR_CUSTOM_S, space2);
+#endif
 
 struct ImpostorTexel {
     float4 color;   // rgb: base color (linear), a: coverage
     float3 normal;  // in the model's own coordinates (zero without IMPOSTOR_NORMALS)
     float occlusion;  // ambient occlusion from the normal picture's alpha (1 without IMPOSTOR_NORMALS)
+    float4 custom;    // the material's packed MaterialCustom (zero without IMPOSTOR_CUSTOM)
 };
 
 // Blends one pixel from four neighboring frames. `atlas_uv` holds each frame's position in
@@ -62,6 +71,7 @@ ImpostorTexel SampleImpostor(float2 atlas_uv[4], float2 frame_uv[4], float2 blen
     float3 color = float3(0.0, 0.0, 0.0);
     float3 normal = float3(0.0, 0.0, 0.0);
     float occlusion = 0.0;
+    float4 custom = float4(0.0, 0.0, 0.0, 0.0);
     float coverage = 0.0;
     [unroll] for (int i = 0; i < 4; ++i) {
         bool inside = all(frame_uv[i] >= 0.0) && all(frame_uv[i] <= 1.0);
@@ -76,11 +86,15 @@ ImpostorTexel SampleImpostor(float2 atlas_uv[4], float2 frame_uv[4], float2 blen
 #else
         occlusion += weight;
 #endif
+#ifdef IMPOSTOR_CUSTOM
+        custom += impostor_custom_atlas.Sample(impostor_custom_sampler, atlas_uv[i]) * weight;
+#endif
     }
     ImpostorTexel result;
     result.color = float4(color / max(coverage, 0.0001), coverage);
     result.normal = normal;
     result.occlusion = occlusion / max(coverage, 0.0001);
+    result.custom = custom / max(coverage, 0.0001);
     return result;
 }
 #endif

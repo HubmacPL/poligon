@@ -390,6 +390,7 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
                             "#include \"" + HlslPath(source) + "\"\n"
                             "cbuffer PoligonReflectedParameters : register(b0, space9) { MaterialParameters poligon_reflected_parameters; };\n"
                             "cbuffer PoligonReflectedDrawData : register(b1, space9) { MaterialDrawData poligon_reflected_draw_data; };\n"
+                            "cbuffer PoligonReflectedCustom : register(b2, space9) { MaterialCustom poligon_reflected_custom; };\n"
                             "float4 main() : SV_Target0 { return 0.0; }\n");
     std::vector<std::uint8_t> reflect_code;
     if (!compile(reflect_file, "ps_6_0", true, {"-fspv-preserve-bindings"}, reflect_code)) {
@@ -400,8 +401,10 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
     if (!reflected.Parse(reflect_code, spirv_error)) {
         return Fail(spirv_error);
     }
+    ShaderParameterBlock custom;
     if (!ReflectBlock(reflected, "PoligonReflectedParameters", "MaterialParameters", kMaxParameterBytes, package.parameters) ||
-        !ReflectBlock(reflected, "PoligonReflectedDrawData", "MaterialDrawData", kMaxDrawDataBytes, package.draw_data)) {
+        !ReflectBlock(reflected, "PoligonReflectedDrawData", "MaterialDrawData", kMaxDrawDataBytes, package.draw_data) ||
+        !ReflectBlock(reflected, "PoligonReflectedCustom", "MaterialCustom", 1024, custom)) {
         return false;
     }
     struct FoundTexture {
@@ -476,7 +479,8 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         {"MATERIAL_HAS_AMBIENT", kShaderHasAmbient}, {"MATERIAL_BLEND", kShaderBlend},
         {"MATERIAL_READS_SCENE", kShaderReadsScene}, {"MATERIAL_VERTEX_EXTRA", kShaderVertexExtra},
         {"MATERIAL_OWN_FOG", kShaderOwnFog}, {"MATERIAL_HAS_SURFACE", kShaderHasSurface},
-        {"MATERIAL_BLEND_OPTIONAL", kShaderBlendOptional}, {"MATERIAL_HAS_WATER", kShaderHasWater}};
+        {"MATERIAL_BLEND_OPTIONAL", kShaderBlendOptional}, {"MATERIAL_HAS_WATER", kShaderHasWater},
+        {"MATERIAL_HAS_CUSTOM", kShaderHasCustom}};
     for (const auto& [switch_name, bit] : switches) {
         probe += std::string("#ifdef ") + switch_name + "\n    flags |= " + std::to_string(bit) + "u;\n#endif\n";
     }
@@ -567,6 +571,35 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
     if ((package.flags & kShaderHasWater) != 0 && (package.paths & kShaderPathWater) == 0) {
         return Fail(source.generic_string() + ": MATERIAL_HAS_WATER without MATERIAL_PATH_WATER in MATERIAL_PATHS");
     }
+    // Impostors keep MaterialCustom in a third picture: four values of 0 to 1, read in slot 7.
+    const bool impostor_custom = (package.paths & kShaderPathImpostor) != 0 && (package.flags & kShaderHasCustom) != 0;
+    std::string pack = "float4 PoligonPackCustom(MaterialCustom custom) {\n    float4 packed = float4(0.0, 0.0, 0.0, 0.0);\n";
+    std::string unpack = "MaterialCustom PoligonUnpackCustom(float4 packed) {\n    MaterialCustom custom = (MaterialCustom)0;\n";
+    if (impostor_custom) {
+        if (fragment_slot > kMaxMaterialTextures - 1) {
+            return Fail(source.generic_string() + ": the material declares " + std::to_string(fragment_slot) +
+                        " textures; with MATERIAL_HAS_CUSTOM and MATERIAL_PATH_IMPOSTOR at most " +
+                        std::to_string(kMaxMaterialTextures - 1) + " are allowed (the impostor's custom picture takes slot 7)");
+        }
+        const char* lanes = "xyzw";
+        int lane = 0;
+        for (const ShaderParameter& member : custom.parameters) {
+            if (member.type != ShaderValueType::Float || member.rows != 1 || member.array_count != 0 || lane + member.columns > 4) {
+                return Fail(source.generic_string() + ": with MATERIAL_PATH_IMPOSTOR, MaterialCustom holds at most four floats "
+                                                      "(float to float4 members, 0 to 1), which impostors keep in a third picture; '" +
+                            member.name + "' does not fit");
+            }
+            const std::string target = std::string(lanes + lane, lanes + lane + member.columns);
+            const std::string source_lanes = member.columns == 1 ? "" : "." + std::string(lanes, lanes + member.columns);
+            pack += "    packed." + target + " = custom." + member.name + ";\n";
+            unpack += "    custom." + member.name + " = packed." + target + source_lanes + ";\n";
+            lane += member.columns;
+        }
+    }
+    pack += "    return packed;\n}\n";
+    unpack += "    return custom;\n}\n";
+    const std::string custom_functions =
+        "// Generated: MaterialCustom in the impostor's third picture (docs/en/shaders.md, Impostors).\n" + pack + unpack;
 
     // --- 3: the variants ---
     std::string slots;
@@ -591,6 +624,9 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         text += entry.defines;
         text += slots;
         text += "#include \"" + HlslPath(source) + "\"\n";
+        if (variant_name == "fragment_bake" || variant_name.rfind("fragment_impostor", 0) == 0) {
+            text += custom_functions;
+        }
         text += std::string("#include \"") + entry.entry + "\"\n";
         const fs::path file = work / (variant_name + ".hlsl");
         WriteText(file, text);

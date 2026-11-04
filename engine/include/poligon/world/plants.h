@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <map>
+#include <string>
 #include <vector>
 
 #include "poligon/assets/assets.h"
@@ -26,6 +27,14 @@ enum class PlantCollider {
     None,   // walked through (grass, ferns, shrubs)
     Trunk,  // an upright cylinder where the trunk is; the crown does not block
     Block,  // a box somewhat smaller than the whole thing (rocks, stumps, fallen trunks)
+};
+
+// A material shader's parameter given to a kind of plant (PlantSettings::shader_parameters):
+// its name in MaterialParameters and its components (1 for a float, 3 for a float3, 16 for a
+// float4x4 column by column; an int or uint parameter takes the numbers rounded).
+struct PlantShaderParameter {
+    std::string name;
+    std::vector<float> values;
 };
 
 struct PlantSettings {
@@ -56,6 +65,13 @@ struct PlantSettings {
     // Material::occlusion_direct (1 for leaves whose occlusion map darkens the inside of the
     // crown in sunlight too). Impostors take the largest of the materials'.
     float occlusion_direct = 0.0f;
+    // Parameters of material shaders, given to every material of the model whose shader has
+    // one of that name (docs/en/shaders.md): one model can be a tree and a shrub with values of
+    // its own for each. A material keeps them over Renderer::SetMaterialShaderParameter. The
+    // fields above apply to the standard material only; a shader reads what is given here.
+    // MakePlantKind stops the program for a name no material's shader has, or values that do
+    // not fit it.
+    std::vector<PlantShaderParameter> shader_parameters;
     PlantCollider collider = PlantCollider::None;
     // For PlantCollider::Trunk: the trunk's radius before scaling, meters.
     float trunk_radius = 0.3f;

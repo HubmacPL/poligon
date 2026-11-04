@@ -222,9 +222,7 @@ void Renderer::Impl::DrawTerrainBatch(SDL_GPUCommandBuffer* commands, SDL_GPURen
     const glm::vec4 engine(0.0f, 0.0f, 0.0f, temporal_noise_offset);
     std::memcpy(uniforms, &engine, sizeof(engine));
     const std::uint32_t parameter_size = shader.package.parameters.size;
-    if (shading.shader.id != 0 && shading.shader_values != nullptr) {
-        std::memcpy(uniforms + 16, shading.shader_values->parameters.data(), parameter_size);
-    }
+    FillShaderParameters(shader, shading.shader.id != 0 ? shading.shader_values.get() : nullptr, uniforms + 16);
     SDL_PushGPUVertexUniformData(commands, 2, uniforms, 16 + parameter_size);
     SDL_PushGPUFragmentUniformData(commands, 1, uniforms, 16 + parameter_size);
     const std::uint32_t draw_size = shader.package.draw_data.size;
@@ -341,7 +339,14 @@ void Renderer::Impl::DrawImpostorBatch(SDL_GPUCommandBuffer* commands, SDL_GPURe
     atlases[1].texture = textures[impostor.normal.id - 1];
     atlases[1].sampler = texture_sampler;
     if (IsScenePass(mesh_pass)) {
-        BindMaterial(commands, pass, mesh_pass, batch.material, ao_on, draw, atlases);
+        // The material's custom values: the third picture, or black (made with every impostor).
+        const bool has_custom = (ShaderOf(batch.material).package.flags & kShaderHasCustom) != 0;
+        SDL_GPUTextureSamplerBinding custom{};
+        if (has_custom) {
+            custom.texture = textures[(impostor.custom.id != 0 ? impostor.custom : black_texture).id - 1];
+            custom.sampler = texture_sampler;
+        }
+        BindMaterial(commands, pass, mesh_pass, batch.material, ao_on, draw, atlases, has_custom ? &custom : nullptr);
     } else {
         SDL_PushGPUFragmentUniformData(commands, 2, &draw, sizeof(draw));
         SDL_BindGPUFragmentSamplers(pass, 0, atlases, 1);

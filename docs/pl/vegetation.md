@@ -126,7 +126,7 @@ Nagłówek: `poligon/world/trample.h`. Test: część o wygniataniu w `tests/wor
 
 ## Impostory
 
-Poziom gatunku rysowany shaderem materiału ze ścieżką impostora jest wypiekany `Vertex` i `Surface` tego shadera, a jego impostor rysowany z `Light` shadera (`VegetationLevel::impostor_material`, `DrawImpostorInstances` z `Material`; [shaders.md](shaders.md)). Rośliny z modeli biorą pierwszy materiał, którego shader ma ścieżkę impostora.
+Poziom gatunku rysowany shaderem materiału ze ścieżką impostora jest wypiekany `Vertex` i `Surface` tego shadera, a jego impostor rysowany z `Light` shadera (`VegetationLevel::impostor_material`, `DrawImpostorInstances` z `Material`; [shaders.md](shaders.md)). Rośliny z modeli biorą pierwszy materiał, którego shader ma ścieżkę impostora. Shader z `MATERIAL_HAS_CUSTOM` zachowuje własne wartości na impostorze w trzecim obrazie, a `PlantSettings::shader_parameters` rodzaju trafiają do jego materiałów ([shaders.md](shaders.md), Wartości w czasie gry, Impostory).
 
 ```cpp
 poligon::Impostor pictures;

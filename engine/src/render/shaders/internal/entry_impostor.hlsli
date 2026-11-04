@@ -2,8 +2,10 @@
 // the depth pass, POLIGON_VARIANT_FRAGMENT_IMPOSTOR_AFTER_DEPTH): blends four baked frames and
 // lights the result with the material's Light and Ambient, so a distant forest follows the sun,
 // the sky and the fog as the near one does. The vertex shader is the engine's
-// (vegetation/impostor.vert.hlsl). The baked pictures take the pass's slots 14 and 15; the
-// material's own textures stay bound, its Surface is not called. Private to the engine.
+// (vegetation/impostor.vert.hlsl). The baked pictures take the pass's slots 14 and 15, and with
+// MATERIAL_HAS_CUSTOM the third one, the material's MaterialCustom, slot 7 (such a material has
+// seven textures of its own); the material's own textures stay bound, its Surface is not called.
+// Private to the engine.
 #include "poligon_internal/fragment_common.hlsli"
 #define IMPOSTOR_FRAGMENT
 #define IMPOSTOR_NORMALS
@@ -13,6 +15,12 @@
 #define IMPOSTOR_NORMAL_BINDING 15
 #define IMPOSTOR_NORMAL_T t15
 #define IMPOSTOR_NORMAL_S s15
+#ifdef MATERIAL_HAS_CUSTOM
+#define IMPOSTOR_CUSTOM
+#define IMPOSTOR_CUSTOM_BINDING 7
+#define IMPOSTOR_CUSTOM_T t7
+#define IMPOSTOR_CUSTOM_S s7
+#endif
 #include "poligon_internal/impostor.hlsli"
 
 // The impostor's own values (draw_engine): x the alpha cutoff, y the roughness, z the frame's
@@ -59,6 +67,7 @@ float4 main(ImpostorInterpolants input) : SV_Target0 {
     surface.geometric_normal = normal;
     surface.translucent = true;
     surface.emission = float3(0.0, 0.0, 0.0);
-    surface.custom = (MaterialCustom)0;
+    surface.normal_variance = 0.0;
+    surface.custom = PoligonUnpackCustom(texel.custom);
     return float4(ShadeMaterialSurface(surface, input.world_position, input.clip_position.xy), 1.0);
 }

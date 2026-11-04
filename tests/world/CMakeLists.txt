@@ -25,6 +25,9 @@ poligon_add_render_test(height_map_land_test ${CMAKE_BINARY_DIR}/test_output)
 poligon_add_render_test(material_paths_test ${CMAKE_BINARY_DIR}/bin/shaders/test_material_world.pshader)
 poligon_add_material_shader(material_paths_test NAME test_material_world
                             SOURCE ${PROJECT_SOURCE_DIR}/tests/render/shaders/test_material.material.hlsl)
+# A material shader's values over a game's run: the shader's own, a kind of plant's, an impostor's third picture.
+poligon_add_render_test(material_values_test ${CMAKE_BINARY_DIR}/bin/shaders/test_shade.pshader ${CMAKE_BINARY_DIR}/test_output)
+poligon_add_material_shader(material_values_test NAME test_shade SOURCE shaders/test_shade.material.hlsl)
 # A game's material shaders on the terrain and water paths (docs/en/shaders.md).
 poligon_add_render_test(material_terrain_water_test ${CMAKE_BINARY_DIR}/bin/shaders)
 poligon_add_material_shader(material_terrain_water_test NAME test_ground SOURCE shaders/test_ground.material.hlsl)

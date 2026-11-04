@@ -2,7 +2,7 @@
 
 How a game writes its own shaders without repeating the engine's shadows, wind, fog and passes, in three levels: (1) **material shaders**, functions in plain HLSL that the engine builds into every pass and draw path; (2) the engine's **public HLSL library**; (3) **custom render passes** at fixed points of the frame. The engine's standard material and impostors use the same mechanism as a game's.
 
-State (2026-11-03): **built**, terrain and water paths included, except the material's custom values on impostors (see What is not done). The author accepted the eight decisions at the end on 2026-11-03. The game's needs that shaped it are gap 31 of the theHunter Classic port (its `docs/ENGINE_GAPS.md`); nothing of that game's names or formats is in the engine. Examples: `examples/render/material_shader` (leaves lit through from behind), `examples/render/custom_pass` (a pulse of light from the scene's depth), `examples/world/ground_shader` (wet ground and muddy water).
+State (2026-11-04): **built**, terrain and water paths, impostors' custom values and values over a game's run (gap 32 of the port) included. The author accepted the eight decisions at the end on 2026-11-03. The game's needs that shaped it are gap 31 of the theHunter Classic port (its `docs/ENGINE_GAPS.md`); nothing of that game's names or formats is in the engine. Examples: `examples/render/material_shader` (leaves lit through from behind), `examples/render/custom_pass` (a pulse of light from the scene's depth), `examples/world/ground_shader` (wet ground and muddy water).
 
 ## Terms
 
@@ -163,6 +163,28 @@ float3 Water(MaterialSurface surface, WaterInput water) {
 - **Draw data**: `MaterialDrawData` (at most 512 bytes), values per draw rather than per material: `Material::SetDrawData` on the material passed to the draw. The depth pass gets the previous frame's draw data for a draw with an `object_id` (motion vectors); other draws use this frame's for both.
 - **Extra vertex stream** (`MATERIAL_VERTEX_EXTRA`): `MeshVertexExtra`, 64 bytes a vertex (`color`, `tangent` with the sign in w, `data0`, `data1`), a second vertex buffer given to `CreateMesh` and `CreateSkinnedMesh`. Models get it from glTF `COLOR_0`, tangents, `TEXCOORD_2` and `TEXCOORD_3`; the cooker keeps it only for meshes whose material's shader reads it. A mesh without the stream drawn with such a material is refused with a message.
 
+### Values over a game's run
+
+```cpp
+// Every material of the shader that did not set "occlusion_direct" itself, from the next EndFrame.
+renderer.SetMaterialShaderParameter(foliage, "occlusion_direct", look.occlusion_direct);
+
+// A kind of plant gives its materials values of its own (a model used as a tree and as a shrub).
+poligon::PlantSettings shrub;
+shrub.shader_parameters = {{"normal_up", {0.5f}}, {"translucency", {1.4f}}};
+```
+
+- A material holds the shader's defaults until it sets a parameter itself (`Material::SetParameter`, a `parameter` line of the asset list, `PlantSettings::shader_parameters`); `MaterialShaderValues::parameters_set` keeps a bit for every 4 bytes it set. The rest follow the shader's current values: `kMaterialDefaults` until `Renderer::SetMaterialShaderParameter(shader, name, value)` changes them, at any time, for every draw from the next `EndFrame` (terrain and water included). So a game's look file changes all leaves at once, and a value given per plant or per asset wins over it.
+- `PlantSettings::shader_parameters` (name and components; an `int` or `uint` takes the numbers rounded) reaches every material of the kind whose shader has that name, and its impostor level; `MakePlantKind` stops the program for a name no material's shader has or values that do not fit. `PlantSettings::normal_up` and `occlusion_direct` apply to the standard material only.
+- The cooked model keeps only the parameters the asset list names, so a model needs no recooking for a new value of the shader.
+
+### Impostors
+
+- A material with `MATERIAL_PATH_IMPOSTOR` and `MATERIAL_HAS_CUSTOM` keeps its `MaterialCustom` on impostors: the bake writes it into a third picture (`Impostor::custom`, RGBA8; BC3 when cooked) and the impostor gives it back to `Light`, blended between frames like the colors. So `MaterialCustom` then holds at most four floats (`float` to `float4` members), stored as 0 to 1; the tool packs and unpacks them (`PoligonPackCustom`, `PoligonUnpackCustom`, generated) and stops the build for anything else. The picture is read in the material's slot 7, so such a material has seven textures of its own.
+- An impostor baked without the third picture (an older file, or a standard material) gives zeros, as before. The impostor file (`poligon/render/impostor.h`, version 3) keeps it as `NAME_custom.png`; `.pmodel` format 8 (cook version 9) keeps it after the other two pictures.
+- Memory: a third picture as large as the others, only for impostors of materials with custom values (in a cooked model one more BC3 picture: +50 % for such an impostor).
+- Pictures of every test and of `forest_scene` (medium and ultra, both backends) are unchanged by these; medium, timed in turns against the build before them, 8.5 to 8.6, 8.5 to 8.6, 6.3 to 6.4, 8.8 ms against 8.6 to 8.7, 8.5 to 8.6, 6.3 to 6.4, 8.7 to 8.8.
+
 ### Variants and pipelines
 
 | Draw path | Vertex variants | Fragment variants (opaque) | Fragment variants (blended) |
@@ -289,7 +311,7 @@ material_texture crown_occlusion file veg/aspen_crown.png
 - A `shader` asset is cooked as is (`NAME.pshader`); `AssetLibrary::LoadMaterialShader` loads it once and makes its pipelines; models whose materials name a shader load it before they are uploaded.
 - A `material` block: `material_shader NAME`, `parameter NAME VALUES` (checked against the package: an unknown name, a wrong count or a value of the wrong type is an error naming the line), `material_texture NAME from SLOT` (`base_color`, `normal`, `orm`, `emissive`, `occlusion`: the material's own image in the model file) or `file PATH`, with `channels`, `format`, `color`. Shader textures named like the material's own images get those images without a line.
 - **Channels** (texture assets and material textures): `channels` picks for the output a source channel per position (`r g b a`, `0`, `1`; one letter makes a one-channel texture); `format` `bc1`, `bc3`, `bc4`, `bc5`, `rgba8` (by default from the channels: one BC4, two BC5); `color 0|1`. So a normal map's alpha, lost in BC5, becomes `material_texture thickness from normal channels a`. Each result is cooked and shared like any other texture.
-- `.pmodel` format 7 (cook version 8): materials keep their shader's name, parameters and textures; meshes their extra stream when it is read.
+- `.pmodel` format 7 (cook version 8): materials keep their shader's name, parameters and textures; meshes their extra stream when it is read. Format 8 (cook version 9) adds the impostor's third picture.
 - BC7 would need a new library (stb_dxt has no BC7); not planned.
 
 ## Build
@@ -319,7 +341,6 @@ The terrain (`terrain.material.hlsl`) and the water (`water.material.hlsl`) are 
 
 ## What is not done
 
-- **The material's custom values on impostors** (decision 6): `Light` runs on impostors with `custom` zeroed; a third baked picture for `MaterialCustom` is not made.
 - **Previous draw data** only for draws with an `object_id`.
 - **Two renderers at once** in one process are not supported (closing one shuts SDL's video down; tests make them one after another).
 
@@ -330,6 +351,8 @@ The terrain (`terrain.material.hlsl`) and the water (`water.material.hlsl`) are 
 | material textures | 8, or 7 with `MATERIAL_READS_SCENE` | 16 SDL slots minus the frame's and the pass's |
 | material textures on the terrain path | 5 | the terrain's take three of the material's slots |
 | material textures on the water path | 6 | the water's take two of the material's slots |
+| material textures with `MATERIAL_HAS_CUSTOM` and the impostor path | 7 | the impostor's custom picture takes slot 7 |
+| `MaterialCustom` on the impostor path | 4 floats, 0 to 1 | one RGBA8 picture |
 | material vertex textures | 4 | the trample map takes the fifth slot |
 | parameters | 256 bytes | one row of the material's uniform buffer per draw stays small |
 | draw data | 512 bytes | 10 cylinders and a patch are 192 |
@@ -341,7 +364,7 @@ The terrain (`terrain.material.hlsl`) and the water (`water.material.hlsl`) are 
 
 ## Tests and examples
 
-On both backends, with the debug layer: `material_shader_test` (parameters and textures by name, draw data, `Surface` emission, `Light` replacing the default, `Vertex` in the picture, shadows and motion vectors, the mesh, instanced, skinned and impostor paths with an impostor baked by the shader, blending, the extra stream, wrong names and types), `material_paths_test` (`Vegetation` levels, a shader-baked impostor, `GroundCover`), `material_assets_test` (the asset list, a normal map's alpha as BC4, the extra stream from `COLOR_0`, mistakes with their line), `render_pass_test` (a pass at each of the seven points, reading the scene while writing it, a target with history and its reset on a camera cut, a compute pass whose target another pass shows through `GetRenderPassTexture`, a mesh pass writing depth hidden by the scene in front, a pass in a render target's view, a pass under TAA, mistakes in the description), `material_terrain_water_test` (a ground shader tinting the terrain by a parameter, darkening it by a texture of its own laid over the height map and lifting it by `Vertex` over a box, with and without MSAA, and on the mesh path; a water shader whose `Water` calling `DefaultWater` looks as the engine's water, whose `Water` replaces the light and whose `alpha` lets the floor show), the `shader_tool_reports_*` tests (`shader_tool_reports_terrain_textures`: six textures on the terrain path), and the examples `material_shader`, `custom_pass` and `ground_shader`. `tools\package_dev.ps1` builds `example_game` from poligon-dev with one material shader and one render pass in every configuration.
+On both backends, with the debug layer: `material_values_test` (the shader's own values reach the materials that did not set them and only those, wrong names and types refused; a kind of plant's parameters, an `int` rounded, winning over the shader's; the custom value baked into a third picture, kept by the impostor file, and the impostor lit by `Light` as the mesh is), `material_shader_test` (parameters and textures by name, draw data, `Surface` emission, `Light` replacing the default, `Vertex` in the picture, shadows and motion vectors, the mesh, instanced, skinned and impostor paths with an impostor baked by the shader, blending, the extra stream, wrong names and types), `material_paths_test` (`Vegetation` levels, a shader-baked impostor, `GroundCover`), `material_assets_test` (the asset list, a normal map's alpha as BC4, the extra stream from `COLOR_0`, mistakes with their line), `render_pass_test` (a pass at each of the seven points, reading the scene while writing it, a target with history and its reset on a camera cut, a compute pass whose target another pass shows through `GetRenderPassTexture`, a mesh pass writing depth hidden by the scene in front, a pass in a render target's view, a pass under TAA, mistakes in the description), `material_terrain_water_test` (a ground shader tinting the terrain by a parameter, darkening it by a texture of its own laid over the height map and lifting it by `Vertex` over a box, with and without MSAA, and on the mesh path; a water shader whose `Water` calling `DefaultWater` looks as the engine's water, whose `Water` replaces the light and whose `alpha` lets the floor show), the `shader_tool_reports_*` tests (`shader_tool_reports_terrain_textures`: six textures on the terrain path), and the examples `material_shader`, `custom_pass` and `ground_shader`. `tools\package_dev.ps1` builds `example_game` from poligon-dev with one material shader and one render pass in every configuration.
 
 ## Decisions
 
@@ -352,6 +375,6 @@ Accepted by the author on 2026-11-03; each is marked in the text above.
 3. Our own build tool on DXC's reflection; SDL_shadercross is not used (its reflection gives counts only, no names or offsets; it would add a library and give less than DXC already gives).
 4. 8 material textures; ambient occlusion as a storage texture. (Not possible in SDL GPU, see Bindings: 7 textures for `MATERIAL_READS_SCENE`.)
 5. Terrain and water on the same mechanism (draw paths `terrain` and `water`). (Done on 2026-11-03: Terrain path, Water path.)
-6. The material's `Light` on impostors, with up to four custom values in a third picture. (`Light` yes; the third picture not yet.)
+6. The material's `Light` on impostors, with up to four custom values in a third picture. (Done on 2026-11-04: Impostors.)
 7. An extra vertex stream of fixed layout (64 bytes) instead of attributes the material defines freely.
 8. DXC with `dxil.dll` in `poligon-dev`, after reading its license. Read on 2026-11-03 (`LICENSE-MS.txt` of the DXC release vcpkg uses): the release's binaries are under Microsoft's DirectX Shader Compiler license, which lets one distribute only the code a "distributables file list in the software" names (the release has no such list) and only inside an application that adds significant function, binding everyone who receives it to terms protecting Microsoft and indemnifying Microsoft. Not on the license list of rule 2 and not clearly allowed. That license covers only `dxil.dll`, the signing library: `dxcompiler.dll` is under LLVM's license (NCSA). Since DXC 1.8.2505 the compiler signs with the open validator hash and never looks for `dxil.dll` (DXC's release notes; Godot 4.3 dropped `dxil.dll` the same way); checked on vcpkg's DXC of 2026-05-27, whose output with and without `dxil.dll` is identical to the byte. Decided by the author on 2026-11-03: **poligon-dev carries `dxcompiler.dll` and not `dxil.dll`**. A released game carries neither, its shaders being built with it.

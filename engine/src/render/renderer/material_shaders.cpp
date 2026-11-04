@@ -38,6 +38,8 @@ SDL_GPUShader* Renderer::Impl::CreateShaderFromVariant(const ShaderVariant& vari
 void Renderer::Impl::CreateMaterialPipelines(const ShaderPackage& package, MaterialShaderData& data) {
     data.package = package;
     data.alive = true;
+    std::memcpy(data.parameters.data(), package.parameters.defaults.data(),
+                std::min(package.parameters.defaults.size(), data.parameters.size()));
     std::vector<SDL_GPUShader*> made;
     const auto shader = [&](const char* name) -> SDL_GPUShader* {
         const ShaderVariant* variant = package.FindVariant(name);
@@ -251,13 +253,22 @@ Uint32 Renderer::Impl::FillMaterialUniforms(const Material& material, float nois
     }
     const glm::vec4 engine(alpha_cutoff, 0.0f, 0.0f, noise_offset);
     std::memcpy(out, &engine, sizeof(engine));
-    const std::uint32_t size = ShaderOf(material).package.parameters.size;
-    if (material.shader_values != nullptr) {
-        std::memcpy(out + 16, material.shader_values->parameters.data(), size);
-    } else {
-        std::memset(out + 16, 0, size);
+    const MaterialShaderData& shader = ShaderOf(material);
+    FillShaderParameters(shader, material.shader_values.get(), out + 16);
+    return 16 + shader.package.parameters.size;
+}
+
+void Renderer::Impl::FillShaderParameters(const MaterialShaderData& shader, const MaterialShaderValues* values, std::uint8_t* out) const {
+    const std::uint32_t size = shader.package.parameters.size;
+    std::memcpy(out, shader.parameters.data(), size);
+    if (values == nullptr || values->parameters_set == 0) {
+        return;
     }
-    return 16 + size;
+    for (std::uint32_t word = 0; word < size / 4; ++word) {
+        if ((values->parameters_set >> word) & 1u) {
+            std::memcpy(out + word * 4, values->parameters.data() + word * 4, 4);
+        }
+    }
 }
 
 DrawUniforms Renderer::Impl::MakeDrawUniforms(const Material& material) const {
@@ -321,7 +332,8 @@ void Renderer::Impl::CheckMaterialValues(const char* caller, const Material& mat
 }
 
 void Renderer::Impl::BindMaterial(SDL_GPUCommandBuffer* commands, SDL_GPURenderPass* pass, MeshPass mesh_pass, const Material& material,
-                                  bool ao_on, const DrawUniforms& draw, const SDL_GPUTextureSamplerBinding* pass_textures) {
+                                  bool ao_on, const DrawUniforms& draw, const SDL_GPUTextureSamplerBinding* pass_textures,
+                                  const SDL_GPUTextureSamplerBinding* slot7) {
     const MaterialShaderData& shader = ShaderOf(material);
     std::uint8_t uniforms[16 + kMaterialParameterBytes] = {};
     const Uint32 uniform_size = FillMaterialUniforms(material, temporal_noise_offset, uniforms);
@@ -364,6 +376,9 @@ void Renderer::Impl::BindMaterial(SDL_GPUCommandBuffer* commands, SDL_GPURenderP
         // into the water's copy, which nothing reads after the water pass.
         bindings[kMaterialTextureSlots - 1].texture = water_scene_copy;
         bindings[kMaterialTextureSlots - 1].sampler = linear_clamp_sampler;
+    }
+    if (slot7 != nullptr) {
+        bindings[kMaterialTextureSlots - 1] = *slot7;
     }
     SDL_BindGPUFragmentSamplers(pass, 0, bindings, kLitTextureSlots);
 }

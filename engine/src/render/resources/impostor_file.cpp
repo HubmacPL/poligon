@@ -26,11 +26,14 @@ bool SaveImpostor(const char* path, const Impostor& impostor) {
         return false;
     }
     file.precision(9);
-    file << "poligon-impostor 2\nframes_per_side " << impostor.frames_per_side << "\ncenter " << impostor.center.x << ' '
-         << impostor.center.y << ' ' << impostor.center.z << "\nradius " << impostor.radius << '\n';
+    const bool has_custom = impostor.custom.width != 0;
+    file << "poligon-impostor 3\nframes_per_side " << impostor.frames_per_side << "\ncenter " << impostor.center.x << ' '
+         << impostor.center.y << ' ' << impostor.center.z << "\nradius " << impostor.radius << "\ncustom " << (has_custom ? 1 : 0)
+         << '\n';
     file.close();
     return !file.fail() && SaveImageToPng(PicturePath(path, "_color.png").c_str(), impostor.color) &&
-           SaveImageToPng(PicturePath(path, "_normal.png").c_str(), impostor.normal);
+           SaveImageToPng(PicturePath(path, "_normal.png").c_str(), impostor.normal) &&
+           (!has_custom || SaveImageToPng(PicturePath(path, "_custom.png").c_str(), impostor.custom));
 }
 
 bool LoadImpostor(const char* path, Impostor& impostor, std::string& error) {
@@ -42,14 +45,19 @@ bool LoadImpostor(const char* path, Impostor& impostor, std::string& error) {
     std::string word;
     int version = 0;
     Impostor loaded;
-    if (!(file >> word >> version) || word != "poligon-impostor" || version < 1 || version > 2) {
-        error = std::string(path) + " is not a version 1 or 2 impostor file";
+    if (!(file >> word >> version) || word != "poligon-impostor" || version < 1 || version > 3) {
+        error = std::string(path) + " is not a version 1, 2 or 3 impostor file";
         return false;
     }
     if (!(file >> word >> loaded.frames_per_side) || word != "frames_per_side" ||
         !(file >> word >> loaded.center.x >> loaded.center.y >> loaded.center.z) || word != "center" ||
         !(file >> word >> loaded.radius) || word != "radius") {
         error = std::string(path) + ": expected the lines frames_per_side, center and radius";
+        return false;
+    }
+    int has_custom = 0;
+    if (version >= 3 && (!(file >> word >> has_custom) || word != "custom")) {
+        error = std::string(path) + ": expected the line custom";
         return false;
     }
     if (loaded.frames_per_side < 2 || loaded.radius <= 0.0f) {
@@ -60,9 +68,13 @@ bool LoadImpostor(const char* path, Impostor& impostor, std::string& error) {
         !LoadImageFromFile(PicturePath(path, "_normal.png").c_str(), loaded.normal, error)) {
         return false;
     }
+    if (has_custom != 0 && !LoadImageFromFile(PicturePath(path, "_custom.png").c_str(), loaded.custom, error)) {
+        return false;
+    }
     if (loaded.color.width != loaded.normal.width || loaded.color.height != loaded.normal.height ||
-        loaded.color.width != loaded.color.height) {
-        error = std::string(path) + ": the color and normal pictures must be square and of the same size";
+        loaded.color.width != loaded.color.height ||
+        (has_custom != 0 && (loaded.custom.width != loaded.color.width || loaded.custom.height != loaded.color.height))) {
+        error = std::string(path) + ": the color, normal and custom pictures must be square and of the same size";
         return false;
     }
     if (version == 1) {
