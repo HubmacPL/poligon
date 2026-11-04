@@ -138,6 +138,15 @@ RenderModel UploadModel(Renderer& renderer, const Model& model);
 // Frees the model's meshes and textures on the graphics card and empties `model`.
 void DestroyRenderModel(Renderer& renderer, RenderModel& model);
 
+// Bakes an impostor of a model on the graphics card (Renderer::BakeImpostor) with its
+// materials as `render` has them, so a cooked model's material shaders, parameters and
+// textures bake as they draw. Skinned meshes are left out. The model's lowest point is moved
+// to height 0 and, unless `keep_origin`, the middle of its foot to the origin sideways (a
+// generated tree keeps its trunk at the origin: keep_origin). Outside BeginFrame/EndFrame.
+// False and `error` when the model has no mesh that stands still.
+bool BakeModelImpostor(Renderer& renderer, const Model& model, const RenderModel& render, int frames_per_side, int frame_size,
+                       bool keep_origin, Impostor& impostor, std::string& error);
+
 // Draws every instance of the model. `transform` places the whole model in the world.
 // A skinned model is drawn in its rest pose. `object_id` as in Renderer::DrawMesh: nonzero
 // for a model that moves, so that temporal anti-aliasing follows it.

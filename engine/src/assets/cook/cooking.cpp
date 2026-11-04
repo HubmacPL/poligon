@@ -367,6 +367,72 @@ bool ApplyMaterialSettings(const AssetEntry& entry, const MaterialSettings& sett
     return true;
 }
 
+// An impostor at the end of a model file: its two images compressed with their alpha (BC3), and
+// the third when it has one.
+void WriteImpostor(Writer& writer, const Impostor& impostor) {
+    writer.Raw(static_cast<std::uint8_t>(1));
+    writer.Raw(static_cast<std::int32_t>(impostor.frames_per_side));
+    writer.Raw(impostor.center);
+    writer.Raw(impostor.radius);
+    WriteImage(writer, CompressModelImage(impostor.color, TextureFormat::Bc3, true, 0.5f, 0));
+    WriteImage(writer, CompressModelImage(impostor.normal, TextureFormat::Bc3, false, 0.0f, 0));
+    writer.Raw(static_cast<std::uint8_t>(impostor.custom.width != 0 ? 1 : 0));
+    if (impostor.custom.width != 0) {
+        WriteImage(writer, CompressModelImage(impostor.custom, TextureFormat::Bc3, false, 0.0f, 0));
+    }
+}
+
+// Bakes the impostors of models cooked now with "impostor bake": each model as AssetLibrary
+// loads it from the cooked folder, on one headless renderer; the model file, written without an
+// impostor, gets it in place of its last byte. A model that fails is deleted, so the next cook
+// makes it again. The library is closed before returning: the renderer may be the caller's.
+void BakeCookedImpostors(const std::vector<const AssetEntry*>& entries, const char* cooked_folder, Renderer& renderer,
+                         CookReport& report) {
+    AssetLibrary library;
+    std::string error;
+    if (!library.Open(cooked_folder, error)) {
+        report.errors.push_back("baking impostors: " + error);
+        return;
+    }
+    for (const AssetEntry* entry : entries) {
+        const fs::path path = fs::path(cooked_folder) / CookedFileName(*entry);
+        const auto fail = [&](const std::string& message) {
+            report.errors.push_back(entry->name + ": baking its impostor: " + message);
+            std::error_code ignored;
+            fs::remove(path, ignored);
+        };
+        const LoadedModel* loaded = library.LoadModel(renderer, entry->name, error);
+        if (loaded == nullptr) {
+            fail(error);
+            continue;
+        }
+        Impostor impostor;
+        const bool baked = BakeModelImpostor(renderer, loaded->model, loaded->render, entry->impostor_frames, entry->impostor_size,
+                                             entry->impostor_keep_origin, impostor, error);
+        library.UnloadModel(renderer, entry->name);
+        if (!baked) {
+            fail(error);
+            continue;
+        }
+        std::vector<std::uint8_t> bytes;
+        if (!ReadFileBytes(path, bytes) || bytes.empty() || bytes.back() != 0) {
+            fail("cannot read back " + path.string());
+            continue;
+        }
+        Writer writer;
+        writer.data.assign(bytes.begin(), bytes.end() - 1);
+        WriteImpostor(writer, impostor);
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(writer.data.data()), static_cast<std::streamsize>(writer.data.size()));
+        if (!file) {
+            file.close();
+            fail("cannot write " + path.string());
+            continue;
+        }
+        ++report.impostors_baked;
+    }
+}
+
 bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& source_folder, const fs::path& output,
                std::vector<std::string>& blended, TextureCooking& textures, std::string& error) {
     Model model;
@@ -496,22 +562,15 @@ bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& s
         }
         WriteModelData(writer, simpler);
     }
-    // The impostor's two images, compressed with their alpha (BC3), and the third when it has one.
-    writer.Raw(static_cast<std::uint8_t>(entry.impostor.empty() ? 0 : 1));
+    // The impostor from its file; none yet when the cooker bakes it (BakeCookedImpostors).
     if (!entry.impostor.empty()) {
         Impostor impostor;
         if (!LoadImpostor((source_folder / entry.impostor).string().c_str(), impostor, error)) {
             return false;
         }
-        writer.Raw(static_cast<std::int32_t>(impostor.frames_per_side));
-        writer.Raw(impostor.center);
-        writer.Raw(impostor.radius);
-        WriteImage(writer, CompressModelImage(impostor.color, TextureFormat::Bc3, true, 0.5f, 0));
-        WriteImage(writer, CompressModelImage(impostor.normal, TextureFormat::Bc3, false, 0.0f, 0));
-        writer.Raw(static_cast<std::uint8_t>(impostor.custom.width != 0 ? 1 : 0));
-        if (impostor.custom.width != 0) {
-            WriteImage(writer, CompressModelImage(impostor.custom, TextureFormat::Bc3, false, 0.0f, 0));
-        }
+        WriteImpostor(writer, impostor);
+    } else {
+        writer.Raw(static_cast<std::uint8_t>(0));
     }
     std::error_code ignored;
     fs::create_directories(output.parent_path(), ignored);
@@ -778,7 +837,20 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
         } else if (key == "lod" && !is_texture) {
             entry.lods.push_back(value);
         } else if (key == "impostor" && !is_texture) {
-            entry.impostor = value;
+            if (value == "bake") {
+                entry.bake_impostor = true;
+            } else {
+                entry.impostor = value;
+            }
+        } else if ((key == "impostor_frames" || key == "impostor_size") && !is_texture) {
+            const long number = std::strtol(value.c_str(), &end, 10);
+            if (*end != '\0' || number < (key == "impostor_frames" ? 2 : 8) || number > (key == "impostor_frames" ? 32 : 4096)) {
+                return fail(key == "impostor_frames" ? "\"impostor_frames\" needs a whole number from 2 to 32"
+                                                     : "\"impostor_size\" needs a whole number from 8 to 4096");
+            }
+            (key == "impostor_frames" ? entry.impostor_frames : entry.impostor_size) = static_cast<int>(number);
+        } else if (key == "impostor_keep_origin" && !is_texture && (value == "0" || value == "1")) {
+            entry.impostor_keep_origin = value == "1";
         } else if (key == "occlusion_direct" && !is_texture) {
             entry.occlusion_direct = std::strtof(value.c_str(), &end);
             if (*end != '\0' || entry.occlusion_direct < 0.0f || entry.occlusion_direct > 1.0f) {
@@ -795,6 +867,10 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
     for (const AssetEntry& entry : parsed.entries) {
         if (entry.source.empty()) {
             error = "line " + std::to_string(entry.line) + ": \"" + entry.name + "\" has no source";
+            return false;
+        }
+        if (entry.impostor_frames * entry.impostor_size > 8192) {
+            error = "line " + std::to_string(entry.line) + ": \"" + entry.name + "\": impostor_frames times impostor_size is above 8192";
             return false;
         }
         for (const MaterialSettings& settings : entry.materials) {
@@ -826,7 +902,8 @@ bool LoadAssetList(const char* path, AssetList& list, std::string& error) {
     return true;
 }
 
-CookReport CookAssets(const AssetList& list, const char* list_path, const char* source_folder, const char* cooked_folder) {
+CookReport CookAssets(const AssetList& list, const char* list_path, const char* source_folder, const char* cooked_folder,
+                      Renderer* renderer) {
     CookReport report;
     std::error_code ec;
     const fs::file_time_type list_time = list_path != nullptr ? fs::last_write_time(list_path, ec) : fs::file_time_type::min();
@@ -839,6 +916,7 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
     const bool same_cooker = stamped == std::to_string(kCookVersion);
     TextureCooking textures;
     textures.cooked_folder = cooked_folder;
+    std::vector<const AssetEntry*> impostors_to_bake;
     const auto cooked_time_is_newer = [](const fs::path& cooked, const fs::path& source) {
         std::error_code time_error;
         return fs::exists(source, time_error) && fs::last_write_time(cooked, time_error) > fs::last_write_time(source, time_error);
@@ -888,6 +966,9 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
                                                           : CookModel(list, entry, source_folder, output, report.blended_materials, textures, error);
         if (ok) {
             ++report.cooked;
+            if (entry.kind == AssetKind::Model && entry.bake_impostor) {
+                impostors_to_bake.push_back(&entry);
+            }
         } else {
             report.errors.push_back(entry.name + ": " + error);
         }
@@ -957,6 +1038,20 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
         }
     }
     fs::rename(index_part, index_path, ec);
+    // With every file of the cooked folder in place, the impostors the cooker bakes.
+    if (!impostors_to_bake.empty()) {
+        if (renderer != nullptr) {
+            BakeCookedImpostors(impostors_to_bake, cooked_folder, *renderer, report);
+        } else {
+            RendererConfig config;
+            config.headless = true;
+            config.width = 64;
+            config.height = 64;
+            config.msaa_samples = 1;
+            Renderer own(config);
+            BakeCookedImpostors(impostors_to_bake, cooked_folder, own, report);
+        }
+    }
     fs::create_directories(cooked_folder, ec);
     std::ofstream(stamp) << kCookVersion << "\n";
     return report;

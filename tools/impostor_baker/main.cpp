@@ -1,5 +1,8 @@
 // Bakes an impostor of a model: pictures from many directions over the half sphere above
-// it, for drawing it far away as one card (see Impostor in poligon/render/renderer.h).
+// it, for drawing it far away as one card (see Impostor in poligon/render/renderer.h). It bakes
+// with the materials of the model file alone; a model whose materials have material shaders in
+// the asset list is baked by the asset cooker instead ("impostor bake", poligon/assets/cooking.h),
+// which bakes it with them.
 //
 // Usage: impostor_baker MODEL OUT.impostor [--frames N] [--size PIXELS] [--keep-origin]
 //
@@ -59,19 +62,6 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // The foot of the model at the origin, as forest_scene places it.
-    glm::vec3 low(1.0e30f);
-    glm::vec3 high(-1.0e30f);
-    for (const poligon::ModelInstance& instance : model.instances) {
-        for (const poligon::MeshVertex& vertex : model.meshes[static_cast<size_t>(instance.mesh_index)].vertices) {
-            const glm::vec3 position = glm::vec3(instance.transform * glm::vec4(vertex.position, 1.0f));
-            low = glm::min(low, position);
-            high = glm::max(high, position);
-        }
-    }
-    const glm::mat4 to_foot = glm::translate(
-        glm::mat4(1.0f), {keep_origin ? 0.0f : -(low.x + high.x) * 0.5f, -low.y, keep_origin ? 0.0f : -(low.z + high.z) * 0.5f});
-
     poligon::RendererConfig config;
     config.headless = true;
     config.width = 64;
@@ -79,26 +69,11 @@ int main(int argc, char** argv) {
     config.msaa_samples = 1;
     poligon::Renderer renderer(config);
     const poligon::RenderModel render_model = poligon::UploadModel(renderer, model);
-
-    std::vector<poligon::ImpostorPart> parts;
-    for (const poligon::ModelInstance& instance : model.instances) {
-        const size_t mesh_index = static_cast<size_t>(instance.mesh_index);
-        if (render_model.mesh_is_skinned[mesh_index]) {
-            continue;  // impostors are for things that stand still
-        }
-        poligon::ImpostorPart part;
-        part.mesh = render_model.meshes[mesh_index];
-        part.material = render_model.materials[static_cast<size_t>(render_model.mesh_material_index[mesh_index])];
-        part.transform = to_foot * instance.transform;
-        parts.push_back(part);
-    }
-    if (parts.empty()) {
-        std::fprintf(stderr, "impostor_baker: %s has no meshes that stand still\n", model_path);
+    poligon::Impostor impostor;
+    if (!poligon::BakeModelImpostor(renderer, model, render_model, frames_per_side, frame_size, keep_origin, impostor, error)) {
+        std::fprintf(stderr, "impostor_baker: %s: %s\n", model_path, error.c_str());
         return 1;
     }
-
-    poligon::Impostor impostor;
-    renderer.BakeImpostor(parts.data(), static_cast<int>(parts.size()), frames_per_side, frame_size, impostor);
     if (!poligon::SaveImpostor(output_path, impostor)) {
         std::fprintf(stderr, "impostor_baker: cannot write %s\n", output_path);
         return 1;

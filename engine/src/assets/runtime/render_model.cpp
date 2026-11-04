@@ -5,6 +5,40 @@
 
 namespace poligon {
 
+bool BakeModelImpostor(Renderer& renderer, const Model& model, const RenderModel& render, int frames_per_side, int frame_size,
+                       bool keep_origin, Impostor& impostor, std::string& error) {
+    // The foot of the model at the origin, as plants are placed.
+    glm::vec3 low(1.0e30f);
+    glm::vec3 high(-1.0e30f);
+    for (const ModelInstance& instance : model.instances) {
+        for (const MeshVertex& vertex : model.meshes[static_cast<size_t>(instance.mesh_index)].vertices) {
+            const glm::vec3 position = glm::vec3(instance.transform * glm::vec4(vertex.position, 1.0f));
+            low = glm::min(low, position);
+            high = glm::max(high, position);
+        }
+    }
+    const glm::mat4 to_foot = glm::translate(
+        glm::mat4(1.0f), {keep_origin ? 0.0f : -(low.x + high.x) * 0.5f, -low.y, keep_origin ? 0.0f : -(low.z + high.z) * 0.5f});
+    std::vector<ImpostorPart> parts;
+    for (const ModelInstance& instance : model.instances) {
+        const size_t mesh_index = static_cast<size_t>(instance.mesh_index);
+        if (render.mesh_is_skinned[mesh_index]) {
+            continue;  // impostors are for things that stand still
+        }
+        ImpostorPart part;
+        part.mesh = render.meshes[mesh_index];
+        part.material = render.materials[static_cast<size_t>(render.mesh_material_index[mesh_index])];
+        part.transform = to_foot * instance.transform;
+        parts.push_back(part);
+    }
+    if (parts.empty()) {
+        error = "the model has no meshes that stand still";
+        return false;
+    }
+    renderer.BakeImpostor(parts.data(), static_cast<int>(parts.size()), frames_per_side, frame_size, impostor);
+    return true;
+}
+
 std::int64_t Model::GetTriangleCount() const {
     std::int64_t count = 0;
     for (const ModelInstance& instance : instances) {

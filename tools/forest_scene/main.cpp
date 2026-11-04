@@ -709,7 +709,7 @@ private:
         } else {
             const auto started = std::chrono::steady_clock::now();
             const poligon::CookReport report =
-                poligon::CookAssets(list, list_path.string().c_str(), sources_.string().c_str(), cooked.string().c_str());
+                poligon::CookAssets(list, list_path.string().c_str(), sources_.string().c_str(), cooked.string().c_str(), &renderer_);
             std::printf("forest_scene: assets: %d cooked, %d up to date, in %.1f s\n", report.cooked, report.up_to_date,
                         std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
             for (const std::string& failure : report.errors) {

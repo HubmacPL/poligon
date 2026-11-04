@@ -181,6 +181,7 @@ shrub.shader_parameters = {{"normal_up", {0.5f}}, {"translucency", {1.4f}}};
 ### Impostory
 
 - Materiał z `MATERIAL_PATH_IMPOSTOR` i `MATERIAL_HAS_CUSTOM` zachowuje swoje `MaterialCustom` na impostorach: wypiekanie zapisuje je do trzeciego obrazu (`Impostor::custom`, RGBA8; po ugotowaniu BC3), a impostor oddaje je `Light`, mieszane między klatkami jak kolory. `MaterialCustom` ma wtedy najwyżej cztery floaty (pola od `float` do `float4`), zapisywane jako 0 do 1; narzędzie je pakuje i rozpakowuje (`PoligonPackCustom`, `PoligonUnpackCustom`, generowane) i zatrzymuje budowanie dla czegokolwiek innego. Obraz jest czytany w miejscu 7 materiału, więc taki materiał ma siedem własnych tekstur.
+- Takie impostory wypieka cooker z shaderami listy (`impostor bake`, [assets.md](assets.md)); `impostor_baker` wypieka zwykłe materiały pliku modelu, bez nich.
 - Impostor wypieczony bez trzeciego obrazu (starszy plik albo materiał standardowy) daje zera, jak dotąd. Plik impostora (`poligon/render/impostor.h`, wersja 3) trzyma go jako `NAME_custom.png`; `.pmodel` w formacie 8 (wersja gotowania 9) za dwoma pozostałymi obrazami.
 - Pamięć: trzeci obraz tej samej wielkości co pozostałe, tylko dla impostorów materiałów z własnymi wartościami (w ugotowanym modelu jeszcze jeden obraz BC3: +50 % dla takiego impostora).
 - Obrazy wszystkich testów i `forest_scene` (medium i ultra, oba backendy) się nie zmieniły; medium, mierzone na zmianę z buildem sprzed zmian, 8,5 do 8,6, 8,5 do 8,6, 6,3 do 6,4, 8,8 ms wobec 8,6 do 8,7, 8,5 do 8,6, 6,3 do 6,4, 8,7 do 8,8.

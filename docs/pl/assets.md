@@ -37,9 +37,30 @@ impostor impostors/pine.impostor
 
 - Wiersz `texture NAZWA` albo `model NAZWA` zaczyna asset; wiersze po nim go ustawiają. Nazwy składają się z liter, cyfr, `_ - . /` i nie mogą wyjść poza folder; ścieżki są względne wobec folderu źródeł.
 - Ustawienia tekstury: `source`, `format` (`bc1` kolor, `bc3` kolor z przezroczystością, `bc4` jeden kanał, `bc5` mapa normalnych, `rgba8` bez kompresji), `color 0|1` (kolory sRGB albo dane), `cutout` (próg alfy, dla mipmap zachowujących pokrycie), `max_size` (większe obrazy są połowione, aż się zmieszczą).
-- Ustawienia modelu: `source` (dowolny format czytany przez Assimp), `lod` (prostsze poziomy, od najdokładniejszego; ich węzły są dopasowywane do pełnego modelu po nazwie), `impostor` (plik wypalony przez `impostor_baker`), `max_size` (największy rozmiar tekstur modelu), `occlusion_direct` (0 do 1, dla wszystkich materiałów modelu: jaka część ich map zacienienia ściemnia też światło bezpośrednie, zob. `Material::occlusion_direct` w [rendering.md](rendering.md)).
+- Ustawienia modelu: `source` (dowolny format czytany przez Assimp), `lod` (prostsze poziomy, od najdokładniejszego; ich węzły są dopasowywane do pełnego modelu po nazwie), `impostor` (plik wypalony przez `impostor_baker` albo `impostor bake`: cooker wypieka go sam, zob. niżej), `max_size` (największy rozmiar tekstur modelu), `occlusion_direct` (0 do 1, dla wszystkich materiałów modelu: jaka część ich map zacienienia ściemnia też światło bezpośrednie, zob. `Material::occlusion_direct` w [rendering.md](rendering.md)).
 - `blend_as_cutout NAZWA` (model, może się powtarzać): materiał oznaczony w pliku jako glTF `BLEND` jest gotowany zamiast tego jako wycięcie 0,5, po nazwie (reszta wiersza, ze spacjami; `*` dla wszystkich). Wiele plików ma liście zapisane jako `BLEND`, a części mieszane rysują się po jednej, sortowane, więc liście nie mogą się mieszać. Nazwa, której model nie ma, to błąd.
 - Nieznane słowo, brak źródła, nazwa użyta dwa razy albo ustawienie złego rodzaju to błąd z numerem wiersza (`LoadAssetList`, `ParseAssetList`).
+
+
+### Impostory wypiekane przez cooker
+
+```
+model veg/aspen
+source veg/aspen/lod0.gltf
+material Leaves
+material_shader leaves
+material_texture thickness from normal channels a format bc4 color 0
+impostor bake
+impostor_frames 8           # obrazów na bok, 2 do 32 (domyślnie 8)
+impostor_size 128           # pikseli każdego, 8 do 4096, klatki razy rozmiar najwyżej 8192 (domyślnie 128)
+impostor_keep_origin 1      # jak --keep-origin w impostor_baker (domyślnie 0)
+```
+
+- `impostor bake` każe cookerowi wypiec impostor samemu, żeby powstał z shaderami materiałów, parametrami i teksturami (także z kanałów), które lista daje modelowi: `impostor_baker` czyta sam plik modelu i wypieka zwykłymi materiałami. Po ugotowaniu wszystkich assetów listy cooker wczytuje każdy taki model z folderu ugotowanego tak jak gra (`AssetLibrary::LoadModel`), wypieka go na niewidocznym rendererze (`BakeModelImpostor` w `poligon/assets/model.h`, którego używa też `impostor_baker`) i zapisuje impostor do pliku modelu. Shader materiału z własnymi wartościami dostaje trzeci obraz ([shaders.md](shaders.md), Impostory).
+- Jest wypiekany od nowa za każdym gotowaniem modelu: gdy zmieni się plik modelu, prostszy poziom, obraz albo shader jego materiałów albo lista. W źródłach nie ma pliku `.impostor`. Model, którego wypiekanie się nie uda, jest usuwany z folderu ugotowanego i zgłaszany, więc następne gotowanie zrobi go od nowa.
+- To, co robi `Surface` shadera, jest ustalane przy wypiekaniu, z parametrów listy albo `kMaterialDefaults` shadera: wartości podane później (`PlantSettings::shader_parameters`, `Renderer::SetMaterialShaderParameter`) nie trafiają do obrazów. To, co czyta jego `Light`, jest czytane przy rysowaniu impostora, więc te wartości do niego trafiają.
+- `CookAssets` bierze renderer programu, jeśli program go ma (`forest_scene` podaje swój), i na nim wypieka; inaczej robi własny na czas wypiekania i go zamyka. Jeden proces nie powinien trzymać dwóch rendererów, a Direct3D 12 odmawia urządzenia z warstwą debugowania po urządzeniu bez niej w tym samym procesie.
+- Test: `tests/world/impostor_cook_test.cpp` (skrzynka z shaderem materiału i parametrem z listy: ugotowany impostor jest oświetlony przez `Light` shadera z tą samą własną wartością co siatka; drugie gotowanie niczego nie wypieka).
 
 ## Wypiekanie
 

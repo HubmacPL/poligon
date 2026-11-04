@@ -28,6 +28,9 @@ poligon_add_material_shader(material_paths_test NAME test_material_world
 # A material shader's values over a game's run: the shader's own, a kind of plant's, an impostor's third picture.
 poligon_add_render_test(material_values_test ${CMAKE_BINARY_DIR}/bin/shaders/test_shade.pshader ${CMAKE_BINARY_DIR}/test_output)
 poligon_add_material_shader(material_values_test NAME test_shade SOURCE shaders/test_shade.material.hlsl)
+# Impostors the asset cooker bakes with the list's material shaders ("impostor bake").
+poligon_add_render_test(impostor_cook_test ${CMAKE_BINARY_DIR}/bin/shaders/test_shade.pshader ${CMAKE_BINARY_DIR}/test_output)
+add_dependencies(impostor_cook_test material_values_test_shader_test_shade)
 # A game's material shaders on the terrain and water paths (docs/en/shaders.md).
 poligon_add_render_test(material_terrain_water_test ${CMAKE_BINARY_DIR}/bin/shaders)
 poligon_add_material_shader(material_terrain_water_test NAME test_ground SOURCE shaders/test_ground.material.hlsl)

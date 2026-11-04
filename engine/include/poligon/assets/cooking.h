@@ -27,6 +27,14 @@ namespace poligon {
 //     lod lods/pine/lod2/pine.gltf
 //     impostor impostors/pine.impostor
 //
+//     # A tree whose impostor the cooker bakes, with the material shaders below.
+//     model trees/aspen_far
+//     source veg/aspen.gltf
+//     impostor bake
+//     impostor_frames 8
+//     impostor_size 128
+//     impostor_keep_origin 1
+//
 //     # A material shader built by poligon_shader_tool (docs/en/shaders.md).
 //     shader leaves
 //     source C:/game/build/bin/shaders/leaves.pshader
@@ -99,6 +107,15 @@ struct AssetEntry {
     std::vector<std::string> lods;
     // A baked impostor file (impostor_baker), drawn as the farthest level.
     std::string impostor;
+    // "impostor bake": the cooker bakes the impostor itself, after cooking, from the cooked
+    // model as AssetLibrary loads it (its material shaders, parameters and textures of the
+    // list), on a renderer of its own; it is baked again whenever the model is cooked again.
+    // `impostor_frames` pictures per side (2 to 32), each `impostor_size` pixels (frames times
+    // size at most 8192), `impostor_keep_origin` as impostor_baker's --keep-origin.
+    bool bake_impostor = false;
+    int impostor_frames = 8;
+    int impostor_size = 128;
+    bool impostor_keep_origin = false;
     // Largest size of the model's textures (0 = keep).
     int texture_max_size = 0;
     // Given to all the model's materials (ModelMaterial::occlusion_direct), 0 to 1.
@@ -132,6 +149,8 @@ struct CookReport {
     // date): each is drawn one object at a time, so a leaf among them is a mistake to catch
     // here and turn into a cut-out with blend_as_cutout.
     std::vector<std::string> blended_materials;
+    // Impostors baked by the cooker ("impostor bake") for the models cooked now.
+    int impostors_baked = 0;
     // Models' textures (see CookAssets): images compressed and written now, images of the
     // models cooked now whose texture was there already, and textures no model file of the
     // cooked folder names any more, deleted.
@@ -160,7 +179,13 @@ struct CookReport {
 // model file does. Shared textures that no model file in the cooked folder names any more are
 // deleted (several lists may be cooked into one folder; other files, such as a land's
 // patches, are left alone).
-CookReport CookAssets(const AssetList& list, const char* list_path, const char* source_folder, const char* cooked_folder);
+//
+// Impostors of "impostor bake" models are baked on `renderer` when one is given (outside
+// BeginFrame/EndFrame; a program that has a renderer passes it, since one process should not
+// make a second while the first lives, and Direct3D 12 refuses a device with its debug layer
+// after one without), otherwise on a headless renderer made for them and closed after.
+CookReport CookAssets(const AssetList& list, const char* list_path, const char* source_folder, const char* cooked_folder,
+                      Renderer* renderer = nullptr);
 
 // Packs a cooked folder into one archive file: a table of hashed names (FNV-1a, 64 bits)
 // and the files' bytes, not encrypted. AssetLibrary reads it like the folder.

@@ -37,9 +37,30 @@ impostor impostors/pine.impostor
 
 - A line `texture NAME` or `model NAME` starts an asset; the lines after it set it. Names are made of letters, digits, `_ - . /` and cannot leave the folder; paths are relative to the source folder.
 - Texture settings: `source`, `format` (`bc1` color, `bc3` color with transparency, `bc4` one channel, `bc5` normal map, `rgba8` no compression), `color 0|1` (sRGB colors or data), `cutout` (the alpha cutoff, for coverage-preserving mipmaps), `max_size` (larger images are halved until they fit).
-- Model settings: `source` (any format Assimp reads), `lod` (simpler levels, most detailed first; their nodes are matched to the full model's by name), `impostor` (a file baked by `impostor_baker`), `max_size` (largest size of the model's textures), `occlusion_direct` (0 to 1, given to all the model's materials: how much of their occlusion maps also darkens direct light, see `Material::occlusion_direct` in [rendering.md](rendering.md)).
+- Model settings: `source` (any format Assimp reads), `lod` (simpler levels, most detailed first; their nodes are matched to the full model's by name), `impostor` (a file baked by `impostor_baker`, or `impostor bake`: the cooker bakes it itself, see below), `max_size` (largest size of the model's textures), `occlusion_direct` (0 to 1, given to all the model's materials: how much of their occlusion maps also darkens direct light, see `Material::occlusion_direct` in [rendering.md](rendering.md)).
 - `blend_as_cutout NAME` (model, may repeat): a material the file marks as glTF `BLEND` is cooked as a cut-out at 0.5 instead, by name (the rest of the line, spaces included; `*` for all). Many files mark leaves as `BLEND`, and blended parts are drawn one at a time, sorted, so leaves must not blend. A name the model does not have is an error.
 - An unknown word, a missing source, a name used twice or a setting of the wrong kind is an error that names the line (`LoadAssetList`, `ParseAssetList`).
+
+
+### Impostors baked by the cooker
+
+```
+model veg/aspen
+source veg/aspen/lod0.gltf
+material Leaves
+material_shader leaves
+material_texture thickness from normal channels a format bc4 color 0
+impostor bake
+impostor_frames 8           # pictures per side, 2 to 32 (default 8)
+impostor_size 128           # pixels of each, 8 to 4096, frames times size at most 8192 (default 128)
+impostor_keep_origin 1      # as impostor_baker's --keep-origin (default 0)
+```
+
+- `impostor bake` has the cooker bake the impostor itself, so that it is baked with the material shaders, parameters and textures (channels included) the list gives the model: `impostor_baker` reads the model file alone and bakes with its plain materials. After every asset of the list is cooked, the cooker loads each such model from the cooked folder as a game does (`AssetLibrary::LoadModel`), bakes it on a headless renderer (`BakeModelImpostor` in `poligon/assets/model.h`, which `impostor_baker` uses too) and writes the impostor into the model file. A material shader with custom values gets the third picture ([shaders.md](shaders.md), Impostors).
+- It is baked again whenever the model is cooked again: when the model file, a simpler level, an image or a shader of its materials, or the list changes. No `.impostor` file is kept in the sources. A model whose bake fails is deleted from the cooked folder and reported, so the next cook makes it again.
+- What a shader's `Surface` makes is fixed at the bake, from the list's parameters or the shader's `kMaterialDefaults`: values given later (`PlantSettings::shader_parameters`, `Renderer::SetMaterialShaderParameter`) do not reach the pictures. What its `Light` reads is read when the impostor is drawn, so those values do reach it.
+- `CookAssets` takes the program's renderer, if it has one (`forest_scene` passes its own), and bakes on it; otherwise it makes one for the bake and closes it. One process should not hold two renderers, and Direct3D 12 refuses a device with its debug layer after one without it in the same process.
+- Test: `tests/world/impostor_cook_test.cpp` (a box with a material shader and a parameter of the list: the cooked impostor is lit by the shader's `Light` with the same custom value as the mesh; a second cook bakes nothing).
 
 ## Cooking
 

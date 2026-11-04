@@ -71,6 +71,9 @@ int main(int argc, char** argv) {
     if (report.cooked > 0) {
         std::printf("asset_cooker: %d blended materials in the models cooked now\n", static_cast<int>(report.blended_materials.size()));
     }
+    if (report.impostors_baked > 0) {
+        std::printf("asset_cooker: %d impostors baked\n", report.impostors_baked);
+    }
     std::printf("asset_cooker: models' textures: %d cooked now, %d already cooked, %d no longer used removed\n",
                 report.textures_cooked, report.textures_reused, report.textures_removed);
     std::printf("asset_cooker: the models use %d textures, %.1f MB (%.1f MB with a copy for each model)\n",
