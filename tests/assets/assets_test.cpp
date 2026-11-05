@@ -139,6 +139,48 @@ std::vector<std::uint8_t> MakeArmBin() {
     return bytes;
 }
 
+// kArmGltf with a third joint in its skin, "eye" under "root", that no vertex follows (as a
+// game's simpler level exported with the whole skeleton has). Assimp gives such a joint a
+// weight of 0 on vertex 0; it must not get into the skeleton, or this level's skeleton would
+// have a joint the full model's lacks. Its inverse bind matrices are three, after MakeArmBin's
+// data.
+std::string MakeArmWithEyeGltf() {
+    std::string text = kArmGltf;
+    const auto replace = [&text](const std::string& from, const std::string& to) {
+        const size_t at = text.find(from);
+        if (at == std::string::npos) {
+            std::printf("  the test's glTF lacks %s\n", from.c_str());
+            text = "not a model";  // loading it then fails the test
+            return;
+        }
+        text.replace(at, from.size(), to);
+    };
+    replace(R"({"name": "root", "children": [2]})", R"({"name": "root", "children": [2, 3]})");
+    replace(R"({"name": "arm", "translation": [0, 1, 0]})",
+            R"({"name": "arm", "translation": [0, 1, 0]}, {"name": "eye", "translation": [0, 0.5, 0]})");
+    replace(R"("joints": [1, 2])", R"("joints": [1, 2, 3])");
+    replace(R"({"uri": "arm.bin", "byteLength": 272})", R"({"uri": "arm_eye.bin", "byteLength": 464})");
+    replace(R"({"buffer": 0, "byteOffset": 240, "byteLength": 32})",
+            R"({"buffer": 0, "byteOffset": 240, "byteLength": 32}, {"buffer": 0, "byteOffset": 272, "byteLength": 192})");
+    replace(R"({"bufferView": 4, "componentType": 5126, "count": 2, "type": "MAT4"})",
+            R"({"bufferView": 7, "componentType": 5126, "count": 3, "type": "MAT4"})");
+    return text;
+}
+
+std::vector<std::uint8_t> MakeArmWithEyeBin() {
+    std::vector<std::uint8_t> bytes = MakeArmBin();
+    const auto floats = [&bytes](std::initializer_list<float> values) {
+        for (const float value : values) {
+            const auto* raw = reinterpret_cast<const std::uint8_t*>(&value);
+            bytes.insert(bytes.end(), raw, raw + sizeof(float));
+        }
+    };
+    floats({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});     // root: identity
+    floats({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1});    // arm: 1 m down
+    floats({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.5f, 0, 1}); // eye: 0.5 m down
+    return bytes;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -321,8 +363,17 @@ int main(int argc, char** argv) {
         const std::vector<std::uint8_t> arm_bin = MakeArmBin();
         std::ofstream(source / "arm.bin", std::ios::binary)
             .write(reinterpret_cast<const char*>(arm_bin.data()), static_cast<std::streamsize>(arm_bin.size()));
+        WriteText(source / "arm_eye.gltf", MakeArmWithEyeGltf().c_str());
+        const std::vector<std::uint8_t> arm_eye_bin = MakeArmWithEyeBin();
+        std::ofstream(source / "arm_eye.bin", std::ios::binary)
+            .write(reinterpret_cast<const char*>(arm_eye_bin.data()), static_cast<std::streamsize>(arm_eye_bin.size()));
+        poligon::Model with_eye;
+        Expect(poligon::LoadModelFromFile((source / "arm_eye.gltf").string().c_str(), with_eye, error) &&
+                   with_eye.skeleton.FindJoint("arm") >= 0 && with_eye.skeleton.FindJoint("eye") < 0,
+               "a joint of the skin that no vertex follows is not in the skeleton");
+        // The simpler level is the file with the unfollowed joint: its skeleton is the full model's.
         const fs::path animated_list_path = root / "animated.txt";
-        WriteText(animated_list_path, "poligon-assets 1\n\nmodel animals/arm\nsource arm.gltf\nlod arm.gltf\n");
+        WriteText(animated_list_path, "poligon-assets 1\n\nmodel animals/arm\nsource arm.gltf\nlod arm_eye.gltf\n");
         poligon::AssetList animated_list;
         const fs::path animated_cooked = root / "cooked_animated";
         Expect(poligon::LoadAssetList(animated_list_path.string().c_str(), animated_list, error), "the second list loads");
@@ -367,7 +418,7 @@ int main(int argc, char** argv) {
             }
             Expect(same && moved, "the cooked clip plays exactly as the one built from the file");
         }
-        // Its simpler level (here the same file) is skinned too, so the two levels of its mesh
+        // Its simpler level (the file with the extra joint) is skinned too, so the two levels of its mesh
         // can be drawn as one group with one set of joint matrices.
         if (arm != nullptr && !arm->model.instances.empty()) {
             const poligon::MeshLodGroup group = poligon::MakeMeshLodGroup(*arm, 0, {20.0f, 80.0f});

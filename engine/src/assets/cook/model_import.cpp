@@ -457,11 +457,21 @@ bool LoadModelFromFile(const char* path, Model& model, std::string& error, bool 
         model.materials.push_back(ModelMaterial{});
     }
 
-    // The skeleton: every node that is a bone of some mesh, plus the nodes above those.
+    // The skeleton: every node that some vertex follows (a bone with a weight above 0), plus
+    // the nodes above those. Bones without such a weight are left out: Assimp's glTF importer
+    // gives every joint of a skin that no vertex follows one weight of 0 on vertex 0, and
+    // aiProcess_LimitBoneWeights keeps some of those, depending on how many real weights that
+    // vertex has, so they would make the skeleton differ between levels of one model.
     std::set<std::string> bone_names;
     for (unsigned int i = 0; i < scene->mNumMeshes; ++i) {
         for (unsigned int b = 0; b < scene->mMeshes[i]->mNumBones; ++b) {
-            bone_names.insert(scene->mMeshes[i]->mBones[b]->mName.C_Str());
+            const aiBone& bone = *scene->mMeshes[i]->mBones[b];
+            for (unsigned int w = 0; w < bone.mNumWeights; ++w) {
+                if (bone.mWeights[w].mWeight > 0.0f) {
+                    bone_names.insert(bone.mName.C_Str());
+                    break;
+                }
+            }
         }
     }
     if (!bone_names.empty()) {

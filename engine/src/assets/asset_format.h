@@ -34,7 +34,9 @@ namespace fs = std::filesystem;
 //    material's shader reads it carry the extra vertex stream; textures may pick channels.
 // 9: impostors may carry a third picture, the materials' MaterialCustom.
 // 10: the third picture's last two values are the engine's (own share, translucent).
-constexpr int kCookVersion = 10;
+// 11: a skeleton holds only the joints some vertex follows with a weight above 0 (and those
+//     above them), not the joints of a skin Assimp gives a weight of 0.
+constexpr int kCookVersion = 11;
 
 // The first bytes of a cooked model file (.pmodel). Version 9 is laid out as version 8; the
 // impostor's third picture holds two of the material's values, then the share of the pixel the
