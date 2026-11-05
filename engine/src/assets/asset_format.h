@@ -36,7 +36,9 @@ namespace fs = std::filesystem;
 // 10: the third picture's last two values are the engine's (own share, translucent).
 // 11: a skeleton holds only the joints some vertex follows with a weight above 0 (and those
 //     above them), not the joints of a skin Assimp gives a weight of 0.
-constexpr int kCookVersion = 11;
+// 12: the full model's skeleton has every joint its simpler levels follow (with the nodes
+//     above them), so a simpler level may follow joints the full model's mesh does not.
+constexpr int kCookVersion = 12;
 
 // The first bytes of a cooked model file (.pmodel). Version 9 is laid out as version 8; the
 // impostor's third picture holds two of the material's values, then the share of the pixel the

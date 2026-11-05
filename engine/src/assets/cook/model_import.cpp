@@ -430,6 +430,13 @@ void ComputeBounds(Model& model) {
 } // namespace
 
 bool LoadModelFromFile(const char* path, Model& model, std::string& error, bool load_textures) {
+    ModelImportOptions options;
+    options.load_textures = load_textures;
+    return LoadModelFromFile(path, model, error, options);
+}
+
+bool LoadModelFromFile(const char* path, Model& model, std::string& error, const ModelImportOptions& options) {
+    const bool load_textures = options.load_textures;
     model = Model{};
 
     Assimp::Importer importer;
@@ -475,6 +482,11 @@ bool LoadModelFromFile(const char* path, Model& model, std::string& error, bool 
         }
     }
     if (!bone_names.empty()) {
+        for (const std::string& name : options.extra_joints) {
+            if (scene->mRootNode->FindNode(name.c_str()) != nullptr) {
+                bone_names.insert(name);
+            }
+        }
         std::map<const aiNode*, bool> is_joint;
         MarkJointNodes(*scene->mRootNode, bone_names, is_joint);
         CollectJoints(*scene->mRootNode, -1, is_joint, model.skeleton);

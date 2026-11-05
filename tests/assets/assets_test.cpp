@@ -371,9 +371,21 @@ int main(int argc, char** argv) {
         Expect(poligon::LoadModelFromFile((source / "arm_eye.gltf").string().c_str(), with_eye, error) &&
                    with_eye.skeleton.FindJoint("arm") >= 0 && with_eye.skeleton.FindJoint("eye") < 0,
                "a joint of the skin that no vertex follows is not in the skeleton");
-        // The simpler level is the file with the unfollowed joint: its skeleton is the full model's.
+        // The same file whose third vertex follows "eye": a simpler level that follows a joint
+        // its full model (arm_eye.gltf) has as a node but does not follow.
+        std::vector<std::uint8_t> eye_followed_bin = arm_eye_bin;
+        eye_followed_bin[36 + 8] = 2;  // the third vertex's first joint: "eye"
+        std::string eye_followed_gltf = MakeArmWithEyeGltf();
+        eye_followed_gltf.replace(eye_followed_gltf.find("arm_eye.bin"), 11, "arm_eyf.bin");
+        WriteText(source / "arm_eyf.gltf", eye_followed_gltf.c_str());
+        std::ofstream(source / "arm_eyf.bin", std::ios::binary)
+            .write(reinterpret_cast<const char*>(eye_followed_bin.data()), static_cast<std::streamsize>(eye_followed_bin.size()));
+        // animals/arm: the simpler level is the file with the unfollowed joint, so its skeleton
+        // is the full model's. animals/arm_eye: the simpler level follows "eye", so the cooker
+        // puts it into the full model's skeleton.
         const fs::path animated_list_path = root / "animated.txt";
-        WriteText(animated_list_path, "poligon-assets 1\n\nmodel animals/arm\nsource arm.gltf\nlod arm_eye.gltf\n");
+        WriteText(animated_list_path, "poligon-assets 1\n\nmodel animals/arm\nsource arm.gltf\nlod arm_eye.gltf\n\n"
+                                      "model animals/arm_eye\nsource arm_eye.gltf\nlod arm_eyf.gltf\n");
         poligon::AssetList animated_list;
         const fs::path animated_cooked = root / "cooked_animated";
         Expect(poligon::LoadAssetList(animated_list_path.string().c_str(), animated_list, error), "the second list loads");
@@ -382,7 +394,7 @@ int main(int argc, char** argv) {
         if (!cook.errors.empty()) {
             std::printf("  %s\n", cook.errors[0].c_str());
         }
-        Expect(cook.cooked == 1 && cook.errors.empty(), "the animated model is cooked");
+        Expect(cook.cooked == 2 && cook.errors.empty(), "the animated models are cooked");
 
         poligon::Model from_file;
         Expect(poligon::LoadModelFromFile((source / "arm.gltf").string().c_str(), from_file, error) &&
@@ -391,6 +403,24 @@ int main(int argc, char** argv) {
         poligon::Renderer renderer(config);
         poligon::AssetLibrary library;
         Expect(library.Open(animated_cooked.string().c_str(), error), "the animated cooked folder opens");
+        const poligon::LoadedModel* arm_eye = library.LoadModel(renderer, "animals/arm_eye", error);
+        if (arm_eye == nullptr) {
+            std::printf("  %s\n", error.c_str());
+        }
+        Expect(arm_eye != nullptr, "a model whose simpler level follows a joint the full model's mesh does not loads");
+        if (arm_eye != nullptr) {
+            const int eye = arm_eye->model.skeleton.FindJoint("eye");
+            const glm::mat4 eye_bind = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.5f, 0.0f));
+            Expect(eye >= 0 && arm_eye->model.skeleton.joints[static_cast<size_t>(eye)].inverse_bind == eye_bind,
+                   "the full model's skeleton has the joint, with its bind pose from the simpler level");
+            bool follows_eye = false;
+            if (arm_eye->lod_models.size() == 1 && !arm_eye->lod_models[0].meshes.empty()) {
+                for (const poligon::SkinVertex& skin : arm_eye->lod_models[0].meshes[0].skin) {
+                    follows_eye = follows_eye || (skin.joints[0] == eye && skin.weights[0] > 0.0f);
+                }
+            }
+            Expect(eye >= 0 && follows_eye, "the simpler level's vertex follows the full model's joint");
+        }
         const poligon::LoadedModel* arm = library.LoadModel(renderer, "animals/arm", error);
         Expect(arm != nullptr && arm->animations != nullptr && arm->model.animations.empty(),
                "a cooked model's clips come built, not as keys");

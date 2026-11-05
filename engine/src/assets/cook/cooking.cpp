@@ -435,9 +435,57 @@ void BakeCookedImpostors(const std::vector<const AssetEntry*>& entries, const ch
 
 bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& source_folder, const fs::path& output,
                std::vector<std::string>& blended, TextureCooking& textures, std::string& error) {
+    // Simpler levels first: their joints go into the full model's skeleton too, so that a
+    // level may follow a joint the full model's mesh does not (all levels are posed by the
+    // full model's joint matrices; AssetLibrary matches their joints by name).
+    std::vector<Model> simpler_levels(entry.lods.size());
+    ModelImportOptions import_options;
+    for (size_t i = 0; i < entry.lods.size(); ++i) {
+        if (!LoadModelFromFile((source_folder / entry.lods[i]).string().c_str(), simpler_levels[i], error, false)) {
+            error = entry.lods[i] + ": " + error;
+            return false;
+        }
+        for (const Joint& joint : simpler_levels[i].skeleton.joints) {
+            import_options.extra_joints.push_back(joint.name);
+        }
+    }
     Model model;
-    if (!LoadModelFromFile((source_folder / entry.source).string().c_str(), model, error)) {
+    if (!LoadModelFromFile((source_folder / entry.source).string().c_str(), model, error, import_options)) {
         return false;
+    }
+    if (!model.skeleton.joints.empty()) {
+        // A joint only simpler levels follow has its bind pose from the level that follows it
+        // (the full model's file may not keep it: Assimp drops bones without weights).
+        const auto followed = [](const Model& level) {
+            std::vector<bool> joints(level.skeleton.joints.size(), false);
+            for (const ModelMesh& mesh : level.meshes) {
+                for (const SkinVertex& skin : mesh.skin) {
+                    for (int slot = 0; slot < 4; ++slot) {
+                        if (skin.weights[slot] > 0.0f && skin.joints[slot] < joints.size()) {
+                            joints[skin.joints[slot]] = true;
+                        }
+                    }
+                }
+            }
+            return joints;
+        };
+        std::vector<bool> full_followed = followed(model);
+        for (size_t i = 0; i < simpler_levels.size(); ++i) {
+            const Model& level = simpler_levels[i];
+            const std::vector<bool> level_followed = followed(level);
+            for (size_t j = 0; j < level.skeleton.joints.size(); ++j) {
+                const Joint& joint = level.skeleton.joints[j];
+                const int full = model.skeleton.FindJoint(joint.name.c_str());
+                if (full < 0) {
+                    error = entry.lods[i] + ": joint \"" + joint.name + "\" is not a node of " + entry.source;
+                    return false;
+                }
+                if (level_followed[j] && !full_followed[static_cast<size_t>(full)]) {
+                    model.skeleton.joints[static_cast<size_t>(full)].inverse_bind = joint.inverse_bind;
+                    full_followed[static_cast<size_t>(full)] = true;
+                }
+            }
+        }
     }
     for (ModelMaterial& material : model.materials) {
         material.occlusion_direct = entry.occlusion_direct;
@@ -558,12 +606,7 @@ bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& s
     writer.Array(slots);
     // Simpler levels: mesh data only.
     writer.Raw(static_cast<std::uint32_t>(entry.lods.size()));
-    for (const std::string& lod : entry.lods) {
-        Model simpler;
-        if (!LoadModelFromFile((source_folder / lod).string().c_str(), simpler, error, false)) {
-            error = lod + ": " + error;
-            return false;
-        }
+    for (Model& simpler : simpler_levels) {
         for (ModelMesh& mesh : simpler.meshes) {
             if (reads_extra.count(simpler.materials[static_cast<size_t>(mesh.material_index)].name) == 0) {
                 mesh.extra.clear();

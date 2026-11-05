@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "poligon/assets/model.h"
 
@@ -14,5 +15,16 @@ namespace poligon {
 // time; for files of which only the meshes are wanted (simpler levels of detail that share
 // the textures of the full model). Materials then have no textures.
 bool LoadModelFromFile(const char* path, Model& model, std::string& error, bool load_textures = true);
+
+// More choices for reading a file.
+struct ModelImportOptions {
+    bool load_textures = true;  // as above
+    // Nodes of the file to make joints of the skeleton too (with the nodes above them), though
+    // no vertex follows them here: the joints that simpler levels of the same model follow, so
+    // that the full model's skeleton has every joint of every level (the cooker passes them).
+    // A name the file has no node of is left out.
+    std::vector<std::string> extra_joints;
+};
+bool LoadModelFromFile(const char* path, Model& model, std::string& error, const ModelImportOptions& options);
 
 } // namespace poligon
