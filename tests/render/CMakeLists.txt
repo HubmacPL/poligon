@@ -43,6 +43,12 @@ poligon_add_render_test(sky_brightness_test ${CMAKE_BINARY_DIR}/test_output)
 # Color lookup tables: identity, a red-blue swap, read from .cube files and the settings file.
 poligon_add_render_test(color_lut_test ${CMAKE_BINARY_DIR}/test_output)
 
+# Shadows focused ahead of the camera (Environment::shadow_focus_ahead): a pole behind the camera.
+poligon_add_render_test(shadow_focus_test)
+# The sun's highlight color and ambient light from two colors in a game's shader (HemisphereAmbient).
+poligon_add_render_test(sun_light_test ${CMAKE_BINARY_DIR}/bin/shaders/test_hemisphere_ambient.pshader)
+poligon_add_material_shader(sun_light_test NAME test_hemisphere_ambient SOURCE shaders/hemisphere_ambient.material.hlsl)
+
 # A game's material shader (docs/en/shaders.md), built by poligon_shader_tool like a game's.
 poligon_add_render_test(material_shader_test ${CMAKE_BINARY_DIR}/bin/shaders/test_material.pshader
                         ${CMAKE_BINARY_DIR}/bin/shaders/test_extra.pshader)

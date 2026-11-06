@@ -261,7 +261,7 @@ float3 WaterSunHighlight(MaterialSurface surface, WaterInput water, float fresne
     float a2 = roughness * roughness * roughness * roughness;
     float denominator = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
     float distribution = a2 / (kPi * denominator * denominator);
-    return light_color.rgb * water.sun_visibility * distribution * fresnel * strength * n_dot_l * 0.25;
+    return light_specular.rgb * water.sun_visibility * distribution * fresnel * strength * n_dot_l * 0.25;
 }
 
 // The engine's water: refraction and reflection mixed by Fresnel's law, the reflected part and

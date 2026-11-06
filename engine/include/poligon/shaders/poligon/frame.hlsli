@@ -13,5 +13,7 @@ float3 FrameCameraForward() { return camera_forward.xyz; }
 // The direction the sun's light travels, and its color (linear, may exceed 1).
 float3 FrameSunDirection() { return light_direction.xyz; }
 float3 FrameSunColor() { return light_color.rgb; }
+// The color of the sun's highlights (DirectionalLight::specular_color; FrameSunColor without one).
+float3 FrameSunSpecularColor() { return light_specular.rgb; }
 
 #endif  // POLIGON_FRAME_HLSLI

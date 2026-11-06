@@ -179,6 +179,12 @@ struct DirectionalLight {
     // Light that reaches every surface regardless of direction. With Environment::sky_light
     // this is replaced by light from the sky and the ground.
     Color ambient{0.15f, 0.15f, 0.15f, 1.0f};
+    // The color of the sun's highlights (the specular part of its light on every lit surface,
+    // impostors and the sun's glint on water), when use_specular_color is true; otherwise
+    // highlights take `color`. Lets a game give its sun a highlight brighter or warmer than its
+    // light on matte surfaces, as older games did. Not the light of fog or clouds.
+    bool use_specular_color = false;
+    Color specular_color{1.0f, 1.0f, 1.0f, 1.0f};
 };
 
 // How the sky's colors are found (Environment::sky_model).
@@ -253,9 +259,18 @@ struct Environment {
     float cloud_brightness = 1.0f;
 
     // The sun casts shadows up to this distance from the camera (meters). Shadows are skipped
-    // when the sun's color is black.
+    // when the sun's color is black (and its specular_color, if it has one).
     bool shadows = true;
     float shadow_distance = 120.0f;
+    // 0 to 1: how much the sun's shadows are focused on what lies ahead of the camera. 0 (the
+    // default): everything that can cast a shadow into the picture does, also from behind the
+    // camera. Above 0: meshes, plants, impostors and ground cover farther behind the camera
+    // than (1 - shadow_focus_ahead) of a cascade's radius, along the view's direction on the
+    // ground, cast no shadow in that cascade, so trees at the player's back no longer shade
+    // the ground in front when the sun is behind. The cascades themselves do not move; terrain,
+    // spot lights and the clouds' shadow are not affected. 0.6 is about what older games did by
+    // moving their shadow map ahead of the camera. Can change every frame.
+    float shadow_focus_ahead = 0.0f;
 
     // Fog: 0 turns it off; 0.01 hides things about 300 m away. Distant objects fade into fog_color.
     float fog_density = 0.0f;

@@ -15,7 +15,7 @@ namespace poligon {
 // The version of the shader contract (POLIGON_SHADER_CONTRACT_VERSION in poligon/material.hlsli):
 // a package of another major version is refused when it is loaded.
 inline constexpr std::uint32_t kShaderContractMajor = 1;
-inline constexpr std::uint32_t kShaderContractMinor = 1;
+inline constexpr std::uint32_t kShaderContractMinor = 2;
 
 enum class ShaderPackageKind : std::uint8_t { Material, RenderPass };
 

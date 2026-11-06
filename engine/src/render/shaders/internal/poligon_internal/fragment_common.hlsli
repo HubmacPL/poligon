@@ -79,7 +79,7 @@ float3 ShadeMaterialSurface(MaterialSurface surface, float3 world_position, floa
     float3 color = float3(0.0, 0.0, 0.0);
 
     // --- Sun ---
-    if (dot(light_color.rgb, light_color.rgb) > 0.0) {
+    if (dot(light_color.rgb, light_color.rgb) + dot(light_specular.rgb, light_specular.rgb) > 0.0) {
         LightInput sun = SunLight(surface, world_position);
 #if defined(MATERIAL_HAS_LIGHT) && defined(POLIGON_IMPOSTOR_SHARE)
         float3 own = Light(surface, sun, context);

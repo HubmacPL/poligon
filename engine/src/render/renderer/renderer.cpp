@@ -962,7 +962,8 @@ void Renderer::EndFrame() {
     frame.world_view_projection = frame.view_projection * glm::translate(glm::mat4(1.0f), -frame.camera_world);
     const glm::mat4& view_projection = frame.view_projection;
     frame.light_direction = glm::normalize(light.direction);
-    const bool sun_is_on = light.color.r > 0.0f || light.color.g > 0.0f || light.color.b > 0.0f;
+    const auto any_light = [](const Color& color) { return color.r > 0.0f || color.g > 0.0f || color.b > 0.0f; };
+    const bool sun_is_on = any_light(light.color) || (light.use_specular_color && any_light(light.specular_color));
     frame.shadows_on = environment.shadows && sun_is_on && (!impl.draw_commands.empty() || !impl.instance_batches.empty());
     const bool shadows_on = frame.shadows_on;
     // The size the scene is drawn at; from temporal anti-aliasing on, the output size.

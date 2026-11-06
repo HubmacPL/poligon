@@ -56,6 +56,8 @@ void Renderer::Impl::ApplyAtmosphere() {
     atmosphere.sun_above_air = above;
     const auto to_color = [](const glm::vec3& value) { return Color{value.x, value.y, value.z, 1.0f}; };
     light.color = to_color(above * sky.sun_at_ground);
+    // A highlight color of the sun's own is above the air too, and the air dims it alike.
+    light.specular_color = to_color(glm::vec3(light.specular_color.r, light.specular_color.g, light.specular_color.b) * sky.sun_at_ground);
     environment.sky_zenith = to_color(above * sky.zenith);
     environment.sky_horizon = to_color(above * sky.horizon);
     environment.sky_ground = to_color(above * sky.ground);

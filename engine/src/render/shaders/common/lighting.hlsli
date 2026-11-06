@@ -100,11 +100,12 @@ float3 ShadeSurface(Surface surface) {
     float3 color = float3(0.0, 0.0, 0.0);
 
     // --- Sun ---
-    if (dot(light_color.rgb, light_color.rgb) > 0.0) {
+    if (dot(light_color.rgb, light_color.rgb) + dot(light_specular.rgb, light_specular.rgb) > 0.0) {
         float visibility = SunVisibility(surface.world_position, surface.surface_normal) * CloudShadow(surface.world_position);
         float3 sun = light_color.rgb * visibility * surface.direct_occlusion;
 
-        color += SurfaceReflection(normal, to_camera, to_light, diffuse_color, specular_color, roughness, n_dot_v) * sun;
+        color += SurfaceReflectionTwoColors(normal, to_camera, to_light, diffuse_color, specular_color, roughness, n_dot_v, sun,
+                                            light_specular.rgb * visibility * surface.direct_occlusion);
 
         // Thin foliage lets light through: a leaf lit from behind glows on the near side, in
         // a warmer, more saturated green than its lit face (light passes the leaf's color

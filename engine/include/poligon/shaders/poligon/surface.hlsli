@@ -1,6 +1,6 @@
 // What a lit surface is and how light reaches it: the structs of the shader contract that
 // describe a surface point and one light, and the engine's own way of lighting them
-// (DefaultLight, DefaultAmbient), written so that a material can call them whole or in parts.
+// (DefaultLight, DefaultAmbient, HemisphereAmbient), written so that a material can call them whole or in parts.
 // docs/en/shaders.md, Level 1. Part of the engine's public HLSL library.
 #ifndef POLIGON_SURFACE_HLSLI
 #define POLIGON_SURFACE_HLSLI
@@ -53,6 +53,9 @@ struct LightInput {
     uint kind;        // LIGHT_KIND_SUN, LIGHT_KIND_POINT or LIGHT_KIND_SPOT
     float3 to_light;  // unit vector from the point towards the light
     float3 color;     // arriving light: color times intensity, distance and cone applied, shadow not
+    // The same light as its highlights get it: the sun's DirectionalLight::specular_color when
+    // it has one (contract 1.2), otherwise equal to `color`.
+    float3 specular_color;
     float shadow;     // 1 = lit; the sun: its cascades times the clouds' shadow; a spot light: its shadow
     float distance;   // meters to the light (the sun: very far)
 };
@@ -96,6 +99,7 @@ LightInput SunLight(MaterialSurface surface, float3 world_position) {
     light.kind = LIGHT_KIND_SUN;
     light.to_light = -light_direction.xyz;
     light.color = light_color.rgb;
+    light.specular_color = light_specular.rgb;
     light.shadow = SunVisibility(world_position, surface.geometric_normal) * CloudShadow(world_position);
     light.distance = 1e9;
     return light;
@@ -106,6 +110,7 @@ LightInput LocalLightInput(LocalLight local, float3 world_position, float3 geome
     LightInput light;
     float distance;
     light.color = LocalLightArriving(local, world_position, light.to_light, distance);
+    light.specular_color = light.color;
     light.kind = local.color_spot.w > 0.5 ? LIGHT_KIND_SPOT : LIGHT_KIND_POINT;
     light.shadow = local.inner_shadow.y >= 0.0 ? SpotShadow((int)local.inner_shadow.y, world_position, geometric_normal, distance) : 1.0;
     light.distance = distance;
@@ -124,25 +129,38 @@ float3 ThinLeafLight(MaterialSurface surface, ShadingContext context, float3 to_
 }
 
 // The engine's light of one source without the surface's direct occlusion: GGX with the
-// diffuse part, and for the sun the light through thin leaves.
+// diffuse part, the highlight in the light's specular_color.
 float3 DefaultLightReflection(MaterialSurface surface, LightInput light, ShadingContext context) {
-    float3 arriving = light.color * light.shadow;
-    return SurfaceReflection(surface.normal, context.to_camera, light.to_light, context.diffuse_color, context.specular_color,
-                             context.roughness, context.n_dot_v) * arriving;
+    return SurfaceReflectionTwoColors(surface.normal, context.to_camera, light.to_light, context.diffuse_color, context.specular_color,
+                                      context.roughness, context.n_dot_v, light.color * light.shadow, light.specular_color * light.shadow);
 }
 
 // The engine's light of one source, as a material's Light would return it.
 float3 DefaultLight(MaterialSurface surface, LightInput light, ShadingContext context) {
     if (light.kind == LIGHT_KIND_SUN) {
         float3 sun = light.color * light.shadow * surface.direct_occlusion;
-        float3 color = SurfaceReflection(surface.normal, context.to_camera, light.to_light, context.diffuse_color,
-                                         context.specular_color, context.roughness, context.n_dot_v) * sun;
+        float3 color = SurfaceReflectionTwoColors(surface.normal, context.to_camera, light.to_light, context.diffuse_color,
+                                                  context.specular_color, context.roughness, context.n_dot_v, sun,
+                                                  light.specular_color * light.shadow * surface.direct_occlusion);
         if (surface.translucent) {
             color += ThinLeafLight(surface, context, light.to_light, sun);
         }
         return color;
     }
     return DefaultLightReflection(surface, light, context) * surface.direct_occlusion;
+}
+
+// Ambient light from two given colors, the sky's from above and the ground's from below, as
+// the engine's ambient light without the sky light map: a surface facing up gets `sky_color`,
+// one facing down `ground_color`, in between a mix; the share of the sky the place sees (the
+// sky occlusion map) cuts the sky's color, and the ground's less. Times the surface's diffuse
+// color and occlusion. A material's Ambient can call it with colors of its own (shader
+// parameters a game changes every frame), whatever the sky model and the sky light map.
+float3 HemisphereAmbient(MaterialSurface surface, ShadingContext context, float3 sky_color, float3 ground_color) {
+    float sky_amount = surface.normal.y * 0.5 + 0.5;
+    float sky_visible = SkyVisibility(context.world_position, surface.normal);
+    float3 ambient = lerp(ground_color * lerp(0.6, 1.0, sky_visible), sky_color * sky_visible, sky_amount);
+    return context.diffuse_color * ambient * context.occlusion;
 }
 
 // The engine's ambient light in its two parts: from the sky and the ground before the surface,
@@ -176,8 +194,7 @@ void DefaultAmbientParts(MaterialSurface surface, ShadingContext context, out fl
                    specular_occlusion;
     } else {
         // Without the map: two colors, the sky's from above and the ground's from below.
-        float3 ambient = lerp(ambient_ground.rgb * lerp(0.6, 1.0, sky_visible), ambient_sky.rgb * sky_visible, sky_amount);
-        diffuse = context.diffuse_color * ambient * context.occlusion;
+        diffuse = HemisphereAmbient(surface, context, ambient_sky.rgb, ambient_ground.rgb);
     }
 }
 

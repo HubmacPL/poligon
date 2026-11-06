@@ -105,6 +105,7 @@ struct FragmentFrameUniforms {
     glm::mat4 blend_inverse_view_projection{1.0f};
     glm::vec4 camera_absolute{0.0f};  // xyz: the camera's world position in floats
     glm::vec4 frame_time{0.0f};       // x: Environment::wind_time
+    glm::vec4 light_specular{0.0f};   // the sun's highlights (DirectionalLight::specular_color, or light_color)
 };
 
 // The sky light map (RenderSkyLightPass): the captured sky, faces kSkyCaptureSize pixels wide
@@ -800,6 +801,23 @@ inline bool IsSphereOutside(const ViewVolume& volume, const glm::vec3& center, f
     return false;
 }
 
+// True when the box, after `world_from_mesh`, lies wholly on the outer side of `plane`
+// ((normal, distance) as in ViewVolume). A zero normal is no plane: never behind it.
+inline bool IsBoxBehindPlane(const glm::mat4& world_from_mesh, const glm::vec3& box_min, const glm::vec3& box_max,
+                             const glm::vec4& plane) {
+    const glm::vec3 normal(plane);
+    if (normal == glm::vec3(0.0f)) {
+        return false;
+    }
+    const glm::vec3 center = glm::vec3(world_from_mesh * glm::vec4((box_min + box_max) * 0.5f, 1.0f));
+    const glm::vec3 half = (box_max - box_min) * 0.5f;
+    // The box's corner farthest along the normal.
+    const float reach = std::fabs(glm::dot(glm::vec3(world_from_mesh[0]), normal)) * half.x +
+                        std::fabs(glm::dot(glm::vec3(world_from_mesh[1]), normal)) * half.y +
+                        std::fabs(glm::dot(glm::vec3(world_from_mesh[2]), normal)) * half.z;
+    return glm::dot(normal, center) + reach + plane.w < 0.0f;
+}
+
 // True when the box, after `clip_from_mesh`, lies entirely outside the visible volume: all
 // eight corners are beyond the same side of it. A box that is only partly outside, or that
 // surrounds the volume, is never reported as outside.
@@ -1335,6 +1353,10 @@ struct Renderer::Impl {
         glm::vec4 tile_scale{1.0f};
         // Meters across each cascade's depth range (towards the sun).
         glm::vec4 depth_range{1.0f};
+        // Environment::shadow_focus_ahead: per cascade a plane across the ground behind the
+        // camera, (normal, distance) as in ViewVolume; casters wholly behind it are left out of
+        // that cascade (never terrain). A zero normal: none.
+        glm::vec4 focus_plane[kCascadeCount]{};
     };
 
     float CascadeTileScale(int cascade) const;

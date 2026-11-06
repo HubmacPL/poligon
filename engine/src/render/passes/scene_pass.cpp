@@ -116,6 +116,7 @@ void Renderer::Impl::RenderScenePass(FrameContext& frame) {
         frame_uniforms.camera_forward = glm::vec4(glm::normalize(glm::vec3(camera.target - camera.position)), 0.0f);
         frame_uniforms.light_direction = glm::vec4(light_direction, 0.0f);
         frame_uniforms.light_color = ToVec4(light.color);
+        frame_uniforms.light_specular = ToVec4(light.use_specular_color ? light.specular_color : light.color);
         if (environment.sky_light) {
             // Upward-facing surfaces see mostly sky between the zenith and the horizon;
             // downward-facing ones see the ground.

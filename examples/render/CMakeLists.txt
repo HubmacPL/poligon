@@ -25,3 +25,9 @@ poligon_add_material_shader(example_material_shader NAME example_leaves SOURCE m
 poligon_add_example(custom_pass ${CMAKE_BINARY_DIR}/test_output/example_custom_pass.png
                     ${CMAKE_BINARY_DIR}/bin/shaders/example_pulse.pshader)
 poligon_add_render_pass_shader(example_custom_pass NAME example_pulse SOURCE custom_pass/pulse.pass.hlsl)
+# Shadows focused ahead of the camera: trunks behind it cast none at 0.6.
+poligon_add_example(shadow_focus ${CMAKE_BINARY_DIR}/test_output/example_shadow_focus.png)
+# The sun's highlight color and a game's shader with ambient light from two given colors.
+poligon_add_example(sun_light ${CMAKE_BINARY_DIR}/test_output/example_sun_light.png
+                    ${CMAKE_BINARY_DIR}/bin/shaders/example_hemisphere.pshader)
+poligon_add_material_shader(example_sun_light NAME example_hemisphere SOURCE sun_light/hemisphere.material.hlsl)

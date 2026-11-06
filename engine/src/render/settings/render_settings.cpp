@@ -18,6 +18,8 @@ void VisitRenderSettings(RenderSettings& settings, RenderSettingsVisitor& visito
     visitor.Direction("sun.direction", sun.direction);
     visitor.ColorValue("sun.color", sun.color);
     visitor.ColorValue("sun.ambient", sun.ambient);
+    visitor.Bool("sun.use_specular_color", sun.use_specular_color);
+    visitor.ColorValue("sun.specular_color", sun.specular_color);
 
     visitor.Section("sky");
     visitor.Bool("sky.draw", environment.draw_sky);
@@ -48,6 +50,7 @@ void VisitRenderSettings(RenderSettings& settings, RenderSettingsVisitor& visito
     visitor.Float("shadows.distance", environment.shadow_distance, 5.0f, 300.0f);
     visitor.Bool("shadows.show_cascades", environment.show_shadow_cascades);
     visitor.Float("shadows.sun_size", environment.sun_angular_size, 0.0f, 10.0f);
+    visitor.Float("shadows.focus_ahead", environment.shadow_focus_ahead, 0.0f, 1.0f);
 
     visitor.Section("fog");
     visitor.Float("fog.density", environment.fog_density, 0.0f, 0.1f);

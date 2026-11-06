@@ -103,6 +103,7 @@ cbuffer FrameUniforms : register(b0, space3) {
     float4x4 blend_inverse_view_projection;
     float4 camera_absolute;       // xyz: the camera's world position in floats (SurfaceInput::absolute_position)
     float4 frame_time;            // x: Environment::wind_time, the game's own time in seconds
+    float4 light_specular;        // the sun's highlights: DirectionalLight::specular_color, or light_color
 };
 
 struct LocalLight {

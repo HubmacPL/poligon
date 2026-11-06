@@ -421,9 +421,19 @@ void Renderer::Impl::CullInstances(const glm::mat4& view_projection, const Casca
             const glm::mat4& list_projection = list == 0                ? view_projection
                                                : list < kSpotShadowList ? cascades->light_view_projection[list - 1]
                                                                         : lights.spot_view_projection[list - kSpotShadowList];
+            // In a cascade, casters wholly behind its focus plane (Environment::shadow_focus_ahead)
+            // are left out; terrain always casts.
+            const glm::vec4 focus_plane =
+                list >= 1 && list < kSpotShadowList && batch.terrain_id == 0 ? cascades->focus_plane[list - 1] : glm::vec4(0.0f);
+            const bool focused = glm::vec3(focus_plane) != glm::vec3(0.0f);
             sorted_instances.clear();
             for (std::uint32_t i = 0; i < batch.count; ++i) {
                 const glm::vec4& sphere = instance_spheres[i];
+                // The mesh's box, turned as the instance is (its sphere is far too large for a
+                // tall, thin thing such as a trunk).
+                if (focused && IsBoxBehindPlane(instance_sources[batch.first_source + i], mesh.bounds_min, mesh.bounds_max, focus_plane)) {
+                    continue;
+                }
                 if (!IsSphereOutside(volume, glm::vec3(sphere), sphere.w)) {
                     // In the picture, instances an earlier frame's depth hides are left out
                     // (never terrain: it is what hides).

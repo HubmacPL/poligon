@@ -53,6 +53,17 @@ Renderer::Impl::Cascades Renderer::Impl::ComputeCascades() const {
         }
         radius = std::ceil(radius * 8.0f) / 8.0f;
 
+        // Shadows focused ahead: casters farther behind the camera than (1 - focus) of the
+        // cascade's radius, along the view's direction on the ground, are left out of it. The
+        // cascade itself stays where it is (it already lies in front of the camera), so the
+        // ground at the feet and at the sides of the picture keeps its shadows.
+        const float focus = glm::clamp(environment.shadow_focus_ahead, 0.0f, 1.0f);
+        const glm::vec2 ahead(forward.x, forward.z);
+        if (focus > 0.0f && glm::length(ahead) > 1e-3f) {
+            const glm::vec2 normal = glm::normalize(ahead);
+            cascades.focus_plane[i] = glm::vec4(normal.x, 0.0f, normal.y, (1.0f - focus) * radius);
+        }
+
         // Move the center in whole shadow texels only; otherwise shadows shimmer as the camera moves.
         const float tile_scale = CascadeTileScale(i);
         cascades.tile_scale[i] = tile_scale;
@@ -108,7 +119,9 @@ void Renderer::Impl::RenderShadowPass(FrameContext& frame) {
             for (std::uint32_t i = 0; i < impl.draw_commands.size(); ++i) {
                 const DrawCommand& command = impl.draw_commands[i];
                 if (!IsBoxOutside(cascades.light_view_projection[cascade] * command.transform, command.bounds_min,
-                                  command.bounds_max, false)) {
+                                  command.bounds_max, false) &&
+                    !IsBoxBehindPlane(command.transform, command.bounds_min, command.bounds_max,
+                                      cascades.focus_plane[cascade])) {
                     impl.cascade_commands[cascade].push_back(i);
                 }
             }
