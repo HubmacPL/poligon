@@ -110,6 +110,13 @@ erosion and water maps; streamed land; instanced vegetation with impostors, plan
 rules, grass made by code; water surfaces; an asset cooker with block-compressed textures and
 archives; debug windows.
 
+Added after 0.1.0 (on `main`, not released yet): point and spot lights (spot lights cast shadows), render
+targets for a second camera, blended transparency, ground strips for roads, models loaded in
+the background with textures shared between them, a game's own material shaders and render
+passes (`docs/en/shaders.md`) with a development package `poligon-dev` to build a game
+against, impostors baked by the cooker and lit as their meshes, root motion in animation
+clips, convex hull and compound colliders, a far forest of painted trees beyond the plants.
+
 Not there yet: a user interface for games (menus, HUD beyond debug text), sound, navigation
 for animals, scripting, FSR 2 upscaling, a level editor, saving and loading games. The engine
 is for its author for now; the API may change between versions.

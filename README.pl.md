@@ -111,6 +111,13 @@ erozją i mapami wody; strumieniowany ląd; roślinność rysowana instancjami z
 rośliny sadzone regułami, trawa robiona kodem; powierzchnie wody; wypiekacz zasobów z
 kompresją tekstur i archiwami; okna debugowe.
 
+Doszło po 0.1.0 (na `main`, jeszcze bez wydania): światła punktowe i stożkowe (stożkowe z cieniem),
+cele renderowania dla drugiej kamery, przezroczystość z mieszaniem, pasy na ziemi dla dróg,
+modele wczytywane w tle ze wspólnymi teksturami, własne shadery materiałów i przebiegi gry
+(`docs/pl/shaders.md`) z paczką deweloperską `poligon-dev` do budowania gry, impostory
+wypiekane przez cooker i oświetlane jak ich siatki, ruch korzenia w klipach animacji,
+zderzacze z otoczek wypukłych i złożone, daleki las z namalowanych drzew za łatami roślin.
+
 Jeszcze nie ma: interfejsu dla gier (menu, HUD poza tekstem debugowym), dźwięku, nawigacji
 dla zwierząt, skryptów, skalowania FSR 2, edytora poziomów, zapisu i wczytywania gry. Silnik
 jest na razie dla autora; API może się zmieniać między wersjami.
