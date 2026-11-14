@@ -93,6 +93,12 @@ struct PostSettings {
     float temporal_aa_blend = 0.1f;
     // Undoes some of the softness of TAA: 0 = none, 0.5 = moderate.
     float sharpen = 0.0f;
+    // Contrast adaptive sharpening after tone mapping (AMD's FidelityFX CAS): sharpens more where
+    // the local contrast is low and less at strong edges, so it gives back the fine texture TAA
+    // softens without the rings of `sharpen`. adaptive_sharpness 0 to 1 is CAS's own knob (0
+    // still sharpens, with the least ringing). Off by default. See rendering.md.
+    bool adaptive_sharpening = false;
+    float adaptive_sharpness = 0.5f;
 
     // Color grading, applied around tone mapping. temperature: -1 cold (blue) to 1 warm
     // (orange); tint: -1 green to 1 magenta; saturation: 0 gray, 1 unchanged, above 1
@@ -264,13 +270,18 @@ struct Environment {
     float shadow_distance = 120.0f;
     // 0 to 1: how much the sun's shadows are focused on what lies ahead of the camera. 0 (the
     // default): everything that can cast a shadow into the picture does, also from behind the
-    // camera. Above 0: meshes, plants, impostors and ground cover farther behind the camera
+    // camera. Above 0: what of meshes, plants and ground cover lies farther behind the camera
     // than (1 - shadow_focus_ahead) of a cascade's radius, along the view's direction on the
-    // ground, cast no shadow in that cascade, so trees at the player's back no longer shade
+    // ground, casts no shadow in that cascade (cut off pixel by pixel, so a tree's shadow
+    // shortens smoothly as the camera turns), so trees at the player's back no longer shade
     // the ground in front when the sun is behind. The cascades themselves do not move; terrain,
     // spot lights and the clouds' shadow are not affected. 0.6 is about what older games did by
     // moving their shadow map ahead of the camera. Can change every frame.
     float shadow_focus_ahead = 0.0f;
+    // With shadow_focus_ahead above 0: casters are cut off at the plane pixel by pixel, and the
+    // shadow of what lies just past it fades in over this many meters (0 = a hard cut), so a
+    // shadow neither jumps nor ends in a line as the camera turns.
+    float shadow_focus_fade = 3.0f;
 
     // Fog: 0 turns it off; 0.01 hides things about 300 m away. Distant objects fade into fog_color.
     float fog_density = 0.0f;

@@ -171,6 +171,7 @@ MaterialInterpolants main(VertexInput input) {
     output.color = float4(object_color.rgb * brightness, object_color.a);
 #endif
     output.world_position = world_position;
+    output.clip_distance = dot(shadow_clip_plane.xyz, world_position) + shadow_clip_plane.w;
     output.fade = column3.w;
     output.instance = float2(brightness, InstanceRandom(foot));
     output.foot = foot;
@@ -217,6 +218,7 @@ MaterialInterpolants main(VertexInput input) {
     output.color = object_color;
 #endif
     output.world_position = world_position.xyz;
+    output.clip_distance = dot(shadow_clip_plane.xyz, world_position.xyz) + shadow_clip_plane.w;
     output.fade = wind_response.z;
     output.instance = float2(1.0, InstanceRandom(foot));
     output.foot = foot;

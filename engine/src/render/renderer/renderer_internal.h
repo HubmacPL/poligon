@@ -58,6 +58,7 @@ struct VertexFrameUniforms {
     glm::mat4 previous_view_projection{1.0f};  // the previous frame's, without its shift
     glm::vec4 previous_wind{0.0f};
     glm::vec4 motion{0.0f};
+    glm::vec4 shadow_clip_plane{0.0f};  // the shadow pass: the cascade's focus plane; zero elsewhere
 };
 
 struct ObjectUniforms {
@@ -106,6 +107,8 @@ struct FragmentFrameUniforms {
     glm::vec4 camera_absolute{0.0f};  // xyz: the camera's world position in floats
     glm::vec4 frame_time{0.0f};       // x: Environment::wind_time
     glm::vec4 light_specular{0.0f};   // the sun's highlights (DirectionalLight::specular_color, or light_color)
+    glm::vec4 focus_plane[kCascadeCount]{};  // per cascade the focus plane (Environment::shadow_focus_ahead); zero = none
+    glm::vec4 focus_fade{0.0f};       // x: meters over which shadows of casters just past a focus plane fade in (0 = a hard cut)
 };
 
 // The sky light map (RenderSkyLightPass): the captured sky, faces kSkyCaptureSize pixels wide
@@ -542,6 +545,8 @@ struct RenderPassData {
     double create_milliseconds = 0.0;
     std::vector<int> output_targets;  // per output: index into desc.targets, -1 = the scene
     bool writes_scene = false;
+    bool reads_bloom = false;     // reads "bloom" (BeforeToneMapping and after)
+    bool reads_exposure = false;  // reads "exposure"
     bool uses_depth = false;          // a mesh pass with the scene's depth as its depth target
     // What each texture of the package is bound to.
     struct TextureSource {
@@ -948,6 +953,15 @@ struct Renderer::Impl {
     // Automatic exposure's first half: mean logarithms over 16 x 16 blocks (shared by every view).
     SDL_GPUGraphicsPipeline* luminance_blocks_pipeline = nullptr;
     SDL_GPUTexture* luminance_blocks = nullptr;
+    // One pixel: the exposure multiplier tone mapping applies, for render passes that read
+    // "exposure" (UpdateExposureImage, shaders/post/exposure.frag.hlsl).
+    SDL_GPUGraphicsPipeline* exposure_pipeline = nullptr;
+    SDL_GPUTexture* exposure_image = nullptr;
+    // Contrast adaptive sharpening (PostSettings::adaptive_sharpening): tone mapping writes
+    // sharpen_source, the sharpening pass the output (shaders/post/sharpen.frag.hlsl). Made when first needed.
+    SDL_GPUGraphicsPipeline* sharpen_pipeline = nullptr;
+    SDL_GPUTexture* sharpen_source = nullptr;
+    glm::ivec2 sharpen_source_size{0};
     SDL_GPUGraphicsPipeline* taa_pipeline = nullptr;
     // Water: drawn after the scene from copies of the scene's color and depth.
 
@@ -1444,6 +1458,10 @@ struct Renderer::Impl {
         bool scene_after_depth = false;
         bool water_on = false;
         bool bloom_on = false;
+        // The bloom chain is also made when a render pass reads "bloom" (not added then unless bloom_on).
+        bool bloom_for_passes = false;
+        // exposure_image holds this frame's exposure (written once, at the first pass that reads it).
+        bool exposure_ready = false;
         // What the drawn sky and clouds are lit by and their brightness.
         DrawnSky sky{};
         // The size the scene is drawn at, and the output's.
@@ -1466,6 +1484,10 @@ struct Renderer::Impl {
     };
     // The passes of a frame, in the order EndFrame runs them; each in engine/src/render/passes.
     void RenderShadowPass(FrameContext& frame);
+    // The adapted brightness tone mapping divides by (white when automatic exposure is off).
+    SDL_GPUTexture* ExposureLuminance(const FrameContext& frame) const;
+    // Writes exposure_image once a frame, for render passes that read "exposure".
+    void UpdateExposureImage(FrameContext& frame);
     void RenderCloudShadowPass(FrameContext& frame);
     void RenderSkyLightPass(FrameContext& frame);
     void RenderSkyMirrorPass(FrameContext& frame);

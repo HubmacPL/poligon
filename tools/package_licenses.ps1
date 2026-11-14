@@ -29,6 +29,7 @@ function Copy-LicenseTexts([string]$licenses) {
     }
     $shaders = 'engine\src\render\shaders'
     Copy-Item "$shaders\third_party\xegtao\LICENSE" (Join-Path $licenses 'xegtao.txt')
+    Copy-Item "$shaders\third_party\fidelityfx_cas\LICENSE.txt" (Join-Path $licenses 'fidelityfx-cas.txt')
     Get-HeaderLicense "$shaders\common\atmosphere.hlsli" | Out-File -Encoding utf8 (Join-Path $licenses 'unreal-engine-sky-atmosphere.txt')
     Get-HeaderLicense "$shaders\post\agx.hlsli" | Out-File -Encoding utf8 (Join-Path $licenses 'agx-minimal.txt')
 }

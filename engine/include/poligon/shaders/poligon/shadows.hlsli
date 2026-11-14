@@ -43,6 +43,27 @@ void TentWeights(float offset, out float3 weights, out float3 positions) {
     }
 }
 
+// Meters from a shadow lookup to what blocks the sun there, from the average depth of the
+// blockers among 9 reads 3 shadow pixels apart; false when nothing blocks it.
+bool BlockerDistance(int cascade, float3 shadow_position, float2 tile_min, float2 tile_max, float texel, out float distance) {
+    int2 base = int2(shadow_position.xy / texel);
+    int2 lowest = int2(tile_min / texel);
+    int2 highest = int2(tile_max / texel);
+    float blocker_sum = 0.0;
+    float blockers = 0.0;
+    [unroll] for (int by = -1; by <= 1; ++by) {
+        [unroll] for (int bx = -1; bx <= 1; ++bx) {
+            float stored = shadow_texture.Load(int3(clamp(base + int2(bx, by) * 3, lowest, highest), 0));
+            if (stored < shadow_position.z - 0.0002) {
+                blocker_sum += stored;
+                blockers += 1.0;
+            }
+        }
+    }
+    distance = blockers > 0.0 ? (shadow_position.z - blocker_sum / blockers) * cascade_depth[cascade] : 0.0;
+    return blockers > 0.0;
+}
+
 // Shadow lookup in one cascade: 1 = lit, 0 = in shadow.
 float CascadeVisibility(int cascade, float3 world_position, float3 normal) {
     // Move the lookup point off the surface by two and a half shadow pixels (the filter's
@@ -101,6 +122,18 @@ float CascadeVisibility(int cascade, float3 world_position, float3 normal) {
         [unroll] for (int x = 0; x < 3; ++x) {
             float2 uv = clamp((center + float2(positions_x[x], positions_y[y])) * stretched, tile_min, tile_max);
             lit += weights_x[x] * weights_y[y] * shadow_texture.SampleCmpLevelZero(shadow_sampler, uv, depth);
+        }
+    }
+    // Shadows focused ahead (Environment::shadow_focus_ahead): casters are cut off at the
+    // cascade's focus plane; the shadow of what lies just past it fades in over focus_fade.x
+    // meters, so the cut leaves no line. Where the caster is: towards the sun, as far as the
+    // blockers' depth says. (A search of its own, so that the lookup above stays as it is.)
+    [branch] if (focus_fade.x > 0.0 && any(focus_plane[cascade].xyz != 0.0)) {
+        float caster_distance;
+        if (BlockerDistance(cascade, shadow_position.xyz, tile_min, tile_max, texel, caster_distance)) {
+            float3 caster = world_position - light_direction.xyz * caster_distance;
+            float past = dot(focus_plane[cascade].xyz, caster) + focus_plane[cascade].w;
+            lit = lerp(1.0, lit, saturate(past / focus_fade.x));
         }
     }
     return lit;

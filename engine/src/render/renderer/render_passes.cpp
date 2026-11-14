@@ -30,7 +30,7 @@ struct RenderPassFrameUniforms {
 };
 
 // The names a pass's shader may read that the engine binds.
-const char* const kFrameResourceNames[] = {"scene_color", "scene_depth", "motion", "ambient_occlusion"};
+const char* const kFrameResourceNames[] = {"scene_color", "scene_depth", "motion", "ambient_occlusion", "bloom", "exposure"};
 
 bool IsFrameResource(const std::string& name) {
     for (const char* resource : kFrameResourceNames) {
@@ -123,6 +123,8 @@ std::string Renderer::Impl::CreateRenderPassPipelines(const RenderPassDesc& desc
 
     // Textures: what each name is.
     data.texture_sources.clear();
+    data.reads_bloom = false;
+    data.reads_exposure = false;
     for (const ShaderTexture& texture : package.textures) {
         RenderPassData::TextureSource source;
         source.slot = texture.slot;
@@ -140,6 +142,11 @@ std::string Renderer::Impl::CreateRenderPassPipelines(const RenderPassDesc& desc
         }
         if (IsFrameResource(texture.name)) {
             source.frame = texture.name;
+            if ((texture.name == "bloom" || texture.name == "exposure") && desc.point < RenderPassPoint::BeforeToneMapping) {
+                return "texture '" + texture.name + "' is given from RenderPassPoint::BeforeToneMapping on (it is made after TAA)";
+            }
+            data.reads_bloom = data.reads_bloom || texture.name == "bloom";
+            data.reads_exposure = data.reads_exposure || texture.name == "exposure";
         }
         const bool engine_bound = source.target >= 0 || !source.frame.empty();
         if (engine_bound && texture.kind != ShaderTextureKind::Texture2D && !source.storage) {
@@ -513,6 +520,9 @@ void Renderer::Impl::RunRenderPasses(FrameContext& frame, RenderPassPoint point)
             depth_read = water_depth_copy;
         }
 
+        if (data.reads_exposure) {
+            UpdateExposureImage(frame);
+        }
         // Sampled textures by slot.
         SDL_GPUTextureSamplerBinding bindings[kMaxRenderPassTextures]{};
         SDL_GPUTexture* storage[kMaxRenderPassStorageTextures]{};
@@ -536,6 +546,11 @@ void Renderer::Impl::RunRenderPasses(FrameContext& frame, RenderPassPoint point)
                 binding.sampler = clamp_sampler;
             } else if (source.frame == "ambient_occlusion") {
                 binding.texture = frame.ao_on ? ao_target : white;
+            } else if (source.frame == "bloom") {
+                binding.texture = bloom_levels.front().texture;
+            } else if (source.frame == "exposure") {
+                binding.texture = exposure_image;
+                binding.sampler = clamp_sampler;
             } else if (source.target >= 0) {
                 const RenderPassViewImages::Target& target = images.targets[static_cast<size_t>(source.target)];
                 binding.texture = source.history ? target.textures[1 - target.current] : target.textures[target.current];

@@ -31,3 +31,9 @@ poligon_add_example(shadow_focus ${CMAKE_BINARY_DIR}/test_output/example_shadow_
 poligon_add_example(sun_light ${CMAKE_BINARY_DIR}/test_output/example_sun_light.png
                     ${CMAKE_BINARY_DIR}/bin/shaders/example_hemisphere.pshader)
 poligon_add_material_shader(example_sun_light NAME example_hemisphere SOURCE sun_light/hemisphere.material.hlsl)
+# A game's own final grade of the picture before tone mapping, reading "bloom" and "exposure".
+poligon_add_example(final_pass ${CMAKE_BINARY_DIR}/test_output/example_final_pass.png
+                    ${CMAKE_BINARY_DIR}/bin/shaders/example_grade.pshader)
+poligon_add_render_pass_shader(example_final_pass NAME example_grade SOURCE final_pass/grade.pass.hlsl)
+# Contrast adaptive sharpening after tone mapping: the detail TAA softens, given back.
+poligon_add_example(adaptive_sharpen ${CMAKE_BINARY_DIR}/test_output/example_adaptive_sharpen.png)

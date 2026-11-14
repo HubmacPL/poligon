@@ -34,6 +34,10 @@
 #include "poligon_shaders/impostor_depth_frag_spirv.h"
 #include "poligon_shaders/impostor_vert_dxil.h"
 #include "poligon_shaders/impostor_vert_spirv.h"
+#include "poligon_shaders/exposure_frag_dxil.h"
+#include "poligon_shaders/sharpen_frag_dxil.h"
+#include "poligon_shaders/sharpen_frag_spirv.h"
+#include "poligon_shaders/exposure_frag_spirv.h"
 #include "poligon_shaders/luminance_frag_dxil.h"
 #include "poligon_shaders/luminance_blocks_frag_dxil.h"
 #include "poligon_shaders/luminance_blocks_frag_spirv.h"
@@ -445,6 +449,10 @@ void Renderer::Impl::CreatePipelines() {
          sizeof(kLuminanceBlocksFragSpirv), SDL_GPU_TEXTUREFORMAT_R16_FLOAT, FullscreenBlend::Replace},
         {&luminance_pipeline, 2, kLuminanceFragDxil, sizeof(kLuminanceFragDxil), kLuminanceFragSpirv,
          sizeof(kLuminanceFragSpirv), kLuminanceFormat, FullscreenBlend::Replace},
+        {&exposure_pipeline, 1, kExposureFragDxil, sizeof(kExposureFragDxil), kExposureFragSpirv,
+         sizeof(kExposureFragSpirv), SDL_GPU_TEXTUREFORMAT_R32_FLOAT, FullscreenBlend::Replace},
+        {&sharpen_pipeline, 1, kSharpenFragDxil, sizeof(kSharpenFragDxil), kSharpenFragSpirv, sizeof(kSharpenFragSpirv),
+         kOutputFormat, FullscreenBlend::Replace},
         {&taa_pipeline, 4, kTaaFragDxil, sizeof(kTaaFragDxil), kTaaFragSpirv, sizeof(kTaaFragSpirv), kSceneFormat,
          FullscreenBlend::Replace},
         {&depth_copy_pipeline, 1, kDepthCopyFragDxil, sizeof(kDepthCopyFragDxil), kDepthCopyFragSpirv,

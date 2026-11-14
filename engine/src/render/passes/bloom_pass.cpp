@@ -19,7 +19,7 @@ void Renderer::Impl::RenderBloomPass(FrameContext& frame) {
 
     // --- Pass 6: bloom. A chain of ever smaller blurred copies of the scene, then mixed
     // back together from the smallest up. Automatic exposure reads the largest copy. ---
-    if (bloom_on || impl.post.auto_exposure) {
+    if (bloom_on || frame.bloom_for_passes || impl.post.auto_exposure) {
         SDL_GPUTexture* source = scene_image;
         float source_width = taa_on ? output_width : width;
         float source_height = taa_on ? output_height : height;
@@ -66,7 +66,7 @@ void Renderer::Impl::RenderBloomPass(FrameContext& frame) {
         impl.luminance_index = current;
         impl.has_luminance_history = true;
     }
-    if (bloom_on) {
+    if (bloom_on || frame.bloom_for_passes) {
         for (size_t i = impl.bloom_levels.size() - 1; i > 0; --i) {
             const BloomLevel& smaller = impl.bloom_levels[i];
             ParameterUniforms uniforms;

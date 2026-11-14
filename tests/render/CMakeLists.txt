@@ -49,6 +49,12 @@ poligon_add_render_test(shadow_focus_test)
 poligon_add_render_test(sun_light_test ${CMAKE_BINARY_DIR}/bin/shaders/test_hemisphere_ambient.pshader)
 poligon_add_material_shader(sun_light_test NAME test_hemisphere_ambient SOURCE shaders/hemisphere_ambient.material.hlsl)
 
+# Contrast adaptive sharpening after tone mapping (AMD FidelityFX CAS).
+poligon_add_render_test(adaptive_sharpen_test)
+# A game's final grade of the picture at BeforeToneMapping: "bloom" and "exposure" for render passes.
+poligon_add_render_test(final_pass_test ${CMAKE_BINARY_DIR}/bin/shaders/test_final_grade.pshader)
+poligon_add_render_pass_shader(final_pass_test NAME test_final_grade SOURCE shaders/final_grade.pass.hlsl)
+
 # A game's material shader (docs/en/shaders.md), built by poligon_shader_tool like a game's.
 poligon_add_render_test(material_shader_test ${CMAKE_BINARY_DIR}/bin/shaders/test_material.pshader
                         ${CMAKE_BINARY_DIR}/bin/shaders/test_extra.pshader)

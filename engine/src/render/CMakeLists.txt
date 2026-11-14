@@ -93,6 +93,7 @@ set(POLIGON_SHADER_SHARED
 #   stage:  vertex, fragment or compute
 #   symbol: array name prefix, for example kMeshVert -> kMeshVertDxil, kMeshVertSpirv
 #   header: header name prefix, for example mesh_vert -> mesh_vert_dxil.h, mesh_vert_spirv.h
+# Arguments after `header` go to the compiler as they are (a warning a third-party header needs off).
 function(poligon_embed_shader source stage symbol header)
   if(stage STREQUAL "vertex")
     set(profile vs_6_0)
@@ -115,8 +116,8 @@ function(poligon_embed_shader source stage symbol header)
     COMMAND ${CMAKE_COMMAND} -E make_directory ${output_dir}
     # Shaders carry [[vk::...]] attributes that only matter for SPIR-V; the DXIL compile would
     # report them as ignored, so that one warning is off here.
-    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -Wno-ignored-attributes -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common -I ${POLIGON_SHADER_LIBRARY_DIR} -I ${POLIGON_SHADER_INTERNAL_DIR} -T ${profile} -E main -Fo ${dxil} ${input}
-    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -spirv -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common -I ${POLIGON_SHADER_LIBRARY_DIR} -I ${POLIGON_SHADER_INTERNAL_DIR} -T ${profile} -E main -Fo ${spirv} ${input}
+    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -Wno-ignored-attributes -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common -I ${POLIGON_SHADER_LIBRARY_DIR} -I ${POLIGON_SHADER_INTERNAL_DIR} -T ${profile} -E main ${ARGN} -Fo ${dxil} ${input}
+    COMMAND ${DIRECTX_DXC_TOOL} -nologo -WX -spirv -I ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common -I ${POLIGON_SHADER_LIBRARY_DIR} -I ${POLIGON_SHADER_INTERNAL_DIR} -T ${profile} -E main ${ARGN} -Fo ${spirv} ${input}
     COMMAND ${CMAKE_COMMAND} -DINPUT=${dxil} -DOUTPUT=${output_dir}/${header}_dxil.h -DSYMBOL=${symbol}Dxil -P ${embed}
     COMMAND ${CMAKE_COMMAND} -DINPUT=${spirv} -DOUTPUT=${output_dir}/${header}_spirv.h -DSYMBOL=${symbol}Spirv -P ${embed}
     # Every shader may include the shared files (shaders/common, and the two fragment shaders
@@ -191,6 +192,8 @@ poligon_embed_shader(shaders/overlay/overlay.frag.hlsl fragment kOverlayFrag ove
 
 poligon_embed_shader(shaders/post/fullscreen.vert.hlsl vertex kFullscreenVert fullscreen_vert)
 poligon_embed_shader(shaders/post/tonemap.frag.hlsl fragment kTonemapFrag tonemap_frag)
+# AMD's portability header shifts untyped literals, which DXC warns about; the header stays as AMD wrote it.
+poligon_embed_shader(shaders/post/sharpen.frag.hlsl fragment kSharpenFrag sharpen_frag -Wno-ambig-lit-shift)
 poligon_embed_shader(shaders/post/gtao_prefilter.comp.hlsl compute kGtaoPrefilterComp gtao_prefilter_comp)
 poligon_embed_shader(shaders/post/gtao_main_low.comp.hlsl compute kGtaoMainLowComp gtao_main_low_comp)
 poligon_embed_shader(shaders/post/gtao_main_medium.comp.hlsl compute kGtaoMainMediumComp gtao_main_medium_comp)
@@ -205,4 +208,5 @@ poligon_embed_shader(shaders/post/bloom_up.frag.hlsl fragment kBloomUpFrag bloom
 poligon_embed_shader(shaders/post/luminance_blocks.frag.hlsl fragment kLuminanceBlocksFrag luminance_blocks_frag)
 poligon_embed_shader(shaders/post/occlusion_depth.frag.hlsl fragment kOcclusionDepthFrag occlusion_depth_frag)
 poligon_embed_shader(shaders/post/luminance.frag.hlsl fragment kLuminanceFrag luminance_frag)
+poligon_embed_shader(shaders/post/exposure.frag.hlsl fragment kExposureFrag exposure_frag)
 poligon_embed_shader(shaders/post/taa.frag.hlsl fragment kTaaFrag taa_frag)

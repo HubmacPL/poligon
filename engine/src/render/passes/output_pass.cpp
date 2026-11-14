@@ -8,6 +8,32 @@
 
 namespace poligon {
 
+SDL_GPUTexture* Renderer::Impl::ExposureLuminance(const FrameContext& frame) const {
+    if (!post.auto_exposure) {
+        return frame.white;
+    }
+    if (frame.sky.separate) {
+        // The brightness the sky was drawn for (MakeDrawnSky): the previous frame's, so
+        // that the sky's own brightness comes out exact; the exposure follows a frame behind.
+        return frame.sky.luminance;
+    }
+    return luminance_targets[luminance_index];
+}
+
+void Renderer::Impl::UpdateExposureImage(FrameContext& frame) {
+    if (frame.exposure_ready) {
+        return;
+    }
+    // The same multiplier the tone mapping works out per pixel (tonemap.frag.hlsl).
+    SDL_GPUTextureSamplerBinding binding{};
+    binding.texture = ExposureLuminance(frame);
+    binding.sampler = clamp_sampler;
+    const glm::vec4 uniforms[2] = {glm::vec4(post.exposure, 0.0f, 0.0f, post.auto_exposure ? 1.0f : 0.0f),
+                                   glm::vec4(post.auto_exposure_target, post.auto_exposure_min, post.auto_exposure_max, 0.0f)};
+    DrawFullscreenPass(frame.commands, exposure_image, false, exposure_pipeline, &binding, 1, uniforms, sizeof(uniforms));
+    frame.exposure_ready = true;
+}
+
 void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
     Impl& impl = *this;
     SDL_GPUCommandBuffer* commands = frame.commands;
@@ -62,12 +88,7 @@ void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
         bindings[0].sampler = impl.linear_clamp_sampler;
         bindings[1].texture = bloom_on ? impl.bloom_levels[0].texture : white;
         bindings[1].sampler = impl.linear_clamp_sampler;
-        bindings[2].texture = impl.post.auto_exposure ? impl.luminance_targets[impl.luminance_index] : white;
-        if (impl.post.auto_exposure && frame.sky.separate) {
-            // The brightness the sky was drawn for (MakeDrawnSky): the previous frame's, so
-            // that the sky's own brightness comes out exact; the exposure follows a frame behind.
-            bindings[2].texture = frame.sky.luminance;
-        }
+        bindings[2].texture = impl.ExposureLuminance(frame);
         bindings[2].sampler = impl.clamp_sampler;
         bindings[3].texture = debug_image;
         bindings[3].sampler = impl.linear_clamp_sampler;
@@ -98,8 +119,32 @@ void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
             uniforms.lut_min = glm::vec4(lut->domain_min, static_cast<float>(lut->size));
             uniforms.lut_scale = glm::vec4(1.0f / (lut->domain_max - lut->domain_min), 1.0f);
         }
-        impl.DrawFullscreenPass(commands, impl.output_target, false, impl.tonemap_pipeline, bindings, 5, &uniforms,
+        // With contrast adaptive sharpening the tone-mapped picture goes to an image of its own,
+        // which the sharpening pass reads and writes into the output (not in debug views).
+        const bool adaptive_sharpening = impl.post.adaptive_sharpening && debug_mode == 0.0f;
+        SDL_GPUTexture* tone_mapped = impl.output_target;
+        if (adaptive_sharpening) {
+            const glm::ivec2 size(impl.config.width, impl.config.height);
+            if (impl.sharpen_source == nullptr || impl.sharpen_source_size != size) {
+                if (impl.sharpen_source != nullptr) {
+                    ReleaseTrackedTexture(impl.device, impl.sharpen_source);
+                }
+                impl.sharpen_source = impl.CreateTarget(kOutputFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+                                                        size.x, size.y, SDL_GPU_SAMPLECOUNT_1, nullptr, "sharpening source image");
+                impl.sharpen_source_size = size;
+            }
+            tone_mapped = impl.sharpen_source;
+        }
+        impl.DrawFullscreenPass(commands, tone_mapped, false, impl.tonemap_pipeline, bindings, 5, &uniforms,
                                 sizeof(uniforms));
+        if (adaptive_sharpening) {
+            SDL_GPUTextureSamplerBinding source{};
+            source.texture = impl.sharpen_source;
+            source.sampler = impl.clamp_sampler;
+            const glm::vec4 sharpen(glm::clamp(impl.post.adaptive_sharpness, 0.0f, 1.0f), static_cast<float>(impl.config.width),
+                                    static_cast<float>(impl.config.height), 0.0f);
+            impl.DrawFullscreenPass(commands, impl.output_target, false, impl.sharpen_pipeline, &source, 1, &sharpen, sizeof(sharpen));
+        }
     }
 
     impl.RunRenderPasses(frame, RenderPassPoint::AfterToneMapping);

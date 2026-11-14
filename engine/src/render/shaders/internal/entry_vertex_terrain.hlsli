@@ -98,6 +98,7 @@ MaterialInterpolants main(VertexInput input) {
     output.uv1 = state.uv1;
     output.world_tangent = float4(0.0, 0.0, 0.0, 0.0);
     output.world_position = world_position;
+    output.clip_distance = 0.0;  // terrain always casts (Environment::shadow_focus_ahead)
     output.fade = 1.0;
     output.instance = float2(1.0, 0.0);
     output.foot = float3(0.0, 0.0, 0.0);

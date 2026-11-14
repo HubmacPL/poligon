@@ -6,6 +6,9 @@
 
 struct MaterialInterpolants {
     float4 clip_position : SV_Position;
+    // Below 0 the card cuts the triangle off there, pixel by pixel: the shadow pass's focus plane
+    // (Environment::shadow_focus_ahead); 0 in every other pass.
+    float clip_distance : SV_ClipDistance0;
     float3 world_normal : TEXCOORD0;
     float4 color : TEXCOORD1;
     float2 uv : TEXCOORD2;

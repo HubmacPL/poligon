@@ -51,6 +51,7 @@ void VisitRenderSettings(RenderSettings& settings, RenderSettingsVisitor& visito
     visitor.Bool("shadows.show_cascades", environment.show_shadow_cascades);
     visitor.Float("shadows.sun_size", environment.sun_angular_size, 0.0f, 10.0f);
     visitor.Float("shadows.focus_ahead", environment.shadow_focus_ahead, 0.0f, 1.0f);
+    visitor.Float("shadows.focus_fade", environment.shadow_focus_fade, 0.0f, 20.0f);
 
     visitor.Section("fog");
     visitor.Float("fog.density", environment.fog_density, 0.0f, 0.1f);
@@ -108,6 +109,8 @@ void VisitRenderSettings(RenderSettings& settings, RenderSettingsVisitor& visito
     visitor.Bool("post.temporal_aa", post.temporal_aa);
     visitor.Float("post.temporal_aa_blend", post.temporal_aa_blend, 0.02f, 1.0f);
     visitor.Float("post.sharpen", post.sharpen, 0.0f, 1.5f);
+    visitor.Bool("post.adaptive_sharpening", post.adaptive_sharpening);
+    visitor.Float("post.adaptive_sharpness", post.adaptive_sharpness, 0.0f, 1.0f);
     visitor.Float("post.temperature", post.temperature, -1.0f, 1.0f);
     visitor.Float("post.tint", post.tint, -1.0f, 1.0f);
     visitor.Float("post.saturation", post.saturation, 0.0f, 2.0f);

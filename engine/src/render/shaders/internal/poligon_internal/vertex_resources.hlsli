@@ -15,6 +15,9 @@ cbuffer VertexFrameUniforms : register(b0, space1) {
     float4x4 previous_view_projection;  // the previous frame's, without its shift
     float4 previous_wind;               // the previous frame's wind
     float4 motion;                      // x: 1 = work out the motion
+    // The shadow pass: a cascade's focus plane (Environment::shadow_focus_ahead), (normal, distance)
+    // relative to the camera; what lies behind it is cut off. Zero elsewhere: nothing is cut.
+    float4 shadow_clip_plane;
 };
 
 cbuffer ObjectUniforms : register(b1, space1) {

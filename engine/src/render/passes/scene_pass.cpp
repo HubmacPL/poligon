@@ -92,6 +92,10 @@ void Renderer::Impl::RenderScenePass(FrameContext& frame) {
         frame_uniforms.cascade_texel = cascades.texel_size;
         frame_uniforms.cascade_scale = cascades.tile_scale;
         frame_uniforms.cascade_depth = cascades.depth_range;
+        for (int i = 0; i < kCascadeCount; ++i) {
+            frame_uniforms.focus_plane[i] = cascades.focus_plane[i];
+        }
+        frame_uniforms.focus_fade = glm::vec4(glm::max(environment.shadow_focus_fade, 0.0f), 0.0f, 0.0f, 0.0f);
         // Shadows soften with distance from what casts them: the sun is a disc, not a point.
         const float sun_size = glm::radians(glm::clamp(environment.sun_angular_size, 0.0f, 10.0f));
         frame_uniforms.shadow_soft =

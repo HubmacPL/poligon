@@ -157,6 +157,9 @@ void Renderer::Impl::RenderShadowPass(FrameContext& frame) {
             frame_uniforms.view_projection = cascades.light_view_projection[cascade];
             frame_uniforms.wind = impl.WindUniform();
             frame_uniforms.trample = impl.trample_info;
+            // Casters are cut off at the cascade's focus plane pixel by pixel (SV_ClipDistance), so a
+            // shadow ends smoothly where the plane runs as the camera turns.
+            frame_uniforms.shadow_clip_plane = cascades.focus_plane[cascade];
             SDL_PushGPUVertexUniformData(commands, 0, &frame_uniforms, sizeof(frame_uniforms));
 
             for (const std::uint32_t command_index : impl.cascade_commands[cascade]) {

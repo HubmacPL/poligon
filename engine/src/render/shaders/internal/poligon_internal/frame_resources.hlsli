@@ -104,6 +104,8 @@ cbuffer FrameUniforms : register(b0, space3) {
     float4 camera_absolute;       // xyz: the camera's world position in floats (SurfaceInput::absolute_position)
     float4 frame_time;            // x: Environment::wind_time, the game's own time in seconds
     float4 light_specular;        // the sun's highlights: DirectionalLight::specular_color, or light_color
+    float4 focus_plane[4];        // per cascade the focus plane (Environment::shadow_focus_ahead), relative to the camera; zero = none
+    float4 focus_fade;            // x: meters over which shadows of casters past a focus plane fade in
 };
 
 struct LocalLight {
