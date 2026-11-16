@@ -119,6 +119,22 @@ player.PlayOnLayer(upper, reload, 0.2f);            // the upper body changes; t
 - State: `GetLayersState()` and `SetLayersState(state)` give and take the layers above 0 as values (`AnimationLayersState`: `count` and an array of `AnimationLayerState`, which has the fields of `AnimationPlayerState` and the layer's weight), beside `GetState()` for layer 0. The layers themselves (how many, override or additive, joint weights) are the player's setup, made before the state is set. Registered for flecs as in `tests/animation/animation_layers_test.cpp`: `AnimationLayerState`'s members, then `.member<poligon::AnimationLayerState>("layers", poligon::kMaxAnimationLayers - 1)`.
 - Test: `tests/animation/animation_layers_test.cpp` (a skeleton with a leg and a spine with an arm under the pelvis: walk below and wave above posed as each clip at 0.5 s within 0.002; a fade on the upper layer leaves the leg and pelvis to the bit; an additive recoil at 0.5 gives half the push, 0.1000 of 0.2, and half the turn, 9.99 of 20 degrees; a layer half way through its fade in is half in; after a stop's fade layer 0's pose; two players and a fresh one given both states agree to the bit; the layers' state in the state hash). Example: `examples/animation/animation_layers`.
 
+## Joints no vertex follows (camera, attachment points)
+
+A skeleton keeps only the joints some vertex follows and the nodes above them (so that levels of one model agree), which leaves out joints a game needs though nothing is skinned to them: the first-person camera's place at the head, the point a weapon hangs on at a hand, which the game's clips move (gap 53 of the port). The asset list keeps them:
+
+```
+model hands/hunter
+source hunter_arms.gltf
+keep_joint CameraPosition
+keep_joint AttachHandLeft
+keep_joint AttachHandRight
+```
+
+- `keep_joint NAME` (one line each) keeps that node of the file in the skeleton, with the nodes above it, and with what the clips do to it. A name the file has no node of stops the cook with `keep_joint NAME: FILE has no node of that name`. `keep_joint *` keeps every node a skin names as a joint (with or without weights) and every node a clip moves. From code: `ModelImportOptions::extra_joints` and `keep_all_joints`. Without the lines the skeleton is as before.
+- `AnimationPlayer::GetJointModelMatrices()` gives where each joint is at the current moment in the model's own space (the joint matrix without its inverse bind matrix), whatever bind pose the file gave a joint without vertices: a weapon is drawn at `model place * GetJointModelMatrices()[grip]`, the camera put at `model place * GetJointModelMatrices()[camera]`.
+- Test: in `tests/assets/assets_test.cpp` a skinned arm with "eye" (in the skin, no weights) and "grip" (under the arm, not in the skin), both moved 0.3 m by the clip: without `keep_joint` neither is in the cooked skeleton; with the names or with `*` both are; half way through the clip "eye" is at (0.15, 0.5, 0) and "grip" at (-0.247, 1.460, 0) on the arm the clip has turned 45 degrees; a misspelt name is an error naming it. Example: `examples/animation/animation_layers` follows its hand with `GetJointModelMatrices`.
+
 ## Known limits
 
 - Normals of a skinned mesh are correct for joints that rotate and scale evenly; uneven scaling of a joint would need more math.

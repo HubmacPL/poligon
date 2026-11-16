@@ -269,6 +269,10 @@ public:
     // One matrix per joint for the current moment, for Renderer::DrawSkinnedMesh and
     // DrawModel. Before the first Play: the rest pose.
     const std::vector<glm::mat4>& GetJointMatrices();
+    // Where each joint is at the current moment in the model's own space (without its inverse bind
+    // matrix): for hanging something on a joint (a weapon on a hand: model place * this) or
+    // putting the camera at a joint, whatever bind pose the file gave it.
+    const std::vector<glm::mat4>& GetJointModelMatrices();
 
 private:
     struct Impl;

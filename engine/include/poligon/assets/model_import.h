@@ -22,8 +22,13 @@ struct ModelImportOptions {
     // Nodes of the file to make joints of the skeleton too (with the nodes above them), though
     // no vertex follows them here: the joints that simpler levels of the same model follow, so
     // that the full model's skeleton has every joint of every level (the cooker passes them).
-    // A name the file has no node of is left out.
+    // A name the file has no node of is left out. The asset list's "keep_joint NAME" lines come
+    // here too: joints no vertex follows that a game needs (a camera at the eyes, the point a
+    // weapon hangs on), which clips move.
     std::vector<std::string> extra_joints;
+    // Every node a skin names as a joint (whether or not a vertex follows it) and every node a
+    // clip moves (the asset list's "keep_joint *").
+    bool keep_all_joints = false;
 };
 bool LoadModelFromFile(const char* path, Model& model, std::string& error, const ModelImportOptions& options);
 

@@ -119,6 +119,22 @@ player.PlayOnLayer(upper, reload, 0.2f);            // góra ciała się zmienia
 - Stan: `GetLayersState()` i `SetLayersState(state)` dają i przyjmują warstwy nad 0 jako wartości (`AnimationLayersState`: `count` i tablica `AnimationLayerState`, która ma pola `AnimationPlayerState` i wagę warstwy), obok `GetState()` dla warstwy 0. Same warstwy (ile, zastępujące czy dodawane, wagi kości) są ustawieniem odtwarzacza, robionym przed ustawieniem stanu. Rejestracja we flecs jak w `tests/animation/animation_layers_test.cpp`: pola `AnimationLayerState`, potem `.member<poligon::AnimationLayerState>("layers", poligon::kMaxAnimationLayers - 1)`.
 - Test: `tests/animation/animation_layers_test.cpp` (szkielet z nogą oraz kręgosłupem z ręką pod miednicą: chód na dole i machanie na górze ułożone jak każdy klip w 0,5 s z dokładnością 0,002; przejście w górnej warstwie zostawia nogę i miednicę co do bitu; dodawany odrzut przy 0,5 daje połowę pchnięcia, 0,1000 z 0,2, i połowę obrotu, 9,99 z 20 stopni; warstwa w połowie narastania jest w połowie; po wygaszeniu poza warstwy 0; dwa odtwarzacze i świeży z obydwoma stanami zgadzają się co do bitu; stan warstw w hashu stanu). Przykład: `examples/animation/animation_layers`.
 
+## Kości bez wierzchołków (kamera, punkty przypięcia)
+
+Szkielet zostawia tylko kości, za którymi idzie jakiś wierzchołek, i węzły nad nimi (żeby poziomy jednego modelu się zgadzały), co wyrzuca kości potrzebne grze, choć nic do nich nie jest przypięte: miejsce kamery pierwszej osoby przy głowie, punkt, na którym wisi broń przy dłoni, które klipy gry ruszają (luka 53 portu). Lista assetów je zostawia:
+
+```
+model hands/hunter
+source hunter_arms.gltf
+keep_joint CameraPosition
+keep_joint AttachHandLeft
+keep_joint AttachHandRight
+```
+
+- `keep_joint NAZWA` (po jednej w wierszu) zostawia ten węzeł pliku w szkielecie, z węzłami nad nim i z tym, co robią z nim klipy. Nazwa, której węzła plik nie ma, zatrzymuje gotowanie z `keep_joint NAZWA: PLIK has no node of that name`. `keep_joint *` zostawia każdy węzeł, który skóra wymienia jako kość (z wagami albo bez), i każdy węzeł, który rusza klip. Z kodu: `ModelImportOptions::extra_joints` i `keep_all_joints`. Bez tych wierszy szkielet jest jak dotąd.
+- `AnimationPlayer::GetJointModelMatrices()` daje, gdzie jest każda kość w bieżącej chwili w przestrzeni modelu (macierz kości bez odwrotnej macierzy bind), bez względu na to, jaką pozę bind plik dał kości bez wierzchołków: broń rysuje się w `położenie modelu * GetJointModelMatrices()[grip]`, kamerę stawia w `położenie modelu * GetJointModelMatrices()[camera]`.
+- Test: w `tests/assets/assets_test.cpp` skórowane ramię z „eye” (w skórze, bez wag) i „grip” (pod ramieniem, poza skórą), obie przesuwane przez klip o 0,3 m: bez `keep_joint` żadnej nie ma w ugotowanym szkielecie; z nazwami albo z `*` są obie; w połowie klipu „eye” jest w (0,15; 0,5; 0), a „grip” w (−0,247; 1,460; 0) na ramieniu obróconym przez klip o 45 stopni; błędna nazwa to błąd, który ją wymienia. Przykład: `examples/animation/animation_layers` śledzi dłoń przez `GetJointModelMatrices`.
+
 ## Znane ograniczenia
 
 - Normalne siatki ze skinningiem są poprawne dla stawów, które się obracają i skalują równomiernie; nierównomierna skala stawu wymagałaby dodatkowej matematyki.

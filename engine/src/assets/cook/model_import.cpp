@@ -482,6 +482,21 @@ bool LoadModelFromFile(const char* path, Model& model, std::string& error, const
         }
     }
     if (!bone_names.empty()) {
+        if (options.keep_all_joints) {
+            for (unsigned int i = 0; i < scene->mNumMeshes; ++i) {
+                for (unsigned int b = 0; b < scene->mMeshes[i]->mNumBones; ++b) {
+                    bone_names.insert(scene->mMeshes[i]->mBones[b]->mName.C_Str());
+                }
+            }
+            for (unsigned int a = 0; a < scene->mNumAnimations; ++a) {
+                for (unsigned int c = 0; c < scene->mAnimations[a]->mNumChannels; ++c) {
+                    const char* name = scene->mAnimations[a]->mChannels[c]->mNodeName.C_Str();
+                    if (scene->mRootNode->FindNode(name) != nullptr) {
+                        bone_names.insert(name);
+                    }
+                }
+            }
+        }
         for (const std::string& name : options.extra_joints) {
             if (scene->mRootNode->FindNode(name.c_str()) != nullptr) {
                 bone_names.insert(name);

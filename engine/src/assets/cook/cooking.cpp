@@ -468,9 +468,17 @@ bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& s
             import_options.extra_joints.push_back(joint.name);
         }
     }
+    import_options.extra_joints.insert(import_options.extra_joints.end(), entry.keep_joints.begin(), entry.keep_joints.end());
+    import_options.keep_all_joints = entry.keep_all_joints;
     Model model;
     if (!LoadModelFromFile((source_folder / entry.source).string().c_str(), model, error, import_options)) {
         return false;
+    }
+    for (const std::string& name : entry.keep_joints) {
+        if (model.skeleton.FindJoint(name.c_str()) < 0) {
+            error = "keep_joint " + name + ": " + entry.source + (model.skeleton.joints.empty() ? " has no skeleton" : " has no node of that name");
+            return false;
+        }
     }
     if (!model.skeleton.joints.empty()) {
         // A joint only simpler levels follow has its bind pose from the level that follows it
@@ -958,6 +966,12 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
             (is_texture ? entry.max_size : entry.texture_max_size) = static_cast<int>(size);
         } else if (key == "lod" && !is_texture) {
             entry.lods.push_back(value);
+        } else if (key == "keep_joint" && !is_texture) {
+            if (value == "*") {
+                entry.keep_all_joints = true;
+            } else {
+                entry.keep_joints.push_back(value);
+            }
         } else if (key == "impostor" && !is_texture) {
             if (value == "bake") {
                 entry.bake_impostor = true;

@@ -181,6 +181,45 @@ std::vector<std::uint8_t> MakeArmWithEyeBin() {
     return bytes;
 }
 
+// MakeArmWithEyeGltf with a fourth joint, "grip" under "arm", that is not in the skin at all (a
+// point a weapon hangs on), and a second channel in the clip that moves "eye" and "grip" 0.3 m
+// along x in the second (from (0, 0.5, 0) to (0.3, 0.5, 0) under their parents). Its binary part
+// is MakeArmWithEyeBin's and the two keys.
+std::string MakeArmWithGripGltf() {
+    std::string text = MakeArmWithEyeGltf();
+    const auto replace = [&text](const std::string& from, const std::string& to) {
+        const size_t at = text.find(from);
+        if (at == std::string::npos) {
+            std::printf("  the test's glTF lacks %s\n", from.c_str());
+            text = "not a model";
+            return;
+        }
+        text.replace(at, from.size(), to);
+    };
+    replace(R"({"name": "arm", "translation": [0, 1, 0]})", R"({"name": "arm", "translation": [0, 1, 0], "children": [4]})");
+    replace(R"({"name": "eye", "translation": [0, 0.5, 0]})",
+            R"({"name": "eye", "translation": [0, 0.5, 0]}, {"name": "grip", "translation": [0, 0.5, 0]})");
+    replace(R"("channels": [{"sampler": 0, "target": {"node": 2, "path": "rotation"}}])",
+            R"("channels": [{"sampler": 0, "target": {"node": 2, "path": "rotation"}}, {"sampler": 1, "target": {"node": 3, "path": "translation"}}, {"sampler": 1, "target": {"node": 4, "path": "translation"}}])");
+    replace(R"("samplers": [{"input": 5, "output": 6, "interpolation": "LINEAR"}])",
+            R"("samplers": [{"input": 5, "output": 6, "interpolation": "LINEAR"}, {"input": 5, "output": 7, "interpolation": "LINEAR"}])");
+    replace(R"({"uri": "arm_eye.bin", "byteLength": 464})", R"({"uri": "arm_grip.bin", "byteLength": 488})");
+    replace(R"({"buffer": 0, "byteOffset": 272, "byteLength": 192})",
+            R"({"buffer": 0, "byteOffset": 272, "byteLength": 192}, {"buffer": 0, "byteOffset": 464, "byteLength": 24})");
+    replace(R"({"bufferView": 6, "componentType": 5126, "count": 2, "type": "VEC4"})",
+            R"({"bufferView": 6, "componentType": 5126, "count": 2, "type": "VEC4"}, {"bufferView": 8, "componentType": 5126, "count": 2, "type": "VEC3"})");
+    return text;
+}
+
+std::vector<std::uint8_t> MakeArmWithGripBin() {
+    std::vector<std::uint8_t> bytes = MakeArmWithEyeBin();
+    for (const float value : {0.0f, 0.5f, 0.0f, 0.3f, 0.5f, 0.0f}) {
+        const auto* raw = reinterpret_cast<const std::uint8_t*>(&value);
+        bytes.insert(bytes.end(), raw, raw + sizeof(float));
+    }
+    return bytes;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -463,6 +502,65 @@ int main(int argc, char** argv) {
             renderer.EndFrame();
             Expect(level == 1, "50 m away the skinned model is drawn with its simpler level");
         }
+        // Joints no vertex follows that a game needs, kept by the list ("keep_joint"): "eye"
+        // (in the skin, without weights) and "grip" (not in the skin), both moved by the clip.
+        WriteText(source / "arm_grip.gltf", MakeArmWithGripGltf().c_str());
+        const std::vector<std::uint8_t> arm_grip_bin = MakeArmWithGripBin();
+        std::ofstream(source / "arm_grip.bin", std::ios::binary)
+            .write(reinterpret_cast<const char*>(arm_grip_bin.data()), static_cast<std::streamsize>(arm_grip_bin.size()));
+        const fs::path kept_list_path = root / "kept.txt";
+        WriteText(kept_list_path, "poligon-assets 1\n\nmodel hands/named\nsource arm_grip.gltf\nkeep_joint eye\nkeep_joint grip\n\n"
+                                  "model hands/all\nsource arm_grip.gltf\nkeep_joint *\n\nmodel hands/none\nsource arm_grip.gltf\n");
+        poligon::AssetList kept_list;
+        const fs::path kept_cooked = root / "cooked_kept";
+        Expect(poligon::LoadAssetList(kept_list_path.string().c_str(), kept_list, error) && kept_list.entries.size() == 3 &&
+                   kept_list.entries[0].keep_joints.size() == 2 && kept_list.entries[1].keep_all_joints,
+               "keep_joint lines are read");
+        const poligon::CookReport kept_cook =
+            poligon::CookAssets(kept_list, kept_list_path.string().c_str(), source.string().c_str(), kept_cooked.string().c_str());
+        if (!kept_cook.errors.empty()) {
+            std::printf("  %s\n", kept_cook.errors[0].c_str());
+        }
+        Expect(kept_cook.cooked == 3 && kept_cook.errors.empty(), "the models with kept joints are cooked");
+        {
+            poligon::AssetLibrary kept_library;
+            Expect(kept_library.Open(kept_cooked.string().c_str(), error), "their cooked folder opens");
+            const poligon::LoadedModel* named = kept_library.LoadModel(renderer, "hands/named", error);
+            const poligon::LoadedModel* all = kept_library.LoadModel(renderer, "hands/all", error);
+            const poligon::LoadedModel* none = kept_library.LoadModel(renderer, "hands/none", error);
+            Expect(none != nullptr && none->model.skeleton.FindJoint("eye") < 0 && none->model.skeleton.FindJoint("grip") < 0,
+                   "without keep_joint the joints no vertex follows are left out, as before");
+            Expect(all != nullptr && all->model.skeleton.FindJoint("eye") >= 0 && all->model.skeleton.FindJoint("grip") >= 0,
+                   "keep_joint * keeps the skin's joints and those the clip moves");
+            Expect(named != nullptr && named->animations != nullptr, "the named model loads with its clip");
+            if (named != nullptr && named->animations != nullptr) {
+                const int eye = named->model.skeleton.FindJoint("eye");
+                const int grip = named->model.skeleton.FindJoint("grip");
+                Expect(eye >= 0 && grip >= 0, "FindJoint finds the kept joints");
+                if (eye >= 0 && grip >= 0) {
+                    poligon::AnimationPlayer player(*named->animations);
+                    player.Play(0, 0.0f, false);
+                    player.Update(0.5f);
+                    const std::vector<glm::mat4>& joints = player.GetJointModelMatrices();
+                    const glm::vec3 eye_at(joints[static_cast<size_t>(eye)][3]);
+                    const glm::vec3 grip_at(joints[static_cast<size_t>(grip)][3]);
+                    // Half way: "eye" 0.15 m along x under "root"; "grip" the same under "arm", which the
+                    // clip has turned 45 degrees about z, 1 m up.
+                    const float c = std::cos(glm::radians(45.0f));
+                    const glm::vec3 grip_want(0.15f * c - 0.5f * c, 1.0f + 0.15f * c + 0.5f * c, 0.0f);
+                    std::printf("  half way through the clip: eye (%.4f %.4f %.4f), grip (%.4f %.4f %.4f)\n", eye_at.x, eye_at.y, eye_at.z,
+                                grip_at.x, grip_at.y, grip_at.z);
+                    Expect(glm::length(eye_at - glm::vec3(0.15f, 0.5f, 0.0f)) < 2e-3f, "the kept eye is where the clip puts it");
+                    Expect(glm::length(grip_at - grip_want) < 2e-3f, "the kept grip is where the clip puts it, on the turned arm");
+                }
+            }
+        }
+        WriteText(kept_list_path, "poligon-assets 1\n\nmodel hands/typo\nsource arm_grip.gltf\nkeep_joint gripp\n");
+        Expect(poligon::LoadAssetList(kept_list_path.string().c_str(), kept_list, error), "the list with a misspelt joint loads");
+        const poligon::CookReport typo_cook =
+            poligon::CookAssets(kept_list, kept_list_path.string().c_str(), source.string().c_str(), kept_cooked.string().c_str());
+        Expect(!typo_cook.errors.empty() && typo_cook.errors[0].find("keep_joint gripp") != std::string::npos,
+               "a keep_joint the file has no node of is an error naming it");
     }
 
     // --- The level file ---

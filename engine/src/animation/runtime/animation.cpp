@@ -344,6 +344,7 @@ struct AnimationPlayer::Impl {
     std::vector<ozz::math::SoaTransform> blended;
     std::vector<ozz::math::Float4x4> models;
     std::vector<glm::mat4> matrices;
+    std::vector<glm::mat4> model_matrices;  // GetJointModelMatrices: matrices without the inverse binds
     bool matrices_are_current = false;
 
     // Moves the layer's time on and returns its clip's root motion over that time, in the
@@ -899,6 +900,16 @@ void AnimationPlayer::SetLayersState(const AnimationLayersState& state) {
         layer.previous.context->Invalidate();
     }
     impl.matrices_are_current = false;
+}
+
+const std::vector<glm::mat4>& AnimationPlayer::GetJointModelMatrices() {
+    const std::vector<glm::mat4>& skinning = GetJointMatrices();
+    Impl& impl = *impl_;
+    impl.model_matrices.resize(skinning.size());
+    for (size_t i = 0; i < skinning.size(); ++i) {
+        impl.model_matrices[i] = skinning[i] * glm::inverse(impl.set->inverse_binds[i]);
+    }
+    return impl.model_matrices;
 }
 
 } // namespace poligon

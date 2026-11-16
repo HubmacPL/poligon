@@ -108,6 +108,12 @@ struct AssetEntry {
     // Simpler levels of detail, most detailed first: files whose nodes are named like the
     // full model's (a simpler level of node "Leaves" replaces node "Leaves").
     std::vector<std::string> lods;
+    // "keep_joint NAME" lines: joints of the file to keep in the skeleton though no vertex
+    // follows them (a camera's place, a weapon's grip), with what clips do to them; "keep_joint *"
+    // keeps every joint of the file's skins and every node a clip moves. A NAME the file has no
+    // node of is an error.
+    std::vector<std::string> keep_joints;
+    bool keep_all_joints = false;
     // A baked impostor file (impostor_baker), drawn as the farthest level.
     std::string impostor;
     // "impostor bake": the cooker bakes the impostor itself, after cooking, from the cooked

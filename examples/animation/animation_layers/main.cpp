@@ -65,7 +65,10 @@ int main() {
         }
         player.Update(1.0f / 60.0f);
         if (tick % 15 == 0) {
-            const std::vector<glm::mat4>& joints = player.GetJointMatrices();
+            // Where the joints are in the model's own space: what a rifle hung on the hand (or
+            // the camera at the eyes) follows, model place * this matrix. A model file's joints
+            // that no vertex follows are kept for this by the asset list's "keep_joint NAME".
+            const std::vector<glm::mat4>& joints = player.GetJointModelMatrices();
             const glm::vec3 foot_at(joints[static_cast<size_t>(foot)][3]);
             const glm::vec3 hand_at(joints[static_cast<size_t>(hand)][3]);
             std::printf("tick %2d: foot (%.2f %.2f %.2f), hand (%.2f %.2f %.2f)\n", tick, foot_at.x, foot_at.y, foot_at.z, hand_at.x, hand_at.y,
