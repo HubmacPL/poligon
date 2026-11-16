@@ -285,6 +285,8 @@ void Renderer::BeginFrame(const Camera& camera, const DirectionalLight& light, c
     impl_->environment = environment;
     impl_->ApplyAtmosphere();
     impl_->draw_commands.clear();
+    impl_->view_models.clear();
+    impl_->current_view_model = -1;
     impl_->blended_commands.clear();
     for (std::vector<RenderPassRun>& runs : impl_->render_pass_runs) {
         runs.clear();
@@ -455,6 +457,9 @@ void Renderer::DrawMeshInstances(MeshHandle mesh_handle, const Material& materia
     if (!impl_->in_frame) {
         FatalError("Renderer::DrawMeshInstances: call BeginFrame first");
     }
+    if (impl_->current_view_model >= 0) {
+        FatalError("Renderer::DrawMeshInstances: not within BeginViewModel and EndViewModel (DrawMesh, DrawSkinnedMesh, DrawModel only)");
+    }
     if (mesh_handle.id == 0 || mesh_handle.id > impl_->meshes.size() ||
         impl_->meshes[mesh_handle.id - 1].vertex_buffer == nullptr) {
         FatalError("Renderer::DrawMeshInstances: invalid or destroyed mesh handle");
@@ -497,6 +502,9 @@ void Renderer::DrawImpostorInstances(ImpostorHandle impostor, const glm::dvec3& 
                                      const InstanceOptions& options) {
     if (!impl_->in_frame) {
         FatalError("Renderer::DrawImpostorInstances: call BeginFrame first");
+    }
+    if (impl_->current_view_model >= 0) {
+        FatalError("Renderer::DrawImpostorInstances: not within BeginViewModel and EndViewModel");
     }
     if (impostor.id == 0 || impostor.id > impl_->impostors.size() || impl_->impostors[impostor.id - 1].color.id == 0) {
         FatalError("Renderer::DrawImpostorInstances: invalid or destroyed impostor handle");
@@ -581,6 +589,9 @@ void Renderer::DrawTerrain(TerrainHandle terrain, const TerrainMaterial& materia
                            const InstanceOptions& options) {
     if (!impl_->in_frame) {
         FatalError("Renderer::DrawTerrain: call BeginFrame first");
+    }
+    if (impl_->current_view_model >= 0) {
+        FatalError("Renderer::DrawTerrain: not within BeginViewModel and EndViewModel");
     }
     if (terrain.id == 0 || terrain.id > impl_->terrains.size() || impl_->terrains[terrain.id - 1].height_texture == nullptr) {
         FatalError("Renderer::DrawTerrain: invalid or destroyed terrain handle");
@@ -746,6 +757,9 @@ void Renderer::DrawWater(MeshHandle mesh, const glm::dvec3& origin, const glm::m
     if (!impl_->in_frame) {
         FatalError("Renderer::DrawWater: call BeginFrame first");
     }
+    if (impl_->current_view_model >= 0) {
+        FatalError("Renderer::DrawWater: not within BeginViewModel and EndViewModel");
+    }
     if (mesh.id == 0 || mesh.id > impl_->meshes.size() || impl_->meshes[mesh.id - 1].vertex_buffer == nullptr ||
         impl_->meshes[mesh.id - 1].skin_buffer != nullptr) {
         FatalError("Renderer::DrawWater: invalid, destroyed or skinned mesh handle");
@@ -901,9 +915,34 @@ void Renderer::DrawMesh(MeshHandle mesh, const glm::dvec3& origin, const glm::ma
     DrawMesh(mesh, origin, local, material);
 }
 
+void Renderer::BeginViewModel(const ViewModel& view_model) {
+    if (!impl_->in_frame) {
+        FatalError("Renderer::BeginViewModel: call BeginFrame first");
+    }
+    if (impl_->current_view_model >= 0) {
+        FatalError("Renderer::BeginViewModel: a view model is already open (EndViewModel first)");
+    }
+    if (!(view_model.near_plane > 0.0f && view_model.far_plane > view_model.near_plane && view_model.vertical_fov_degrees > 0.0f &&
+          view_model.vertical_fov_degrees < 180.0f)) {
+        FatalError("Renderer::BeginViewModel: needs 0 < near_plane < far_plane and an angle of view between 0 and 180 degrees");
+    }
+    impl_->view_models.push_back(view_model);
+    impl_->current_view_model = static_cast<int>(impl_->view_models.size()) - 1;
+}
+
+void Renderer::EndViewModel() {
+    if (impl_->current_view_model < 0) {
+        FatalError("Renderer::EndViewModel: no view model is open (BeginViewModel)");
+    }
+    impl_->current_view_model = -1;
+}
+
 void Renderer::EndFrame() {
     if (!impl_->in_frame) {
         FatalError("Renderer::EndFrame: call BeginFrame first");
+    }
+    if (impl_->current_view_model >= 0) {
+        FatalError("Renderer::EndFrame: a view model is still open (EndViewModel)");
     }
     Impl& impl = *impl_;
     const Camera& camera = impl.camera;
@@ -953,11 +992,13 @@ void Renderer::EndFrame() {
         // minus the added amount in normalized coordinates, i.e. -shift_x pixels to the right
         // and +shift_y pixels down. This is the shift in drawn pixels as TAA needs it.
         frame.jitter_pixels = glm::vec2(-shift_x, shift_y);
+        frame.jitter_clip = glm::vec2(shift_x * 2.0f / static_cast<float>(impl.render_width), shift_y * 2.0f / static_cast<float>(impl.render_height));
         impl.temporal_noise_offset = static_cast<float>(impl.frame_index % 16) * 5.588238f;
     } else {
         impl.temporal_noise_offset = 0.0f;
     }
     frame.projection = projection;
+    frame.view = view;
     frame.view_projection = projection * view;
     frame.previous_view_projection =
         impl.previous_view_projection * glm::translate(glm::mat4(1.0f), glm::vec3(camera.position - impl.previous_camera_position));
@@ -999,8 +1040,13 @@ void Renderer::EndFrame() {
     impl.PrepareCoverage(frame.unshifted_view_projection);
     int occluded_meshes = 0;
     impl.visible_commands.clear();
+    impl.view_model_commands.clear();
     for (std::uint32_t i = 0; i < impl.draw_commands.size(); ++i) {
         const DrawCommand& command = impl.draw_commands[i];
+        if (command.view_model >= 0) {
+            impl.view_model_commands.push_back(i);  // drawn by DrawViewModels, never culled
+            continue;
+        }
         if (!IsBoxOutside(view_projection * command.transform, command.bounds_min, command.bounds_max, true)) {
             if (impl.occlusion.ready) {
                 const glm::vec3 center(command.transform * glm::vec4((command.bounds_min + command.bounds_max) * 0.5f, 1.0f));

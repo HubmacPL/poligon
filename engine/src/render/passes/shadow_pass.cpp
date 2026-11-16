@@ -118,7 +118,7 @@ void Renderer::Impl::RenderShadowPass(FrameContext& frame) {
             impl.cascade_commands[cascade].clear();
             for (std::uint32_t i = 0; i < impl.draw_commands.size(); ++i) {
                 const DrawCommand& command = impl.draw_commands[i];
-                if (!IsBoxOutside(cascades.light_view_projection[cascade] * command.transform, command.bounds_min,
+                if (command.view_model < 0 && !IsBoxOutside(cascades.light_view_projection[cascade] * command.transform, command.bounds_min,
                                   command.bounds_max, false) &&
                     !IsBoxBehindPlane(command.transform, command.bounds_min, command.bounds_max,
                                       cascades.focus_plane[cascade])) {

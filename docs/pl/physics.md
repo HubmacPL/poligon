@@ -80,8 +80,35 @@ Bryły wypukłe i ciała złożone to zwykłe ciała: `convex_shapes_test` poró
 
 ## Promienie
 
-- `CastRay(origin, direction, max_distance)` zwraca pierwszą bryłę na drodze promienia: `hit`, `distance`, `position`, `normal` (w którą stronę zwrócona jest powierzchnia) i `body`. Postacie nie są trafiane.
+- `CastRay(origin, direction, max_distance)` zwraca pierwszą bryłę na drodze promienia: `hit`, `distance`, `position`, `normal` (w którą stronę zwrócona jest powierzchnia) i `body`. Postacie i bryły na kościach nie są trafiane (bryły na kościach: z `RayFilter`, niżej).
 - Zastosowania: w co trafia strzał, jak wysoko jest grunt pod punktem, czy coś stoi między dwoma punktami.
+
+## Bryły na kościach: trafienie w zwierzę
+
+Strzał musi wiedzieć, w którą część zwierzęcia trafił (luka 48 portu). Bryły na kościach postaci ze skórą idą za jej pozą, a promienie je trafiają:
+
+```cpp
+// Raz na postać: kapsuły (albo pudełka, kule) tam, gdzie leżą na modelu w pozie, w której
+// modelowano jego siatkę (przestrzeń modelu), każda na kości, za którą idą jej wierzchołki.
+const std::vector<poligon::BoneShape> shapes = {
+    poligon::MakeBoneCapsule(skeleton.FindJoint("Spine"), {0, 0.9f, -0.6f}, {0, 0.9f, 0.6f}, 0.3f),
+    poligon::MakeBoneCapsule(skeleton.FindJoint("FrontLeg"), {0, 0.8f, 0.5f}, {0, 0.1f, 0.5f}, 0.06f)};
+const poligon::BoneShapesHandle deer = world.AddBoneShapes(shapes.data(), 2, skeleton_joint_count);
+// W każdym tyknięciu, po przesunięciu animacji, z tym samym położeniem, które dostaje DrawModel:
+world.SetBoneShapesPose(deer, origin, local, player.GetJointMatrices().data(), skeleton_joint_count);
+// Strzał (bez własnych brył myśliwego):
+poligon::RayFilter filter;
+filter.ignore_bone_shapes = hunter;
+const poligon::RayHit hit = world.CastRay(muzzle, direction, 800.0f, filter);
+// hit.bone_shapes == deer, hit.joint: która kość; hit.position, hit.normal jak dla brył.
+```
+
+- Bryła porusza się tak jak wierzchołki jej kości: położeniem modelu (`origin`, `local`) razy macierz kości z `AnimationPlayer::GetJointMatrices`, więc opisuje się ją raz, w przestrzeni modelu, i nie trzeba macierzy bind. Z tych macierzy brany jest tylko obrót i przesunięcie (osie wyprostowane i długości 1), nie skala: rozmiary są takie, jak podane.
+- Każda bryła to kinematyczne ciało Jolt we własnej warstwie, która z niczym się nie zderza, więc bryły na kościach nie pchają i nie są pchane, a postacie przez nie przechodzą. `SetBoneShapesPose` je stawia (`SetPositionAndRotation` z Jolt, bez budzenia); są w `HashState`.
+- `CastRay` bez filtra nie trafia brył na kościach, jak dotąd; `CastRay(..., RayFilter)` trafia też je, chyba że `hit_bone_shapes` jest fałszem, i pomija bryły jednej postaci (`ignore_bone_shapes`) i jedno ciało (`ignore_body`). Trafienie w bryłę na kości daje `bone_shapes`, `bone_shape` (indeks w tablicy podanej do `AddBoneShapes`) i `joint`; `body` jest wtedy nieważne.
+- `FindNearestSkinVertex(model, joint_matrices, joint, point)` (`poligon/assets/model.h`) daje spośród wierzchołków, których najsilniejszą kością jest trafiona, ten najbliższy punktu, zgięty tak, jak zgina go renderer (`LoadedModel::model` trzyma wierzchołki i ich kości): gdzie dokładnie strzał trafił w skórę.
+- Bezwładne ciało (ragdoll: te same bryły jako ciała dynamiczne z połączeniami, `Ragdoll` z Jolt) nie jest zrobione; gra portu używa klipów śmierci.
+- Test: `tests/physics/bone_shapes_test.cpp` (dwie kości, tułów i ręka przesuwana przez klip o metr w bok: promień w dół tam, gdzie ręka zaczyna, trafia szczyt jej kapsuły na 1,750, kość 1; na końcu klipu ten sam promień trafia tułów na 0,950, kość 0, a metr obok znów rękę; brak trafienia bez filtra, z pominiętą postacią albo przy `hit_bone_shapes` fałszywym; bryły idą za obrotem modelu; usuniętych nic nie trafia; najbliższy wierzchołek skóry wychodzi w (1, 1,6, 0), gdzie przeniosła go poza; dwa światy zgadzają się co do bitu). Przykład: `examples/physics/bone_shapes` (idące zwierzę ostrzelane w nogi i tułów).
 
 ## Determinizm
 

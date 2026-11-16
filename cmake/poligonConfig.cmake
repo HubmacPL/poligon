@@ -43,6 +43,7 @@ find_dependency(flecs CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH
 find_dependency(imgui CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH)
 find_dependency(ozz-animation CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH)
 find_dependency(Jolt CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH)
+find_dependency(SDL3_mixer CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH)
 find_dependency(assimp CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH)
 list(REMOVE_AT CMAKE_PREFIX_PATH 0)
 

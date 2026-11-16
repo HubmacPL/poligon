@@ -49,6 +49,8 @@ poligon_add_render_test(shadow_focus_test)
 poligon_add_render_test(sun_light_test ${CMAKE_BINARY_DIR}/bin/shaders/test_hemisphere_ambient.pshader)
 poligon_add_material_shader(sun_light_test NAME test_hemisphere_ambient SOURCE shaders/hemisphere_ambient.material.hlsl)
 
+# View models: a first-person weapon with its own angle of view, in front of the scene.
+poligon_add_render_test(view_model_test)
 # Contrast adaptive sharpening after tone mapping (AMD FidelityFX CAS).
 poligon_add_render_test(adaptive_sharpen_test)
 # A game's final grade of the picture at BeforeToneMapping: "bloom" and "exposure" for render passes.

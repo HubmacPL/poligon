@@ -39,29 +39,34 @@ namespace poligon {
 
 namespace {
 
-// Bodies are sorted into two groups: those that never move and those that do. Things that
-// never move do not need to be tested against each other.
+// Bodies are sorted into groups: those that never move and those that do (things that never
+// move do not need to be tested against each other), and bone shapes, which touch nothing and
+// only rays with a filter see (AddBoneShapes).
 namespace Layers {
 constexpr JPH::ObjectLayer kStatic = 0;
 constexpr JPH::ObjectLayer kMoving = 1;
-constexpr JPH::ObjectLayer kCount = 2;
+constexpr JPH::ObjectLayer kBones = 2;
+constexpr JPH::ObjectLayer kCount = 3;
 } // namespace Layers
 
 namespace BroadPhaseLayers {
 constexpr JPH::BroadPhaseLayer kStatic(0);
 constexpr JPH::BroadPhaseLayer kMoving(1);
-constexpr JPH::uint kCount = 2;
+constexpr JPH::BroadPhaseLayer kBones(2);
+constexpr JPH::uint kCount = 3;
 } // namespace BroadPhaseLayers
 
 class BroadPhaseLayerInterface final : public JPH::BroadPhaseLayerInterface {
 public:
     JPH::uint GetNumBroadPhaseLayers() const override { return BroadPhaseLayers::kCount; }
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override {
-        return layer == Layers::kStatic ? BroadPhaseLayers::kStatic : BroadPhaseLayers::kMoving;
+        return layer == Layers::kStatic ? BroadPhaseLayers::kStatic
+               : layer == Layers::kBones ? BroadPhaseLayers::kBones
+                                         : BroadPhaseLayers::kMoving;
     }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
     const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override {
-        return layer == BroadPhaseLayers::kStatic ? "static" : "moving";
+        return layer == BroadPhaseLayers::kStatic ? "static" : layer == BroadPhaseLayers::kBones ? "bones" : "moving";
     }
 #endif
 };
@@ -69,6 +74,9 @@ public:
 class ObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLayerFilter {
 public:
     bool ShouldCollide(JPH::ObjectLayer layer, JPH::BroadPhaseLayer other) const override {
+        if (layer == Layers::kBones || other == BroadPhaseLayers::kBones) {
+            return false;
+        }
         return layer == Layers::kMoving || other == BroadPhaseLayers::kMoving;
     }
 };
@@ -76,6 +84,9 @@ public:
 class ObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter {
 public:
     bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override {
+        if (a == Layers::kBones || b == Layers::kBones) {
+            return false;
+        }
         return a == Layers::kMoving || b == Layers::kMoving;
     }
 };
@@ -336,6 +347,67 @@ CompoundPart MakeCylinderPart(const glm::vec3& a, const glm::vec3& b, float radi
     return MakePartBetween(ShapeKind::Cylinder, a, b, radius);
 }
 
+BoneShape MakeBoneCapsule(int joint, const glm::vec3& a, const glm::vec3& b, float radius) {
+    const CompoundPart part = MakePartBetween(ShapeKind::Capsule, a, b, radius);
+    BoneShape shape;
+    shape.joint = joint;
+    shape.kind = ShapeKind::Capsule;
+    shape.position = part.position;
+    shape.rotation = part.rotation;
+    shape.radius = part.radius;
+    shape.half_height = part.half_height;
+    return shape;
+}
+
+namespace {
+
+// A bone shape body carries which set and which shape it is: (set index + 1) << 32 | shape.
+constexpr JPH::uint64 kBoneUserDataShift = 32;
+
+// Which bodies a ray may hit (RayFilter).
+class RayBodyFilter final : public JPH::BodyFilter {
+public:
+    RayBodyFilter(const std::vector<JPH::BodyID>* ignored_bones, JPH::BodyID ignored_body)
+        : ignored_bones_(ignored_bones), ignored_body_(ignored_body) {}
+    bool ShouldCollide(const JPH::BodyID& id) const override {
+        if (id == ignored_body_) {
+            return false;
+        }
+        if (ignored_bones_ != nullptr) {
+            for (const JPH::BodyID& bone : *ignored_bones_) {
+                if (bone == id) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+private:
+    const std::vector<JPH::BodyID>* ignored_bones_;
+    JPH::BodyID ignored_body_;
+};
+
+class RayObjectLayerFilter final : public JPH::ObjectLayerFilter {
+public:
+    explicit RayObjectLayerFilter(bool bones) : bones_(bones) {}
+    bool ShouldCollide(JPH::ObjectLayer layer) const override { return bones_ || layer != Layers::kBones; }
+
+private:
+    bool bones_;
+};
+
+class RayBroadPhaseLayerFilter final : public JPH::BroadPhaseLayerFilter {
+public:
+    explicit RayBroadPhaseLayerFilter(bool bones) : bones_(bones) {}
+    bool ShouldCollide(JPH::BroadPhaseLayer layer) const override { return bones_ || layer != BroadPhaseLayers::kBones; }
+
+private:
+    bool bones_;
+};
+
+} // namespace
+
 struct PhysicsWorld::Impl {
     PhysicsConfig config;
     BroadPhaseLayerInterface broad_phase_layers;
@@ -351,6 +423,22 @@ struct PhysicsWorld::Impl {
     // numbers are never reused.
     std::vector<JPH::BodyID> bodies;
     std::vector<Character> characters;
+    // Bone shapes, indexed by handle id - 1 (removed sets stay, empty).
+    struct BoneShapeSet {
+        std::vector<BoneShape> shapes;
+        std::vector<JPH::BodyID> bodies;  // one per shape
+        int joint_count = 0;
+        bool alive = false;
+    };
+    std::vector<BoneShapeSet> bone_sets;
+
+    BoneShapeSet& GetBoneShapes(BoneShapesHandle handle, const char* caller) {
+        if (handle.id == 0 || handle.id > bone_sets.size() || !bone_sets[handle.id - 1].alive) {
+            const std::string message = std::string("PhysicsWorld::") + caller + ": invalid or removed bone shapes handle";
+            FatalError(message.c_str());
+        }
+        return bone_sets[handle.id - 1];
+    }
     int body_count = 0;
     ShapeError last_shape_error;
 
@@ -765,6 +853,12 @@ void PhysicsWorld::Step(float delta_seconds) {
 }
 
 RayHit PhysicsWorld::CastRay(const glm::dvec3& origin, const glm::vec3& direction, float max_distance) const {
+    RayFilter filter;
+    filter.hit_bone_shapes = false;
+    return CastRay(origin, direction, max_distance, filter);
+}
+
+RayHit PhysicsWorld::CastRay(const glm::dvec3& origin, const glm::vec3& direction, float max_distance, const RayFilter& filter) const {
     RayHit hit;
     const float length = glm::length(direction);
     if (length <= 0.0f || max_distance <= 0.0f) {
@@ -773,7 +867,15 @@ RayHit PhysicsWorld::CastRay(const glm::dvec3& origin, const glm::vec3& directio
     const glm::vec3 unit = direction / length;
     const JPH::RRayCast ray(ToJolt(origin), ToJolt(unit * max_distance));
     JPH::RayCastResult result;
-    if (!impl_->system->GetNarrowPhaseQuery().CastRay(ray, result)) {
+    const std::vector<JPH::BodyID>* ignored_bones = nullptr;
+    if (filter.ignore_bone_shapes.id != 0) {
+        ignored_bones = &impl_->GetBoneShapes(filter.ignore_bone_shapes, "CastRay").bodies;
+    }
+    const JPH::BodyID ignored_body = filter.ignore_body.id != 0 ? impl_->GetBody(filter.ignore_body, "CastRay") : JPH::BodyID();
+    const RayBroadPhaseLayerFilter broad_phase(filter.hit_bone_shapes);
+    const RayObjectLayerFilter layers(filter.hit_bone_shapes);
+    const RayBodyFilter bodies(ignored_bones, ignored_body);
+    if (!impl_->system->GetNarrowPhaseQuery().CastRay(ray, result, broad_phase, layers, bodies)) {
         return hit;
     }
     hit.hit = true;
@@ -783,6 +885,14 @@ RayHit PhysicsWorld::CastRay(const glm::dvec3& origin, const glm::vec3& directio
         const JPH::BodyLockRead lock(impl_->system->GetBodyLockInterface(), result.mBodyID);
         if (lock.Succeeded()) {
             hit.normal = ToGlm(lock.GetBody().GetWorldSpaceSurfaceNormal(result.mSubShapeID2, ToJolt(hit.position)));
+            const JPH::uint64 bone = lock.GetBody().GetUserData();
+            if (bone != 0) {
+                const std::size_t set = static_cast<std::size_t>(bone >> kBoneUserDataShift) - 1;
+                hit.bone_shapes.id = static_cast<std::uint32_t>(set + 1);
+                hit.bone_shape = static_cast<int>(bone & 0xffffffffu);
+                hit.joint = impl_->bone_sets[set].shapes[static_cast<std::size_t>(hit.bone_shape)].joint;
+                return hit;
+            }
         }
     }
     for (size_t i = 0; i < impl_->bodies.size(); ++i) {
@@ -792,6 +902,88 @@ RayHit PhysicsWorld::CastRay(const glm::dvec3& origin, const glm::vec3& directio
         }
     }
     return hit;
+}
+
+BoneShapesHandle PhysicsWorld::AddBoneShapes(const BoneShape* shapes, int shape_count, int joint_count) {
+    if (shapes == nullptr || shape_count < 1 || joint_count < 1) {
+        FatalError("PhysicsWorld::AddBoneShapes: needs at least one shape and a skeleton with joints");
+    }
+    Impl& impl = *impl_;
+    impl.bone_sets.emplace_back();
+    Impl::BoneShapeSet& set = impl.bone_sets.back();
+    set.alive = true;
+    set.joint_count = joint_count;
+    set.shapes.assign(shapes, shapes + shape_count);
+    const JPH::uint64 set_bits = static_cast<JPH::uint64>(impl.bone_sets.size()) << kBoneUserDataShift;
+    JPH::BodyInterface& body_interface = impl.system->GetBodyInterface();
+    for (int i = 0; i < shape_count; ++i) {
+        const BoneShape& shape = shapes[i];
+        if (shape.joint < 0 || shape.joint >= joint_count) {
+            FatalError("PhysicsWorld::AddBoneShapes: a shape's joint is not in the skeleton");
+        }
+        JPH::ShapeSettings::ShapeResult made;
+        if (shape.kind == ShapeKind::Capsule && shape.radius > 0.0f && shape.half_height > 0.0f) {
+            made = JPH::CapsuleShapeSettings(shape.half_height, shape.radius).Create();
+        } else if (shape.kind == ShapeKind::Sphere && shape.radius > 0.0f) {
+            made = JPH::SphereShapeSettings(shape.radius).Create();
+        } else if (shape.kind == ShapeKind::Box && glm::all(glm::greaterThan(shape.half_size, glm::vec3(0.0f)))) {
+            const float smallest = glm::min(shape.half_size.x, glm::min(shape.half_size.y, shape.half_size.z));
+            made = JPH::BoxShapeSettings(ToJolt(shape.half_size), glm::min(kDefaultConvexRadius, smallest * 0.5f)).Create();
+        } else {
+            FatalError("PhysicsWorld::AddBoneShapes: a shape must be a box, sphere or capsule with sizes above zero");
+        }
+        if (made.HasError()) {
+            const std::string message = std::string("PhysicsWorld::AddBoneShapes: ") + made.GetError().c_str();
+            FatalError(message.c_str());
+        }
+        // Where the shape is in the model's own space until the first pose.
+        JPH::BodyCreationSettings creation(made.Get(), ToJolt(glm::dvec3(shape.position)), ToJolt(glm::normalize(shape.rotation)),
+                                           JPH::EMotionType::Kinematic, Layers::kBones);
+        creation.mUserData = set_bits | static_cast<JPH::uint64>(i);
+        const JPH::BodyID id = body_interface.CreateAndAddBody(creation, JPH::EActivation::DontActivate);
+        if (id.IsInvalid()) {
+            FatalError("PhysicsWorld: the world is full (see PhysicsConfig::max_bodies)");
+        }
+        set.bodies.push_back(id);
+    }
+    BoneShapesHandle handle;
+    handle.id = static_cast<std::uint32_t>(impl.bone_sets.size());
+    return handle;
+}
+
+void PhysicsWorld::RemoveBoneShapes(BoneShapesHandle bone_shapes) {
+    Impl::BoneShapeSet& set = impl_->GetBoneShapes(bone_shapes, "RemoveBoneShapes");
+    JPH::BodyInterface& body_interface = impl_->system->GetBodyInterface();
+    for (const JPH::BodyID id : set.bodies) {
+        body_interface.RemoveBody(id);
+        body_interface.DestroyBody(id);
+    }
+    set.bodies.clear();
+    set.shapes.clear();
+    set.alive = false;
+}
+
+void PhysicsWorld::SetBoneShapesPose(BoneShapesHandle bone_shapes, const glm::dvec3& origin, const glm::mat4& local,
+                                     const glm::mat4* joint_matrices, int joint_count) {
+    Impl::BoneShapeSet& set = impl_->GetBoneShapes(bone_shapes, "SetBoneShapesPose");
+    if (joint_matrices == nullptr || joint_count != set.joint_count) {
+        FatalError("PhysicsWorld::SetBoneShapesPose: needs one joint matrix per joint of the skeleton the shapes were made for");
+    }
+    JPH::BodyInterface& body_interface = impl_->system->GetBodyInterface();
+    for (std::size_t i = 0; i < set.shapes.size(); ++i) {
+        const BoneShape& shape = set.shapes[i];
+        // As the joint's vertices move: the model's place times the joint's matrix, then the shape.
+        const glm::mat4 placed = local * joint_matrices[shape.joint];
+        // Turn and move only: the axes made square and of length 1.
+        glm::vec3 x = glm::normalize(glm::vec3(placed[0]));
+        glm::vec3 y = glm::vec3(placed[1]);
+        y = glm::normalize(y - x * glm::dot(x, y));
+        const glm::vec3 z = glm::cross(x, y);
+        const glm::quat turn = glm::normalize(glm::quat_cast(glm::mat3(x, y, z)));
+        const glm::vec3 center = glm::vec3(placed * glm::vec4(shape.position, 1.0f));
+        body_interface.SetPositionAndRotation(set.bodies[i], ToJolt(origin + glm::dvec3(center)), ToJolt(glm::normalize(turn * shape.rotation)),
+                                              JPH::EActivation::DontActivate);
+    }
 }
 
 std::uint64_t PhysicsWorld::HashState() const {
@@ -814,6 +1006,16 @@ std::uint64_t PhysicsWorld::HashState() const {
         if (entry.character != nullptr) {
             HashVector(hash, ToGlm(entry.character->GetPosition()));
             HashVector(hash, ToGlm(entry.character->GetLinearVelocity()));
+        }
+    }
+    for (const Impl::BoneShapeSet& set : impl_->bone_sets) {
+        for (const JPH::BodyID id : set.bodies) {
+            JPH::RVec3 position;
+            JPH::Quat rotation;
+            bodies.GetPositionAndRotation(id, position, rotation);
+            HashVector(hash, ToGlm(position));
+            const glm::quat q = ToGlm(rotation);
+            HashBytes(hash, &q, sizeof(q));
         }
     }
     return hash;

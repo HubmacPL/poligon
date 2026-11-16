@@ -16,6 +16,10 @@
     "ozz-animation",
     "joltphysics",
     {
+      "name": "sdl3-mixer",
+      "default-features": false
+    },
+    {
       "name": "imgui",
       "features": [
         "sdl3-binding",

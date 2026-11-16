@@ -80,8 +80,35 @@ Hulls and compounds are ordinary bodies: `convex_shapes_test` compares `HashStat
 
 ## Rays
 
-- `CastRay(origin, direction, max_distance)` returns the first body along the ray: `hit`, `distance`, `position`, `normal` (which way the surface faces) and `body`. Characters are not hit.
+- `CastRay(origin, direction, max_distance)` returns the first body along the ray: `hit`, `distance`, `position`, `normal` (which way the surface faces) and `body`. Characters and bone shapes are not hit (bone shapes: with a `RayFilter`, below).
 - Uses: what a shot hits, how high the ground is under a point, whether something stands between two points.
+
+## Bone shapes: hitting an animal
+
+A shot must know which part of an animal it struck (gap 48 of the port). Shapes on the joints of a skinned character follow its pose and rays hit them:
+
+```cpp
+// Once per character: capsules (or boxes, spheres) where they lie on the model in the pose its
+// mesh was modeled in (the model's own space), each on the joint whose vertices it follows.
+const std::vector<poligon::BoneShape> shapes = {
+    poligon::MakeBoneCapsule(skeleton.FindJoint("Spine"), {0, 0.9f, -0.6f}, {0, 0.9f, 0.6f}, 0.3f),
+    poligon::MakeBoneCapsule(skeleton.FindJoint("FrontLeg"), {0, 0.8f, 0.5f}, {0, 0.1f, 0.5f}, 0.06f)};
+const poligon::BoneShapesHandle deer = world.AddBoneShapes(shapes.data(), 2, skeleton_joint_count);
+// Every tick, after the animation has moved on, with the same place DrawModel gets:
+world.SetBoneShapesPose(deer, origin, local, player.GetJointMatrices().data(), skeleton_joint_count);
+// The shot (the hunter's own shapes left out):
+poligon::RayFilter filter;
+filter.ignore_bone_shapes = hunter;
+const poligon::RayHit hit = world.CastRay(muzzle, direction, 800.0f, filter);
+// hit.bone_shapes == deer, hit.joint: which joint; hit.position, hit.normal as for bodies.
+```
+
+- A shape moves as the vertices of its joint do: by the model's place (`origin`, `local`) times the joint's matrix from `AnimationPlayer::GetJointMatrices`, so it is described once, in the model's own space, and needs no bind matrices. Only the turn and move of those matrices are used (the axes made square and of length 1), not a scale: sizes are as given.
+- Each shape is a kinematic Jolt body in a layer of its own that collides with nothing, so bone shapes neither push nor are pushed, and characters walk through them. `SetBoneShapesPose` places them (Jolt's `SetPositionAndRotation`, not activated); they are in `HashState`.
+- `CastRay` without a filter hits no bone shape, as before; `CastRay(..., RayFilter)` hits them too, unless `hit_bone_shapes` is false, and leaves out one character's shapes (`ignore_bone_shapes`) and one body (`ignore_body`). A hit on a bone shape gives `bone_shapes`, `bone_shape` (the index in the array given to `AddBoneShapes`) and `joint`; `body` is then invalid.
+- `FindNearestSkinVertex(model, joint_matrices, joint, point)` (`poligon/assets/model.h`) gives, among the vertices whose strongest joint is the one hit, the one nearest a point, bent as the renderer bends it (`LoadedModel::model` keeps the vertices and their joints): where exactly a shot struck the skin.
+- A ragdoll (the same shapes as dynamic bodies with joints between them, Jolt's `Ragdoll`) is not done; the port's game uses death clips.
+- Test: `tests/physics/bone_shapes_test.cpp` (two joints, a body and an arm moved a meter sideways by a clip: a ray down where the arm starts hits its capsule's top at 1.750, joint 1; at the clip's end the same ray hits the body's at 0.950, joint 0, and a meter aside the arm again; no hit without a filter, with the character left out or with `hit_bone_shapes` false; the shapes follow the model's turn; removed shapes are hit no more; the nearest skin vertex comes out at (1, 1.6, 0) where the pose took it; two worlds agree to the bit). Example: `examples/physics/bone_shapes` (a walking animal shot at the legs and the body).
 
 ## Determinism
 

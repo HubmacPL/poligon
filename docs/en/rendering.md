@@ -294,6 +294,23 @@ Roads, paths and tracks: a mesh along a curve, painted onto the ground. A pass o
 - Cost, in that example (1920 x 1080, GTX 980, 300 frames, 800 m of road 7 m wide): no strip 2.1 to 2.2 ms; 8 pieces, 5 in view, 2.3 ms; 128 pieces, 76 in view, 2.3 to 2.4 ms. It costs about the pixels covered. A game cuts a road by patches, so that what is out of view is left out and what is detached is freed.
 - Limits: no normal map; two strips that overlap add their alpha, and so does a tight bend whose band folds over itself; no bridges: a strip paints what lies under it, so a road over a gap needs a real mesh; a moving strip has no motion vectors.
 
+## View models (first-person hands and weapon)
+
+`Renderer::BeginViewModel(ViewModel{fov, near, far})` ... `EndViewModel()` around `DrawMesh`, `DrawSkinnedMesh` or `DrawModel` (gap 49 of the port): what is drawn between them is placed in the world as anything else, just in front of the camera, but drawn with the view model's own angle of view and near and far planes, and with its depth squeezed into the nearest thousandth of the depth range (reversed depth: the viewport's depth from 0.999 to 1), so it is always in front of the scene: the rifle does not sink into the trunk the player stands at, is not cut by the camera's near plane, and stays where it was on screen when the camera's angle narrows through a scope.
+
+```cpp
+renderer.BeginViewModel(poligon::ViewModel{60.0f, 0.01f, 4.0f});   // angle, near, far
+poligon::DrawModel(renderer, rifle, rifle_place_in_front_of_the_eyes, rifle_player.GetJointMatrices());
+renderer.EndViewModel();
+```
+
+- Lighting and shadows: lit where it is in the world (its own vertex positions), so it receives the sun's shadow cascades, point and spot lights and the sky light as anything there would. It casts no shadow (left out of the cascades and spot shadows), since its place on screen is not where it is in the world once the angles differ. It takes no screen-space ambient occlusion and gives none (drawn into the depth image after XeGTAO, its material bound with the occlusion image white).
+- TAA: taken as fixed to the camera. Its motion vectors use its own projection with this frame's camera for both frames, and its previous transform is its current one, so the camera's turn does not smear it; a skinned view model's own animation (its previous joint matrices) still gives motion.
+- Not culled. Opaque and cut-out materials only (a blended material inside the bracket stops with a message), and only `DrawMesh`, `DrawSkinnedMesh` and `DrawModel` (instances, impostors, terrain and water inside it stop with a message). Several brackets with different settings may be used in one frame.
+- Depth-reading passes see it at its squeezed depth: fog and haze treat it as about 10 cm away (it is within a meter anyway), a decal does not reach it, water and particles lie behind it.
+- Cost: its draws twice (depth and scene) with one more uniform push per bracket; nothing without one.
+- Test: `tests/render/view_model_test.cpp` (a camera 0.3 m before a wall and a red bar from 5 cm to 0.8 m ahead: drawn normally the wall hides its far part and the near plane cuts its near end, as a view model all of it shows; the camera at 20 and 65 degrees gives pictures within 1/255; the plain bar darkens 546 wall pixels with its shadow, the view model none; under TAA, the camera turning and the bar carried along, the bar within 1/255 of a still camera's; both backends). Example: `examples/render/view_model`.
+
 ## Render targets (a second camera)
 
 A scope, binoculars or a mirror: a picture drawn by a second camera and shown as a texture. The calls are on `Renderer`, outside `BeginFrame` and `EndFrame` (code in `renderer/render_targets.cpp`):

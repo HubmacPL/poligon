@@ -58,6 +58,9 @@ void Renderer::Impl::RenderDepthPass(FrameContext& frame) {
         SDL_GPURenderPass* pass = begin_depth_pass(true);
         // With ambient occlusion on, what does not cast it is left out here and added after it.
         impl.DrawDepthGeometry(commands, pass, ao_on ? Impl::kAoCasters : Impl::kAllBatches);
+        if (!ao_on) {
+            impl.DrawViewModels(frame, pass, kDepthPass, frame_uniforms);
+        }
         SDL_EndGPURenderPass(pass);
     }
 
@@ -67,9 +70,11 @@ void Renderer::Impl::RenderDepthPass(FrameContext& frame) {
 
         // What casts no ambient occlusion (grass) joins the depth image now, for the scene
         // pass, water, fog and anti-aliasing.
-        if (impl.HasAoNonCasters()) {
+        // View models too: they take no ambient occlusion and give none to what is behind them.
+        if (impl.HasAoNonCasters() || !impl.view_model_commands.empty()) {
             SDL_GPURenderPass* pass = begin_depth_pass(false);
             impl.DrawDepthGeometry(commands, pass, Impl::kAoNonCasters);
+            impl.DrawViewModels(frame, pass, kDepthPass, frame_uniforms);
             SDL_EndGPURenderPass(pass);
         }
     }

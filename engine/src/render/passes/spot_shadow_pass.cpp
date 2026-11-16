@@ -47,7 +47,7 @@ void Renderer::Impl::RenderSpotShadowPass(FrameContext& frame) {
         frame_uniforms.trample = trample_info;
         SDL_PushGPUVertexUniformData(commands, 0, &frame_uniforms, sizeof(frame_uniforms));
         for (const DrawCommand& command : draw_commands) {
-            if (IsBoxOutside(view_projection * command.transform, command.bounds_min, command.bounds_max, false)) {
+            if (command.view_model >= 0 || IsBoxOutside(view_projection * command.transform, command.bounds_min, command.bounds_max, false)) {
                 continue;
             }
             ++stats.shadow_draws;

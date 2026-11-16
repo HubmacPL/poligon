@@ -47,6 +47,8 @@ namespace poligon {
 namespace render_internal {
 
 constexpr int kCascadeCount = 4;
+// View models (Renderer::BeginViewModel) are drawn into depth from here to 1 (reversed depth: 1 is nearest).
+constexpr float kViewModelDepth = 0.999f;
 
 // Uniform layouts. Each must match the cbuffer of the same name in engine/src/render/shaders.
 struct VertexFrameUniforms {
@@ -433,6 +435,8 @@ struct DrawCommand {
     // Dithered fade between levels of detail (KeptByFade in common.hlsli): 1 = drawn whole.
     float fade = 1.0f;
     glm::vec3 noise_shift{0.0f};  // see NoiseShift
+    // Drawn as a view model (Renderer::BeginViewModel): index into the frame's view models; -1 = no.
+    int view_model = -1;
 };
 
 // A draw with an object id (Renderer::DrawMesh), told apart from other draws with the same id
@@ -1271,6 +1275,11 @@ struct Renderer::Impl {
     void AddDrawCommand(const DrawCommand& command);
     // Indices into draw_commands of what survives culling, rebuilt every frame.
     std::vector<std::uint32_t> visible_commands;
+    // View models (BeginViewModel): the frame's settings, the one open now (-1: none), and the
+    // draws made under them (indices into draw_commands; never culled).
+    std::vector<ViewModel> view_models;
+    int current_view_model = -1;
+    std::vector<std::uint32_t> view_model_commands;
     std::vector<std::uint32_t> cascade_commands[kCascadeCount];
     FrameStats stats;
 
@@ -1445,6 +1454,9 @@ struct Renderer::Impl {
         glm::vec3 camera_world{0.0f};
         glm::mat4 world_view_projection{1.0f};
         glm::vec2 jitter_pixels{0.0f};
+        // The camera's view (turn only) and the sub-pixel shift added to the projection (view models).
+        glm::mat4 view{1.0f};
+        glm::vec2 jitter_clip{0.0f};
         glm::vec3 light_direction{0.0f, -1.0f, 0.0f};
         // The view's frame number at the frame's start, and whether the camera jumped (TAA's cut).
         std::uint64_t frame_number = 0;
@@ -1484,6 +1496,9 @@ struct Renderer::Impl {
     };
     // The passes of a frame, in the order EndFrame runs them; each in engine/src/render/passes.
     void RenderShadowPass(FrameContext& frame);
+    // Draws the view models into a depth or scene pass: their own projections, the nearest
+    // sliver of depth, no screen-space ambient occlusion. `base` holds the pass's other vertex values.
+    void DrawViewModels(FrameContext& frame, SDL_GPURenderPass* pass, MeshPass mesh_pass, const VertexFrameUniforms& base);
     // The adapted brightness tone mapping divides by (white when automatic exposure is off).
     SDL_GPUTexture* ExposureLuminance(const FrameContext& frame) const;
     // Writes exposure_image once a frame, for render passes that read "exposure".

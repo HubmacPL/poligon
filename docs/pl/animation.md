@@ -96,10 +96,33 @@ world.component<poligon::AnimationPlayerState>()
 // po wczytaniu stanu:  player.SetState(entity.get<poligon::AnimationPlayerState>());
 ```
 
+## Warstwy
+
+Postać może grać kilka klipów naraz, każdy na swojej części ciała (luka 47 portu: nogi idą, a góra ciała celuje albo przeładowuje):
+
+```cpp
+poligon::AnimationPlayer player(animations);
+const int upper = player.AddLayer(poligon::AnimationLayerBlend::Override,
+                                  poligon::MakeJointMask(skeleton, skeleton.FindJoint("Spine")));
+const int recoil = player.AddLayer(poligon::AnimationLayerBlend::Additive);
+player.Play(walk);                                  // warstwa 0: całe ciało
+player.PlayOnLayer(upper, aim);                     // kręgosłup i wszystko pod nim
+player.PlayOnLayer(recoil, kick, 0.0f, false);      // dodany na wierzch przy strzale
+player.PlayOnLayer(upper, reload, 0.2f);            // góra ciała się zmienia, nogi idą dalej
+```
+
+- Warstwa 0 to to, co zawsze grało `Play`. `AddLayer(blend, joint_weights)` dodaje warstwy nad nią (najwyżej `kMaxAnimationLayers` = 8 razem z warstwą 0); każda ma własny klip, czas, prędkość, przejście, wagę (`SetLayerWeight`, 0 do 1) i wagę na kość (`SetLayerJointWeights`; pusta = każda kość). `MakeJointMask(skeleton, joint, weight)` daje kość i wszystko pod nią.
+- Warstwy `Override` są mieszane od góry: na każdej kości warstwa bierze swoją wagę razy swoją wagę kości z tego, co pokazałyby warstwy pod nią, a warstwa 0 (albo poza spoczynkowa, gdzie nic nie gra) resztę. Warstwa z maską od kręgosłupa w górę zastępuje więc górę ciała i zostawia nogi dokładnie takie, jak ma je warstwa 0; przy wadze 0,5 góra ciała jest w pół drogi. Klip zagrany na warstwie, która nic nie grała, narasta nad pozą pod spodem; `StopLayer(layer, fade)` go wygasza.
+- Warstwy `Additive` dodają do zmieszanej pozy ruch swojego klipu od jego pierwszej chwili, razy swoje wagi (tak jak robi takie klipy budowniczy addytywny ozz-animation: obrót `conj(first) * now`, przesunięcie `now - first`, skala `now / first`; różnica jest liczona w trakcie grania, więc każdy klip zestawu da się zagrać jako dodawany). Odrzut albo oddech zrobiony jako zwykły klip zaczynający się w spoczynku działa bez zmian.
+- Ruch korzenia pochodzi tylko z warstwy 0.
+- Mieszanie przez `BlendingJob` z ozz-animation z wagami na kość i warstwami dodawanymi. Gdy żadna warstwa nie gra, odtwarzacz idzie dawną drogą, więc odtwarzacz z samą warstwą 0 daje te same macierze co przed warstwami.
+- Stan: `GetLayersState()` i `SetLayersState(state)` dają i przyjmują warstwy nad 0 jako wartości (`AnimationLayersState`: `count` i tablica `AnimationLayerState`, która ma pola `AnimationPlayerState` i wagę warstwy), obok `GetState()` dla warstwy 0. Same warstwy (ile, zastępujące czy dodawane, wagi kości) są ustawieniem odtwarzacza, robionym przed ustawieniem stanu. Rejestracja we flecs jak w `tests/animation/animation_layers_test.cpp`: pola `AnimationLayerState`, potem `.member<poligon::AnimationLayerState>("layers", poligon::kMaxAnimationLayers - 1)`.
+- Test: `tests/animation/animation_layers_test.cpp` (szkielet z nogą oraz kręgosłupem z ręką pod miednicą: chód na dole i machanie na górze ułożone jak każdy klip w 0,5 s z dokładnością 0,002; przejście w górnej warstwie zostawia nogę i miednicę co do bitu; dodawany odrzut przy 0,5 daje połowę pchnięcia, 0,1000 z 0,2, i połowę obrotu, 9,99 z 20 stopni; warstwa w połowie narastania jest w połowie; po wygaszeniu poza warstwy 0; dwa odtwarzacze i świeży z obydwoma stanami zgadzają się co do bitu; stan warstw w hashu stanu). Przykład: `examples/animation/animation_layers`.
+
 ## Znane ograniczenia
 
 - Normalne siatki ze skinningiem są poprawne dla stawów, które się obracają i skalują równomiernie; nierównomierna skala stawu wymagałaby dodatkowej matematyki.
 - Pudełko do odrzucania jest bezpieczne, ale hojne dla modeli, których stawy leżą daleko od siebie.
 - Przejście miesza dwa klipy; przełączanie klipów szybciej, niż trwa przejście, porzuca najstarszy z małym przeskokiem.
-- Jeszcze nieużywane z ozz: mieszanie częściami ciała (chód plus obrót głowy), klipy addytywne, stawianie nóg na nierównym terenie.
+- Jeszcze nieużywane z ozz: stawianie nóg na nierównym terenie (IK dwóch kości).
 - Zwierzęta w `forest_scene` lekko się ślizgają: ich prędkość po ziemi jest ustawiona ręcznie, bo klipy lisa nie niosą własnego ruchu (zrobiono je w miejscu).

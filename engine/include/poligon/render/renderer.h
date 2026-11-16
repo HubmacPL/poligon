@@ -381,6 +381,17 @@ struct Environment {
     bool soft_shadows = true;
 };
 
+// How a view model is drawn (Renderer::BeginViewModel): the hands and the weapon of a first-person
+// player, which must not sink into a tree the player stands at, nor be cut by the near plane, nor
+// stretch when the camera zooms through a scope.
+struct ViewModel {
+    // Its own angle of view, independent of the camera's.
+    float vertical_fov_degrees = 65.0f;
+    // Its own near and far planes, meters from the camera.
+    float near_plane = 0.01f;
+    float far_plane = 4.0f;
+};
+
 struct MeshVertex {
     glm::vec3 position;
     glm::vec3 normal;
@@ -1279,6 +1290,18 @@ public:
         double create_milliseconds = 0.0;
     };
     RenderPassInfo GetRenderPassInfo(RenderPassHandle pass) const;
+
+    // View models: what DrawMesh, DrawSkinnedMesh and DrawModel draw between BeginViewModel and
+    // EndViewModel is drawn with the view model's own angle of view and near and far planes, and
+    // always in front of the rest of the scene (its depth squeezed into the nearest sliver of the
+    // depth range): a first-person player's hands and weapon, placed in the world just in front
+    // of the camera as anything else, do not sink into a trunk the player stands at and stay at
+    // the same place on screen when the camera's angle narrows through a scope. They are lit and
+    // shadowed where they are in the world, cast no shadow, take no screen-space ambient
+    // occlusion, and are taken as fixed to the camera for TAA (their motion vectors hold only
+    // their own animation). Opaque and cut-out materials only. Between BeginFrame and EndFrame.
+    void BeginViewModel(const ViewModel& view_model = ViewModel{});
+    void EndViewModel();
     void EndFrame();
 
     // Copies the last finished frame from the graphics card into `image`.

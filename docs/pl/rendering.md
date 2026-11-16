@@ -296,6 +296,23 @@ Drogi, ścieżki i dukty: siatka wzdłuż krzywej, malowana na ziemi. Własny pr
 - Koszt w tym przykładzie (1920 x 1080, GTX 980, 300 klatek, 800 m drogi szerokiej na 7 m): bez pasa 2,1 do 2,2 ms; 8 kawałków, 5 w widoku, 2,3 ms; 128 kawałków, 76 w widoku, 2,3 do 2,4 ms. Kosztuje mniej więcej tyle, ile pokrytych pikseli. Gra tnie drogę po łatach, żeby to, co poza widokiem, odpadało, a to, co odłączone, było zwalniane.
 - Ograniczenia: bez mapy normalnych; dwa nachodzące pasy sumują alfę, tak samo ciasny zakręt, na którym pas zachodzi sam na siebie; bez mostów: pas maluje to, co leży pod nim, więc droga nad przepaścią wymaga zwykłej siatki; ruchomy pas nie ma wektorów ruchu.
 
+## Model przy kamerze (ręce i broń w pierwszej osobie)
+
+`Renderer::BeginViewModel(ViewModel{fov, near, far})` ... `EndViewModel()` wokół `DrawMesh`, `DrawSkinnedMesh` albo `DrawModel` (luka 49 portu): to, co narysowane między nimi, stoi w świecie jak wszystko inne, tuż przed kamerą, ale rysuje się z własnym kątem widzenia i własną bliską i daleką płaszczyzną, a jego głębia jest ściśnięta w najbliższą tysięczną zakresu (głębia odwrócona: głębia viewportu od 0,999 do 1), więc zawsze leży przed sceną: karabin nie wchodzi w pień, przy którym stoi gracz, nie ucina go bliska płaszczyzna kamery i zostaje w tym samym miejscu ekranu, gdy kąt kamery zwęża się przez lunetę.
+
+```cpp
+renderer.BeginViewModel(poligon::ViewModel{60.0f, 0.01f, 4.0f});   // kąt, blisko, daleko
+poligon::DrawModel(renderer, rifle, rifle_place_in_front_of_the_eyes, rifle_player.GetJointMatrices());
+renderer.EndViewModel();
+```
+
+- Światło i cienie: oświetlany tam, gdzie jest w świecie (własne położenia wierzchołków), więc dostaje kaskady cieni słońca, światła punktowe i reflektory oraz światło nieba jak wszystko w tym miejscu. Sam cienia nie rzuca (pominięty w kaskadach i cieniach reflektorów), bo przy innych kątach jego miejsce na ekranie nie jest miejscem w świecie. Nie dostaje i nie daje zasłonięcia otoczenia z ekranu (trafia do obrazu głębi po XeGTAO, a jego materiał ma obraz zasłonięcia biały).
+- TAA: traktowany jako przypięty do kamery. Jego wektory ruchu biorą własny rzut z kamerą tej klatki dla obu klatek, a poprzednie położenie to obecne, więc obrót kamery go nie rozmazuje; własna animacja modelu ze skórą (poprzednie macierze kości) daje ruch jak zwykle.
+- Bez odrzucania. Tylko materiały nieprzezroczyste i wycinane (materiał mieszany w nawiasie zatrzymuje program z komunikatem) i tylko `DrawMesh`, `DrawSkinnedMesh` i `DrawModel` (instancje, impostory, teren i woda w nawiasie zatrzymują program z komunikatem). W jednej klatce może być kilka nawiasów z różnymi ustawieniami.
+- Przebiegi czytające głębię widzą go na ściśniętej głębi: mgła i zamglenie traktują go jak oddalonego o około 10 cm (i tak jest w promieniu metra), kalkomania do niego nie sięga, woda i cząsteczki leżą za nim.
+- Koszt: jego rysowania dwa razy (głębia i scena) z jednym przesłaniem uniformów więcej na nawias; bez nawiasu nic.
+- Test: `tests/render/view_model_test.cpp` (kamera 0,3 m przed ścianą i czerwony pręt od 5 cm do 0,8 m przed nią: narysowany zwykle ma daleką część schowaną w ścianie, a bliski koniec ucięty bliską płaszczyzną, jako model przy kamerze widać go całego; kamera przy 20 i 65 stopniach daje obrazy w granicach 1/255; zwykły pręt przyciemnia cieniem 546 pikseli ściany, model przy kamerze żadnego; pod TAA, gdy kamera się obraca, a pręt idzie za nią, pręt w granicach 1/255 od obrazu z nieruchomej kamery; oba backendy). Przykład: `examples/render/view_model`.
+
 ## Cele renderowania (druga kamera)
 
 Luneta, lornetka albo lustro: obraz rysowany przez drugą kamerę i pokazany jako tekstura. Wywołania są na `Renderer`, poza `BeginFrame` i `EndFrame` (kod w `renderer/render_targets.cpp`):

@@ -465,9 +465,54 @@ void Renderer::Impl::CullInstances(const glm::mat4& view_projection, const Casca
 
 void Renderer::Impl::AddDrawCommand(const DrawCommand& command) {
     if (IsBlended(command.material)) {
+        if (current_view_model >= 0) {
+            FatalError("Renderer: a view model (BeginViewModel) cannot have a blended material");
+        }
         blended_commands.push_back(command);
     } else {
         draw_commands.push_back(command);
+        draw_commands.back().view_model = current_view_model;
+    }
+}
+
+void Renderer::Impl::DrawViewModels(FrameContext& frame, SDL_GPURenderPass* pass, MeshPass mesh_pass, const VertexFrameUniforms& base) {
+    if (view_model_commands.empty()) {
+        return;
+    }
+    // In front of everything: depth 1 is the near plane (reversed depth), and the view models'
+    // whole range goes into the last thousandth of it.
+    SDL_GPUViewport viewport{};
+    viewport.w = frame.width;
+    viewport.h = frame.height;
+    viewport.min_depth = kViewModelDepth;
+    viewport.max_depth = 1.0f;
+    SDL_SetGPUViewport(pass, &viewport);
+    const float aspect_ratio = static_cast<float>(config.width) / static_cast<float>(config.height);
+    SDL_GPUGraphicsPipeline* bound_pipeline = nullptr;
+    int pushed = -1;
+    for (const std::uint32_t command_index : view_model_commands) {
+        const DrawCommand& command = draw_commands[command_index];
+        if (command.view_model != pushed) {
+            const ViewModel& settings = view_models[static_cast<size_t>(command.view_model)];
+            const glm::mat4 projection =
+                glm::perspective(glm::radians(settings.vertical_fov_degrees), aspect_ratio, settings.far_plane, settings.near_plane);
+            glm::mat4 shifted = projection;
+            shifted[2][0] += frame.jitter_clip.x;
+            shifted[2][1] += frame.jitter_clip.y;
+            VertexFrameUniforms uniforms = base;
+            uniforms.view_projection = shifted * frame.view;
+            // Fixed to the camera: no motion from the camera's own turn or move.
+            uniforms.motion_view_projection = projection * frame.view;
+            uniforms.previous_view_projection = projection * frame.view;
+            SDL_PushGPUVertexUniformData(frame.commands, 0, &uniforms, sizeof(uniforms));
+            pushed = command.view_model;
+        }
+        BindMeshPipeline(pass, mesh_pass, command, bound_pipeline);
+        ObjectUniforms object_uniforms = MakeObjectUniforms(command);
+        object_uniforms.previous_model = object_uniforms.model;
+        SDL_PushGPUVertexUniformData(frame.commands, 1, &object_uniforms, sizeof(object_uniforms));
+        BindMaterial(frame.commands, pass, mesh_pass, command.material, false, MakeDrawUniforms(command));
+        DrawCommandGeometry(pass, command);
     }
 }
 

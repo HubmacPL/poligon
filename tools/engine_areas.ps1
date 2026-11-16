@@ -7,6 +7,7 @@ $allowed = @{
     'render'    = @('core', 'render')
     'animation' = @('core', 'animation')
     'physics'   = @('core', 'physics')
+    'audio'     = @('core', 'audio')
     'assets'    = @('core', 'render', 'animation', 'assets')
     'world'     = @('core', 'render', 'animation', 'assets', 'physics', 'world')
     'debug'     = @('core', 'render', 'ecs', 'debug')

@@ -37,3 +37,5 @@ poligon_add_example(final_pass ${CMAKE_BINARY_DIR}/test_output/example_final_pas
 poligon_add_render_pass_shader(example_final_pass NAME example_grade SOURCE final_pass/grade.pass.hlsl)
 # Contrast adaptive sharpening after tone mapping: the detail TAA softens, given back.
 poligon_add_example(adaptive_sharpen ${CMAKE_BINARY_DIR}/test_output/example_adaptive_sharpen.png)
+# A first-person weapon as a view model: in front of a trunk, the same at a scope's angle.
+poligon_add_example(view_model ${CMAKE_BINARY_DIR}/test_output/example_view_model.png)

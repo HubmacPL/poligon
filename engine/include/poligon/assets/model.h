@@ -120,6 +120,21 @@ struct Model {
     std::int64_t GetVertexCount() const;
 };
 
+// The vertex of a skinned model nearest to a point, among the vertices that follow `joint` the
+// most (a shot's hit on a bone shape, PhysicsWorld::CastRay, made exact on the skin). `point` is
+// in the model's own space after the pose (the world position taken back through the model's
+// place); `joint_matrices` are the pose's (AnimationPlayer::GetJointMatrices). Works on the
+// model's vertices on the processor (LoadedModel::model keeps them).
+struct NearestSkinVertex {
+    bool found = false;
+    int mesh = -1;
+    int vertex = -1;
+    glm::vec3 position{0.0f};  // where the pose puts it, in the model's own space
+    float distance = 0.0f;
+};
+NearestSkinVertex FindNearestSkinVertex(const Model& model, const std::vector<glm::mat4>& joint_matrices, int joint,
+                                        const glm::vec3& point);
+
 
 // A model on the graphics card, ready to draw.
 struct RenderModel {

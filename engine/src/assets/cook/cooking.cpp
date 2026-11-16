@@ -16,8 +16,27 @@ using namespace asset_format;
 
 namespace {
 
+// A sound's cooked file keeps its source's kind: .wav or .ogg (lower case).
+std::string SoundExtension(const std::string& source) {
+    std::string extension = fs::path(source).extension().string();
+    for (char& c : extension) {
+        c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    }
+    return extension;
+}
+
 std::string CookedFileName(const AssetEntry& entry) {
-    return entry.name + (entry.kind == AssetKind::Texture ? ".ptex" : entry.kind == AssetKind::Model ? ".pmodel" : ".pshader");
+    switch (entry.kind) {
+    case AssetKind::Texture:
+        return entry.name + ".ptex";
+    case AssetKind::Model:
+        return entry.name + ".pmodel";
+    case AssetKind::Shader:
+        return entry.name + ".pshader";
+    case AssetKind::Sound:
+        return entry.name + SoundExtension(entry.source);
+    }
+    return entry.name;
 }
 
 // A shader asset's source: absolute, or relative to the source folder (a game's build folder
@@ -635,6 +654,36 @@ bool CookModel(const AssetList& list, const AssetEntry& entry, const fs::path& s
     return true;
 }
 
+// A sound is copied as it is, once its first bytes say it is what its name says.
+bool CookSound(const AssetEntry& entry, const fs::path& source_folder, const fs::path& output, std::string& error) {
+    std::vector<std::uint8_t> bytes;
+    const fs::path source = source_folder / entry.source;
+    if (!ReadFileBytes(source, bytes)) {
+        error = "cannot read " + source.string();
+        return false;
+    }
+    const std::string extension = SoundExtension(entry.source);
+    if (extension != ".wav" && extension != ".ogg") {
+        error = source.string() + ": a sound must be a .wav or .ogg file";
+        return false;
+    }
+    const bool wave = bytes.size() >= 12 && std::memcmp(bytes.data(), "RIFF", 4) == 0 && std::memcmp(bytes.data() + 8, "WAVE", 4) == 0;
+    const bool ogg = bytes.size() >= 4 && std::memcmp(bytes.data(), "OggS", 4) == 0;
+    if ((extension == ".wav" && !wave) || (extension == ".ogg" && !ogg)) {
+        error = source.string() + ": not a " + extension.substr(1) + " file";
+        return false;
+    }
+    std::error_code ignored;
+    fs::create_directories(output.parent_path(), ignored);
+    std::ofstream file(output, std::ios::binary);
+    file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!file) {
+        error = "cannot write " + output.string();
+        return false;
+    }
+    return true;
+}
+
 bool CookShader(const AssetEntry& entry, const fs::path& source_folder, const fs::path& output, std::string& error) {
     std::vector<std::uint8_t> bytes;
     const fs::path source = ShaderSourcePath(entry, source_folder);
@@ -845,7 +894,7 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
             }
             continue;
         }
-        if (key == "texture" || key == "model" || key == "shader") {
+        if (key == "texture" || key == "model" || key == "shader" || key == "sound") {
             if (value.empty() || !IsValidName(value)) {
                 return fail("\"" + key + "\" needs a name of letters, digits, _ - . and /");
             }
@@ -856,7 +905,10 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
                 return fail("the name \"" + value + "\" is used twice");
             }
             AssetEntry entry;
-            entry.kind = key == "texture" ? AssetKind::Texture : key == "model" ? AssetKind::Model : AssetKind::Shader;
+            entry.kind = key == "texture" ? AssetKind::Texture
+                         : key == "model" ? AssetKind::Model
+                         : key == "shader" ? AssetKind::Shader
+                                           : AssetKind::Sound;
             entry.name = value;
             entry.line = line_number;
             parsed.entries.push_back(entry);
@@ -869,6 +921,9 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
         const bool is_texture = entry.kind == AssetKind::Texture;
         if (entry.kind == AssetKind::Shader && key != "source") {
             return fail("unknown setting \"" + key + "\" for a shader (only source)");
+        }
+        if (entry.kind == AssetKind::Sound && key != "source") {
+            return fail("unknown setting \"" + key + "\" for a sound (only source)");
         }
         if (value.empty()) {
             return fail("\"" + key + "\" needs a value");
@@ -1032,6 +1087,7 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
         std::string error;
         const bool ok = entry.kind == AssetKind::Texture  ? CookTexture(entry, source_folder, output, error)
                         : entry.kind == AssetKind::Shader ? CookShader(entry, source_folder, output, error)
+                        : entry.kind == AssetKind::Sound  ? CookSound(entry, source_folder, output, error)
                                                           : CookModel(list, entry, source_folder, output, report.blended_materials, textures, error);
         if (ok) {
             ++report.cooked;

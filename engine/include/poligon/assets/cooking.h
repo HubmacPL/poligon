@@ -47,12 +47,15 @@ namespace poligon {
 //     parameter translucency_color 2.9 3.0 1.9
 //     material_texture thickness from normal channels a format bc4 color 0
 //
-// A line "texture NAME", "model NAME" or "shader NAME" starts an asset; the lines after it, up
+// A line "texture NAME", "model NAME", "shader NAME" or "sound NAME" starts an asset; the lines after it, up
 // to the next such line, set it. Within a model, "material NAME" (a material of the file, * for
 // all) starts the settings of that material, up to the next "material" line or asset. Paths are
 // relative to the source folder (a shader's may also be absolute). Names use / and no spaces.
 
-enum class AssetKind { Texture, Model, Shader };
+// A sound (a .wav or .ogg file, "source PATH" its only setting) is copied as it is into
+// NAME.wav or NAME.ogg; a game reads it with AssetLibrary::ReadFile and gives the bytes to
+// AudioSystem::LoadSoundFromMemory (poligon/audio/audio.h).
+enum class AssetKind { Texture, Model, Shader, Sound };
 
 // One texture of a material shader, set in a model's material block:
 //     material_texture NAME from SLOT|file PATH [channels CHANNELS] [format F] [color 0|1]

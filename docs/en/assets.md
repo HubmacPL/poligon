@@ -17,7 +17,7 @@ Next to them are work folders that are not game data: `previews/` and `thumbnail
 
 ## The asset list
 
-Material shaders (`shader` assets, `material` blocks of models with `material_shader`, `parameter`, `material_texture`) and texture `channels` are in [shaders.md](shaders.md), Asset list and textures.
+Material shaders (`shader` assets, `material` blocks of models with `material_shader`, `parameter`, `material_texture`) and texture `channels` are in [shaders.md](shaders.md), Asset list and textures. Sounds (`sound NAME` with `source FILE.wav` or `.ogg`, copied as they are) are in [audio.md](audio.md).
 
 A text file in the repository, in the style of the render settings file (`tools/forest_scene/assets.txt` is the example):
 

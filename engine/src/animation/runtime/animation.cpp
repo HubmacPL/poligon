@@ -13,6 +13,8 @@
 #include <ozz/base/io/archive.h>
 #include <ozz/base/io/stream.h>
 #include <ozz/base/maths/simd_math.h>
+#include <ozz/base/maths/soa_float.h>
+#include <ozz/base/maths/soa_quaternion.h>
 #include <ozz/base/maths/soa_transform.h>
 #include <ozz/base/maths/transform.h>
 #include <ozz/base/memory/unique_ptr.h>
@@ -67,6 +69,21 @@ std::vector<glm::mat4> ComputeJointMatrices(const Skeleton& skeleton, const std:
     return matrices;
 }
 
+
+std::vector<float> MakeJointMask(const Skeleton& skeleton, int joint, float weight) {
+    if (joint < 0 || joint >= static_cast<int>(skeleton.joints.size())) {
+        FatalError("MakeJointMask: no such joint");
+    }
+    // Parents come before their children, so one pass finds everything under the joint.
+    std::vector<bool> under(skeleton.joints.size(), false);
+    std::vector<float> mask(skeleton.joints.size(), 0.0f);
+    for (size_t i = static_cast<size_t>(joint); i < skeleton.joints.size(); ++i) {
+        const int parent = skeleton.joints[i].parent;
+        under[i] = static_cast<int>(i) == joint || (parent >= 0 && under[static_cast<size_t>(parent)]);
+        mask[i] = under[i] ? weight : 0.0f;
+    }
+    return mask;
+}
 
 RootMotion SampleClipMotion(const AnimationClipMotion& motion, float ratio) {
     RootMotion result;
@@ -300,11 +317,30 @@ struct AnimationPlayer::Impl {
         std::vector<ozz::math::SoaTransform> locals;
     };
 
+    // A layer above layer 0 (AddLayer): its two clips as layer 0 has them, and how it mixes in.
+    struct BodyLayer {
+        Layer current;
+        Layer previous;
+        float fade_seconds = 0.0f;
+        float fade_elapsed = 0.0f;
+        float weight = 1.0f;
+        AnimationLayerBlend blend = AnimationLayerBlend::Override;
+        std::vector<float> joint_weights;  // empty: every joint fully
+        // Additive layers: a clip's first moment, and the movement from it.
+        Layer reference;
+        std::vector<ozz::math::SoaTransform> delta_current;
+        std::vector<ozz::math::SoaTransform> delta_previous;
+        std::vector<ozz::math::SimdFloat4> packed_mask;
+    };
+
     const AnimationSet::Impl* set = nullptr;
     Layer current;
     Layer previous;
     float fade_seconds = 0.0f;
     float fade_elapsed = 0.0f;
+    std::vector<BodyLayer> layers;  // layer i + 1
+    // Per-joint shares of every pose mixed when layers play, four joints to a value.
+    std::vector<std::vector<ozz::math::SimdFloat4>> shares;
     std::vector<ozz::math::SoaTransform> blended;
     std::vector<ozz::math::Float4x4> models;
     std::vector<glm::mat4> matrices;
@@ -360,6 +396,160 @@ struct AnimationPlayer::Impl {
             FatalError("AnimationPlayer: sampling a clip failed");
         }
     }
+
+    void MakeLayer(Layer& layer) const {
+        const ozz::animation::Skeleton& skeleton = *set->skeleton;
+        layer.context = std::make_unique<ozz::animation::SamplingJob::Context>(skeleton.num_joints());
+        layer.locals.resize(static_cast<size_t>(skeleton.num_soa_joints()));
+    }
+
+    BodyLayer& Extra(int layer, const char* what) {
+        if (layer < 1 || layer > static_cast<int>(layers.size())) {
+            FatalError((std::string("AnimationPlayer::") + what + ": no such layer").c_str());
+        }
+        return layers[static_cast<size_t>(layer - 1)];
+    }
+    const BodyLayer& Extra(int layer, const char* what) const {
+        return const_cast<Impl*>(this)->Extra(layer, what);
+    }
+
+    // The share of the clip started last in a layer's mix of its two clips.
+    static float FadeAmount(float elapsed, float seconds) {
+        return elapsed < seconds ? elapsed / seconds : 1.0f;
+    }
+
+    // The movement of `layer`'s clip from its first moment to its current one (additive layers),
+    // as ozz-animation's additive builder makes it: rotation conj(first) * now.
+    void SampleDelta(Layer& layer, Layer& reference, std::vector<ozz::math::SoaTransform>& delta) const {
+        Sample(layer);
+        reference.clip = layer.clip;
+        reference.time = 0.0f;
+        Sample(reference);
+        delta.resize(layer.locals.size());
+        for (size_t i = 0; i < layer.locals.size(); ++i) {
+            const ozz::math::SoaTransform& now = layer.locals[i];
+            const ozz::math::SoaTransform& first = reference.locals[i];
+            delta[i].translation = now.translation - first.translation;
+            delta[i].rotation = ozz::math::Conjugate(first.rotation) * now.rotation;
+            delta[i].scale = now.scale / first.scale;
+        }
+    }
+
+    // Weights per joint, four to a value, as the blending job takes them.
+    static void Pack(const std::vector<float>& weights, std::vector<ozz::math::SimdFloat4>& packed) {
+        packed.resize((weights.size() + 3) / 4);
+        for (size_t i = 0; i < packed.size(); ++i) {
+            float four[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            for (size_t k = 0; k < 4 && i * 4 + k < weights.size(); ++k) {
+                four[k] = weights[i * 4 + k];
+            }
+            packed[i] = ozz::math::simd_float4::Load(four[0], four[1], four[2], four[3]);
+        }
+    }
+
+    // Every layer mixed: override layers from the top down, each taking its share of what the
+    // layers below would show, joint by joint, layer 0 (or the rest pose) the rest; then the
+    // additive layers on top.
+    const std::vector<ozz::math::SoaTransform>& BlendLayers() {
+        const ozz::animation::Skeleton& skeleton = *set->skeleton;
+        const size_t joint_count = static_cast<size_t>(skeleton.num_joints());
+        struct Source {
+            const std::vector<ozz::math::SoaTransform>* pose;  // nullptr: the rest pose
+            std::vector<float> weights;
+        };
+        std::vector<Source> sources;
+        std::vector<float> remaining(joint_count, 1.0f);
+        for (size_t l = layers.size(); l-- > 0;) {
+            BodyLayer& layer = layers[l];
+            if (layer.blend != AnimationLayerBlend::Override) {
+                continue;
+            }
+            const float amount = FadeAmount(layer.fade_elapsed, layer.fade_seconds);
+            const bool fading = layer.fade_elapsed < layer.fade_seconds && layer.previous.clip >= 0;
+            const float base = glm::clamp(layer.weight, 0.0f, 1.0f);
+            Source now{&layer.current.locals, std::vector<float>(joint_count, 0.0f)};
+            Source before{&layer.previous.locals, std::vector<float>(joint_count, 0.0f)};
+            for (size_t j = 0; j < joint_count; ++j) {
+                const float mask = layer.joint_weights.empty() ? 1.0f : glm::clamp(layer.joint_weights[j], 0.0f, 1.0f);
+                const float take_now = layer.current.clip >= 0 ? base * mask * amount : 0.0f;
+                const float take_before = fading ? base * mask * (1.0f - amount) : 0.0f;
+                now.weights[j] = remaining[j] * take_now;
+                before.weights[j] = remaining[j] * take_before;
+                remaining[j] *= 1.0f - take_now - take_before;
+            }
+            if (layer.current.clip >= 0) {
+                Sample(layer.current);
+                sources.push_back(std::move(now));
+            }
+            if (fading) {
+                Sample(layer.previous);
+                sources.push_back(std::move(before));
+            }
+        }
+        const bool fading = fade_elapsed < fade_seconds && previous.clip >= 0;
+        const float amount = fading ? fade_elapsed / fade_seconds : 1.0f;
+        if (current.clip >= 0) {
+            Sample(current);
+            Source now{&current.locals, remaining};
+            for (float& weight : now.weights) {
+                weight *= amount;
+            }
+            sources.push_back(std::move(now));
+            if (fading) {
+                Sample(previous);
+                Source before{&previous.locals, remaining};
+                for (float& weight : before.weights) {
+                    weight *= 1.0f - amount;
+                }
+                sources.push_back(std::move(before));
+            }
+        } else {
+            sources.push_back(Source{nullptr, remaining});
+        }
+        shares.resize(sources.size());
+        std::vector<ozz::animation::BlendingJob::Layer> job_layers(sources.size());
+        for (size_t i = 0; i < sources.size(); ++i) {
+            Pack(sources[i].weights, shares[i]);
+            job_layers[i].transform = sources[i].pose != nullptr ? ozz::make_span(*sources[i].pose) : skeleton.joint_rest_poses();
+            job_layers[i].weight = 1.0f;
+            job_layers[i].joint_weights = ozz::make_span(shares[i]);
+        }
+        std::vector<ozz::animation::BlendingJob::Layer> additive;
+        for (BodyLayer& layer : layers) {
+            if (layer.blend != AnimationLayerBlend::Additive || (layer.current.clip < 0 && layer.previous.clip < 0)) {
+                continue;
+            }
+            const float amount_here = FadeAmount(layer.fade_elapsed, layer.fade_seconds);
+            const bool fading_here = layer.fade_elapsed < layer.fade_seconds && layer.previous.clip >= 0;
+            Pack(layer.joint_weights, layer.packed_mask);
+            const float base = glm::clamp(layer.weight, 0.0f, 1.0f);
+            if (layer.current.clip >= 0) {
+                SampleDelta(layer.current, layer.reference, layer.delta_current);
+                ozz::animation::BlendingJob::Layer entry;
+                entry.transform = ozz::make_span(layer.delta_current);
+                entry.weight = base * amount_here;
+                entry.joint_weights = ozz::make_span(layer.packed_mask);
+                additive.push_back(entry);
+            }
+            if (fading_here) {
+                SampleDelta(layer.previous, layer.reference, layer.delta_previous);
+                ozz::animation::BlendingJob::Layer entry;
+                entry.transform = ozz::make_span(layer.delta_previous);
+                entry.weight = base * (1.0f - amount_here);
+                entry.joint_weights = ozz::make_span(layer.packed_mask);
+                additive.push_back(entry);
+            }
+        }
+        ozz::animation::BlendingJob blend;
+        blend.layers = ozz::make_span(job_layers);
+        blend.additive_layers = ozz::make_span(additive);
+        blend.rest_pose = skeleton.joint_rest_poses();
+        blend.output = ozz::make_span(blended);
+        if (!blend.Run()) {
+            FatalError("AnimationPlayer: blending layers failed");
+        }
+        return blended;
+    }
 };
 
 AnimationPlayer::AnimationPlayer(const AnimationSet& set) : impl_(std::make_unique<Impl>()) {
@@ -401,6 +591,17 @@ void AnimationPlayer::SetSpeed(float speed) {
 
 RootMotion AnimationPlayer::Update(float delta_seconds) {
     Impl& impl = *impl_;
+    // Layers above 0 move on too; their root motion is not used.
+    for (Impl::BodyLayer& layer : impl.layers) {
+        impl.Advance(layer.current, delta_seconds);
+        if (layer.fade_elapsed < layer.fade_seconds) {
+            impl.Advance(layer.previous, delta_seconds);
+            layer.fade_elapsed += delta_seconds;
+            if (layer.fade_elapsed >= layer.fade_seconds) {
+                layer.previous.clip = -1;  // the fade is over: only the current clip (or nothing) is left
+            }
+        }
+    }
     const RootMotion current = impl.Advance(impl.current, delta_seconds);
     impl.matrices_are_current = false;
     if (impl.fade_elapsed >= impl.fade_seconds) {
@@ -495,16 +696,28 @@ bool AnimationPlayer::IsFinished() const {
 
 const std::vector<glm::mat4>& AnimationPlayer::GetJointMatrices() {
     Impl& impl = *impl_;
-    if (impl.matrices_are_current || impl.current.clip < 0) {
+    bool layers_play = false;
+    for (const Impl::BodyLayer& layer : impl.layers) {
+        layers_play = layers_play || layer.current.clip >= 0 || layer.previous.clip >= 0;
+    }
+    if (impl.matrices_are_current || (impl.current.clip < 0 && !layers_play)) {
+        if (!impl.matrices_are_current) {
+            impl.matrices = impl.set->rest_matrices;
+            impl.matrices_are_current = true;
+        }
         return impl.matrices;
     }
     const ozz::animation::Skeleton& skeleton = *impl.set->skeleton;
 
     // Where every joint is relative to its parent: from the current clip alone, or mixed
-    // with the clip that is fading out.
-    impl.Sample(impl.current);
+    // with the clip that is fading out; while layers above 0 play, every layer (BlendLayers).
     const std::vector<ozz::math::SoaTransform>* locals = &impl.current.locals;
-    if (impl.fade_elapsed < impl.fade_seconds) {
+    if (layers_play) {
+        locals = &impl.BlendLayers();
+    } else {
+        impl.Sample(impl.current);
+    }
+    if (!layers_play && impl.fade_elapsed < impl.fade_seconds) {
         impl.Sample(impl.previous);
         const float amount = impl.fade_elapsed / impl.fade_seconds;
         ozz::animation::BlendingJob::Layer layers[2];
@@ -540,6 +753,152 @@ const std::vector<glm::mat4>& AnimationPlayer::GetJointMatrices() {
     }
     impl.matrices_are_current = true;
     return impl.matrices;
+}
+
+int AnimationPlayer::AddLayer(AnimationLayerBlend blend, std::vector<float> joint_weights) {
+    Impl& impl = *impl_;
+    if (static_cast<int>(impl.layers.size()) + 1 >= kMaxAnimationLayers) {
+        FatalError("AnimationPlayer::AddLayer: at most kMaxAnimationLayers layers, layer 0 included");
+    }
+    impl.layers.emplace_back();
+    Impl::BodyLayer& layer = impl.layers.back();
+    impl.MakeLayer(layer.current);
+    impl.MakeLayer(layer.previous);
+    impl.MakeLayer(layer.reference);
+    layer.blend = blend;
+    const int index = static_cast<int>(impl.layers.size());
+    SetLayerJointWeights(index, std::move(joint_weights));
+    return index;
+}
+
+void AnimationPlayer::SetLayerJointWeights(int layer, std::vector<float> joint_weights) {
+    Impl::BodyLayer& body = impl_->Extra(layer, "SetLayerJointWeights");
+    if (!joint_weights.empty() && joint_weights.size() != static_cast<size_t>(impl_->set->skeleton->num_joints())) {
+        FatalError("AnimationPlayer::SetLayerJointWeights: needs one weight per joint of the skeleton, or none");
+    }
+    body.joint_weights = std::move(joint_weights);
+    impl_->matrices_are_current = false;
+}
+
+void AnimationPlayer::SetLayerWeight(int layer, float weight) {
+    impl_->Extra(layer, "SetLayerWeight").weight = weight;
+    impl_->matrices_are_current = false;
+}
+
+void AnimationPlayer::PlayOnLayer(int layer, int clip, float fade_seconds, bool loop) {
+    if (layer == 0) {
+        Play(clip, fade_seconds, loop);
+        return;
+    }
+    Impl& impl = *impl_;
+    Impl::BodyLayer& body = impl.Extra(layer, "PlayOnLayer");
+    if (clip < 0 || clip >= static_cast<int>(impl.set->clips.size())) {
+        FatalError("AnimationPlayer::PlayOnLayer: no such clip");
+    }
+    std::swap(body.current, body.previous);
+    body.current.clip = clip;
+    body.current.time = 0.0f;
+    body.current.speed = 1.0f;
+    body.current.loop = loop;
+    body.current.context->Invalidate();
+    // On a layer that played nothing the clip fades in over the pose below.
+    body.fade_seconds = fade_seconds > 0.0f ? fade_seconds : 0.0f;
+    body.fade_elapsed = 0.0f;
+    if (body.fade_seconds == 0.0f) {
+        body.previous.clip = -1;
+    }
+    impl.matrices_are_current = false;
+}
+
+void AnimationPlayer::StopLayer(int layer, float fade_seconds) {
+    Impl& impl = *impl_;
+    Impl::BodyLayer& body = impl.Extra(layer, "StopLayer");
+    std::swap(body.current, body.previous);
+    body.current.clip = -1;
+    body.fade_seconds = body.previous.clip >= 0 && fade_seconds > 0.0f ? fade_seconds : 0.0f;
+    body.fade_elapsed = 0.0f;
+    if (body.fade_seconds == 0.0f) {
+        body.previous.clip = -1;
+    }
+    impl.matrices_are_current = false;
+}
+
+void AnimationPlayer::SetLayerSpeed(int layer, float speed) {
+    if (layer == 0) {
+        SetSpeed(speed);
+        return;
+    }
+    impl_->Extra(layer, "SetLayerSpeed").current.speed = speed;
+}
+
+int AnimationPlayer::GetLayerClip(int layer) const {
+    return layer == 0 ? GetClip() : impl_->Extra(layer, "GetLayerClip").current.clip;
+}
+
+float AnimationPlayer::GetLayerTime(int layer) const {
+    return layer == 0 ? GetTime() : impl_->Extra(layer, "GetLayerTime").current.time;
+}
+
+bool AnimationPlayer::IsLayerFinished(int layer) const {
+    if (layer == 0) {
+        return IsFinished();
+    }
+    const Impl::Layer& current = impl_->Extra(layer, "IsLayerFinished").current;
+    return current.clip >= 0 && !current.loop && current.time >= impl_->set->clips[static_cast<size_t>(current.clip)]->duration();
+}
+
+int AnimationPlayer::GetLayerCount() const {
+    return 1 + static_cast<int>(impl_->layers.size());
+}
+
+AnimationLayersState AnimationPlayer::GetLayersState() const {
+    AnimationLayersState state;
+    state.count = static_cast<int>(impl_->layers.size());
+    for (size_t i = 0; i < impl_->layers.size(); ++i) {
+        const Impl::BodyLayer& layer = impl_->layers[i];
+        AnimationLayerState& out = state.layers[i];
+        out.clip = layer.current.clip;
+        out.time = layer.current.time;
+        out.speed = layer.current.speed;
+        out.loop = layer.current.loop;
+        out.fading_clip = layer.previous.clip;
+        out.fading_time = layer.previous.time;
+        out.fading_speed = layer.previous.speed;
+        out.fading_loop = layer.previous.loop;
+        out.fade_seconds = layer.fade_seconds;
+        out.fade_elapsed = layer.fade_elapsed;
+        out.weight = layer.weight;
+    }
+    return state;
+}
+
+void AnimationPlayer::SetLayersState(const AnimationLayersState& state) {
+    Impl& impl = *impl_;
+    if (state.count != static_cast<int>(impl.layers.size())) {
+        FatalError("AnimationPlayer::SetLayersState: the state has another number of layers than the player");
+    }
+    const int clips = static_cast<int>(impl.set->clips.size());
+    for (size_t i = 0; i < impl.layers.size(); ++i) {
+        const AnimationLayerState& in = state.layers[i];
+        if (in.clip < -1 || in.clip >= clips || in.fading_clip < -1 || in.fading_clip >= clips) {
+            FatalError("AnimationPlayer::SetLayersState: no such clip in the player's set");
+        }
+        Impl::BodyLayer& layer = impl.layers[i];
+        layer.current.clip = in.clip;
+        layer.current.time = in.time;
+        layer.current.speed = in.speed;
+        layer.current.loop = in.loop;
+        layer.previous.clip = in.fading_clip;
+        layer.previous.time = in.fading_time;
+        layer.previous.speed = in.fading_speed;
+        layer.previous.loop = in.fading_loop;
+        layer.fade_seconds = in.fade_seconds;
+        layer.fade_elapsed = in.fade_elapsed;
+        layer.weight = in.weight;
+        layer.current.context->Invalidate();
+        layer.previous.context->Invalidate();
+    }
+    impl.matrices_are_current = false;
 }
 
 } // namespace poligon

@@ -170,6 +170,7 @@ void Renderer::Impl::RenderScenePass(FrameContext& frame) {
         }
         impl.DrawInstanceBatches(commands, pass, scene_after_depth ? kSceneAfterDepthPass : kScenePass, 0, ao_on,
                                  bound_pipeline);
+        impl.DrawViewModels(frame, pass, scene_after_depth ? kSceneAfterDepthPass : kScenePass, vertex_frame_uniforms);
         SDL_EndGPURenderPass(pass);
     }
 }

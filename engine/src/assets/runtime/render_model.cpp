@@ -55,6 +55,44 @@ std::int64_t Model::GetVertexCount() const {
     return count;
 }
 
+NearestSkinVertex FindNearestSkinVertex(const Model& model, const std::vector<glm::mat4>& joint_matrices, int joint,
+                                        const glm::vec3& point) {
+    NearestSkinVertex nearest;
+    for (std::size_t m = 0; m < model.meshes.size(); ++m) {
+        const ModelMesh& mesh = model.meshes[m];
+        if (mesh.skin.size() != mesh.vertices.size()) {
+            continue;
+        }
+        for (std::size_t v = 0; v < mesh.vertices.size(); ++v) {
+            const SkinVertex& skin = mesh.skin[v];
+            // Only vertices whose strongest joint is this one.
+            int strongest = 0;
+            for (int k = 1; k < 4; ++k) {
+                strongest = skin.weights[k] > skin.weights[strongest] ? k : strongest;
+            }
+            if (skin.joints[strongest] != joint || skin.weights[strongest] <= 0.0f) {
+                continue;
+            }
+            // Bent as the renderer bends it: the weighted joint matrices.
+            glm::vec3 posed(0.0f);
+            for (int k = 0; k < 4; ++k) {
+                if (skin.weights[k] > 0.0f && skin.joints[k] < joint_matrices.size()) {
+                    posed += skin.weights[k] * glm::vec3(joint_matrices[skin.joints[k]] * glm::vec4(mesh.vertices[v].position, 1.0f));
+                }
+            }
+            const float distance = glm::length(posed - point);
+            if (!nearest.found || distance < nearest.distance) {
+                nearest.found = true;
+                nearest.mesh = static_cast<int>(m);
+                nearest.vertex = static_cast<int>(v);
+                nearest.position = posed;
+                nearest.distance = distance;
+            }
+        }
+    }
+    return nearest;
+}
+
 RenderModel UploadModel(Renderer& renderer, const Model& model) {
     RenderModel result;
     for (const ModelMaterial& source : model.materials) {

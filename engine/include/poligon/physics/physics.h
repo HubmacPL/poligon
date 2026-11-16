@@ -123,6 +123,38 @@ struct ShapeError {
     std::string message;
 };
 
+// Identifies the bone shapes of one skinned character in a PhysicsWorld (AddBoneShapes). An id
+// of 0 is never valid.
+struct BoneShapesHandle {
+    std::uint32_t id = 0;
+};
+
+// A shape on one joint of a skinned model, for rays to hit (a shot that must know which part of
+// an animal it struck). It is given where it lies on the model in the pose the mesh was modeled
+// in (the model's own space, before any animation), and then moves with the joint exactly as the
+// joint's vertices do: by the joint's matrix from AnimationPlayer::GetJointMatrices.
+struct BoneShape {
+    int joint = 0;
+    ShapeKind kind = ShapeKind::Capsule;  // Box, Sphere or Capsule
+    glm::vec3 position{0.0f};
+    glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
+    glm::vec3 half_size{0.1f};  // Box
+    float radius = 0.1f;        // Sphere, Capsule
+    float half_height = 0.1f;   // Capsule, along the shape's Y axis (its straight part)
+};
+
+// A capsule on `joint` between the centers of its round ends, `a` and `b`, in the model's own space.
+BoneShape MakeBoneCapsule(int joint, const glm::vec3& a, const glm::vec3& b, float radius);
+
+// What CastRay may hit.
+struct RayFilter {
+    // Bone shapes (AddBoneShapes); the CastRay without a filter never hits them.
+    bool hit_bone_shapes = true;
+    // Left out: one character's bone shapes (the shooter's own) and one body (its weapon).
+    BoneShapesHandle ignore_bone_shapes;
+    BodyHandle ignore_body;
+};
+
 struct RayHit {
     bool hit = false;
     // From the ray's origin to the point that was hit.
@@ -131,6 +163,11 @@ struct RayHit {
     // Direction the hit surface faces.
     glm::vec3 normal{0.0f, 1.0f, 0.0f};
     BodyHandle body;
+    // When a bone shape was hit: whose, which of its shapes (index in AddBoneShapes' array) and
+    // which joint; body is then invalid.
+    BoneShapesHandle bone_shapes;
+    int bone_shape = -1;
+    int joint = -1;
 };
 
 class PhysicsWorld {
@@ -208,6 +245,18 @@ public:
     bool IsCharacterOnGround(CharacterHandle character) const;
     void SetCharacterPosition(CharacterHandle character, const glm::dvec3& position);
 
+    // --- Bone shapes: shapes on the joints of a skinned character, which rays hit (they touch
+    // nothing and nothing pushes them). Placed by SetBoneShapesPose, once per tick after the
+    // character's animation has moved on. `joint_count` is the skeleton's. ---
+    BoneShapesHandle AddBoneShapes(const BoneShape* shapes, int shape_count, int joint_count);
+    void RemoveBoneShapes(BoneShapesHandle bone_shapes);
+    // Puts the shapes where this pose has them: `origin` and `local` place the model as for
+    // DrawModel (the world position, and turn and move relative to it), `joint_matrices` are the
+    // pose's (AnimationPlayer::GetJointMatrices), `joint_count` of them. Only the turn and move of
+    // `local` and of each joint matrix are used, not a scale: sizes are as given.
+    void SetBoneShapesPose(BoneShapesHandle bone_shapes, const glm::dvec3& origin, const glm::mat4& local,
+                           const glm::mat4* joint_matrices, int joint_count);
+
     // --- Time ---
     // Moves the world forward by one tick. delta_seconds must be the same on every call.
     void Step(float delta_seconds);
@@ -215,6 +264,8 @@ public:
     // --- Questions ---
     // The first body along the ray. `direction` need not be normalized; characters are not hit.
     RayHit CastRay(const glm::dvec3& origin, const glm::vec3& direction, float max_distance) const;
+    // The same with a filter: bone shapes too (RayHit says which), less what the filter leaves out.
+    RayHit CastRay(const glm::dvec3& origin, const glm::vec3& direction, float max_distance, const RayFilter& filter) const;
 
     // A hash of where everything is and how it moves. Two worlds with equal hashes are in
     // the same state (up to hash collisions); used to check that a run is repeatable.

@@ -152,8 +152,57 @@ struct AnimationPlayerState {
     float fade_elapsed = 0.0f;
 };
 
+// The most layers an AnimationPlayer plays at once, layer 0 (the whole body, Play) included.
+constexpr int kMaxAnimationLayers = 8;
+
+// How a layer above layer 0 joins the pose below it (AnimationPlayer::AddLayer).
+enum class AnimationLayerBlend {
+    // Its clip takes the place of what is below, joint by joint by the layer's joint weights:
+    // an upper body holding a rifle over legs that walk.
+    Override,
+    // Its clip's movement from the clip's first moment is added to the pose below, times the
+    // layer's weight and joint weights: a recoil, breathing, a sway.
+    Additive,
+};
+
+// One layer above layer 0, as plain values (fields as in AnimationPlayerState), and its weight.
+struct AnimationLayerState {
+    int clip = -1;
+    float time = 0.0f;
+    float speed = 1.0f;
+    bool loop = true;
+    int fading_clip = -1;
+    float fading_time = 0.0f;
+    float fading_speed = 1.0f;
+    bool fading_loop = true;
+    float fade_seconds = 0.0f;
+    float fade_elapsed = 0.0f;
+    float weight = 1.0f;
+};
+
+// The layers above layer 0 (AnimationPlayer::GetLayersState), to keep beside
+// AnimationPlayerState in a game's state: layers[i] is layer i + 1; `count` of them are in use.
+struct AnimationLayersState {
+    int count = 0;
+    AnimationLayerState layers[kMaxAnimationLayers - 1];
+};
+
+// Joint weights for a layer (AnimationPlayer::AddLayer): `weight` for `joint` and every joint
+// under it, 0 for the rest. Masks can be added or scaled joint by joint.
+std::vector<float> MakeJointMask(const Skeleton& skeleton, int joint, float weight = 1.0f);
+
 // Plays the clips of an AnimationSet for one character: keeps the time, fades from one
 // clip into the next, and gives the joint matrices for the current moment.
+//
+// Layers: layer 0 plays over the whole body (Play). AddLayer adds layers above it, each with
+// its own clip, time and fade, a weight, and a weight per joint, mixed in order: legs walking
+// on layer 0, the upper body aiming on layer 1 with a mask from the spine up, a recoil added on
+// layer 2. Root motion comes from layer 0 only.
+//
+//     const int upper = player.AddLayer(poligon::AnimationLayerBlend::Override,
+//                                       poligon::MakeJointMask(skeleton, skeleton.FindJoint("Spine")));
+//     player.Play(walk);
+//     player.PlayOnLayer(upper, aim);
 //
 // Time only moves in Update, by the amount given, so a run with a fixed time step plays
 // the same every time. The AnimationSet must outlive the player.
@@ -194,6 +243,28 @@ public:
     // The player's state, and putting one back (clips must exist in the set).
     AnimationPlayerState GetState() const;
     void SetState(const AnimationPlayerState& state);
+
+    // Adds a layer above the others and returns its index (1, 2, ...; at most
+    // kMaxAnimationLayers - 1 of them). `joint_weights`: one per joint, 0 to 1 (MakeJointMask);
+    // empty = every joint fully. A new layer plays nothing until PlayOnLayer. Layers are part of
+    // the player's setup: add them before GetLayersState and SetLayersState.
+    int AddLayer(AnimationLayerBlend blend, std::vector<float> joint_weights = {});
+    void SetLayerJointWeights(int layer, std::vector<float> joint_weights);
+    // The layer's share, 0 to 1, times its joint weights (1 by default).
+    void SetLayerWeight(int layer, float weight);
+    // As Play, on one layer (0 is Play itself). On a layer that played nothing, the clip fades
+    // in over the pose below.
+    void PlayOnLayer(int layer, int clip, float fade_seconds = 0.25f, bool loop = true);
+    // Fades a layer above 0 out until it plays nothing.
+    void StopLayer(int layer, float fade_seconds = 0.25f);
+    void SetLayerSpeed(int layer, float speed);
+    int GetLayerClip(int layer) const;
+    float GetLayerTime(int layer) const;
+    bool IsLayerFinished(int layer) const;
+    int GetLayerCount() const;  // 1 + the layers added
+    // The layers above 0 as values, and putting them back (the same number of layers).
+    AnimationLayersState GetLayersState() const;
+    void SetLayersState(const AnimationLayersState& state);
 
     // One matrix per joint for the current moment, for Renderer::DrawSkinnedMesh and
     // DrawModel. Before the first Play: the rest pose.
