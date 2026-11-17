@@ -28,7 +28,7 @@ The dev preset only: the layer check, configure, build, and the tests of what `g
 | `docs/`, `*.md` | none |
 | anything else (`cmake/`, `tools/`, `tests/test_support.h`, presets...) | all dev tests |
 
-By hand: `-Area render,physics` runs what a change in those areas would (`-Area all` every dev test; areas are `core`, `ecs`, `render`, `animation`, `physics`, `assets`, `world`, `debug`, `game`), `-Filter sky_` the tests whose names match (`ctest -R`). The area tables come from `tools/engine_areas.ps1`, which `check_layers.ps1` reads too. Tests carry their area as a CTest label: `ctest --preset dev -L render`. A test made with `poligon_add_render_test` also carries `render` wherever it lives.
+By hand: `-Area render,physics` runs what a change in those areas would (`-Area all` every dev test; areas are `core`, `ecs`, `render`, `animation`, `physics`, `audio`, `assets`, `world`, `debug`, `scene`, `game`), `-Filter sky_` the tests whose names match (`ctest -R`). The area tables come from `tools/engine_areas.ps1`, which `check_layers.ps1` reads too. Tests carry their area as a CTest label: `ctest --preset dev -L render`. A test made with `poligon_add_render_test` also carries `render` wherever it lives.
 
 ## Tests in parallel
 
@@ -260,6 +260,7 @@ The engine is a set of static libraries, one per area. Each area has its public 
 | `poligon_assets_cook` | `assets` | `cook`: model files (Assimp), asset list, cooking, packing (tool side) | core, render, animation, assets |
 | `poligon_world` | `world` | `terrain` (with sky occlusion, and the generator in `terrain/generator`: one file per stage, large scale, fine scale and maps), `vegetation` (with plant rules, plants made by code, trampling), `water`, `level`, `particles` (the emitter), `footprints` | core, render, animation, assets, physics |
 | `poligon_debug` | `debug` | debug windows, free camera | core, render, ecs |
+| `poligon_scene` | `scene` | entities drawn and simulated by the scene's systems, levels and prefabs as text, `Application` ([scene.md](scene.md)); not in `poligon_runtime` | every area above |
 
 - The tool side (`poligon_animation_build`, `poligon_assets_cook`, headers `animation_build.h`, `model_import.h`, `cooking.h`) is what a released game can leave out: it loads cooked assets only. `poligon_runtime` links the game-side libraries and the toy game uses it, so every check proves they link without Assimp or ozz's offline part. `poligon_engine` links everything, for tools, tests and examples.
 - `tools/check_layers.ps1` also fails when a game-side library includes a tool-side header.

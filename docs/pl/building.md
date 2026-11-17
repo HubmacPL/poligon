@@ -28,7 +28,7 @@ Tylko konfiguracja dev: sprawdzenie warstw, konfiguracja, budowanie i testy tego
 | `docs/`, `*.md` | żadne |
 | cokolwiek innego (`cmake/`, `tools/`, `tests/test_support.h`, presety...) | wszystkie testy dev |
 
-Ręcznie: `-Area render,physics` uruchamia to, co zmiana w tych obszarach (`-Area all` wszystkie testy dev; obszary to `core`, `ecs`, `render`, `animation`, `physics`, `assets`, `world`, `debug`, `game`), `-Filter sky_` testy o pasujących nazwach (`ctest -R`). Tabela obszarów jest w `tools/engine_areas.ps1`, z którego korzysta też `check_layers.ps1`. Testy niosą swój obszar jako etykietę CTest: `ctest --preset dev -L render`. Test zrobiony przez `poligon_add_render_test` niesie też `render`, gdziekolwiek leży.
+Ręcznie: `-Area render,physics` uruchamia to, co zmiana w tych obszarach (`-Area all` wszystkie testy dev; obszary to `core`, `ecs`, `render`, `animation`, `physics`, `audio`, `assets`, `world`, `debug`, `scene`, `game`), `-Filter sky_` testy o pasujących nazwach (`ctest -R`). Tabela obszarów jest w `tools/engine_areas.ps1`, z którego korzysta też `check_layers.ps1`. Testy niosą swój obszar jako etykietę CTest: `ctest --preset dev -L render`. Test zrobiony przez `poligon_add_render_test` niesie też `render`, gdziekolwiek leży.
 
 ## Testy równolegle
 
@@ -260,6 +260,7 @@ Silnik to zestaw bibliotek statycznych, po jednej na obszar. Każdy obszar ma na
 | `poligon_assets_cook` | `assets` | `cook`: pliki modeli (Assimp), lista assetów, wypiekanie, pakowanie (strona narzędzi) | core, render, animation, assets |
 | `poligon_world` | `world` | `terrain` (z przesłanianiem nieba, a generator w `terrain/generator`: po pliku na etap, duża skala, mała skala i mapy), `vegetation` (z regułami sadzenia, roślinami z kodu, wydeptywaniem), `water`, `level`, `particles` (emiter), `footprints` | core, render, animation, assets, physics |
 | `poligon_debug` | `debug` | okna debug, swobodna kamera | core, render, ecs |
+| `poligon_scene` | `scene` | encje rysowane i symulowane przez systemy sceny, poziomy i prefaby jako tekst, `Application` ([scene.md](scene.md)); nie ma jej w `poligon_runtime` | każdy obszar wyżej |
 
 - Strona narzędzi (`poligon_animation_build`, `poligon_assets_cook`, nagłówki `animation_build.h`, `model_import.h`, `cooking.h`) to to, bez czego wydana gra może się obejść: wczytuje tylko wypieczone assety. `poligon_runtime` łączy biblioteki strony gry i używa jej gra toy, więc każdy check dowodzi, że linkują się bez Assimp i bez części ozz do budowania. `poligon_engine` łączy wszystko, dla narzędzi, testów i przykładów.
 - `tools/check_layers.ps1` zgłasza też błąd, gdy biblioteka strony gry dołącza nagłówek strony narzędzi.

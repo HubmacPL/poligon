@@ -136,6 +136,12 @@ bool SaveLevel(const char* path, const Level& level) {
     if (!file) {
         return false;
     }
+    file << WriteLevel(level);
+    return static_cast<bool>(file);
+}
+
+std::string WriteLevel(const Level& level) {
+    std::ostringstream file;
     file << "poligon-level 1\n\n# The land\n";
     for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
         file << "terrain." << name << ' ' << value << '\n';
@@ -174,7 +180,7 @@ bool SaveLevel(const char* path, const Level& level) {
             file << text << '\n';
         }
     }
-    return static_cast<bool>(file);
+    return file.str();
 }
 
 } // namespace poligon

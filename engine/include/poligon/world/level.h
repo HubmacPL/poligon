@@ -68,5 +68,7 @@ bool LoadLevel(const char* path, Level& level, std::string& error, const std::ve
 bool ParseLevel(const std::string& text, Level& level, std::string& error, const std::vector<std::string>& other_line_prefixes = {});
 // Writes every terrain setting, the start and the objects (other_lines are written back as they were).
 bool SaveLevel(const char* path, const Level& level);
+// The text SaveLevel writes.
+std::string WriteLevel(const Level& level);
 
 } // namespace poligon

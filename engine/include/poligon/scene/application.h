@@ -1,0 +1,127 @@
+#pragma once
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "poligon/core/command_line.h"
+#include "poligon/core/game_loop.h"
+#include "poligon/render/render_settings.h"
+#include "poligon/scene/scene.h"
+#include "poligon/world/level.h"
+
+namespace poligon {
+
+class AssetLibrary;
+class AudioSystem;
+class Input;
+class PhysicsWorld;
+class Renderer;
+
+// What a game built on Application starts with.
+struct ApplicationConfig {
+    // In the window's title and in messages ("hunt: cannot open ...").
+    std::string name = "game";
+    int ticks_per_second = 60;
+    // Cooked asset folders or archives (AssetLibrary::Open), absolute or relative to the
+    // program's folder. --assets PATH (repeatable as PATH;PATH) replaces them.
+    std::vector<std::string> asset_paths;
+    // The level loaded before OnStart (LoadSceneLevel), absolute or relative to the program's
+    // folder; empty = none. --level PATH replaces it.
+    std::string level;
+    // The folder of the prefab files (NAME.prefab), likewise; empty = no prefabs.
+    std::string prefab_folder;
+    // The look when the level names no render settings file; --render-settings replaces it.
+    RenderSettings render_settings;
+    // The program's own command line options, on top of the standard ones and --level, --assets.
+    std::vector<CommandLineOption> options;
+    // Words a level line may start with that the game reads itself (Level::other_lines).
+    std::vector<std::string> level_words;
+    bool physics = true;
+    bool audio = true;
+    Color clear_color{0.53f, 0.73f, 0.90f, 1.0f};
+};
+
+// A game on the scene: RunApplication makes the window and the renderer, the flecs world with
+// the scene, physics, sound, the assets, input with recording and replay, and the standard
+// command line (headless runs, frame and state dumps, the hash log, graphics presets); loads the
+// level; runs the loop; and writes what was asked for at the end. The game fills in the On...
+// functions. Everything below stays reachable (GetRenderer, GetPhysics, ...), so a game draws or
+// simulates things of its own beside the scene.
+//
+//     class Hunt : public poligon::Application {
+//         void OnSetUpInput(poligon::Input& input) override { fire_ = input.AddAction("fire"); ... }
+//         void OnStart() override { GetScene().RegisterComponent<Deer>(); ... }
+//         void OnTick(const poligon::TickInfo& tick) override { ... }  // before the systems run
+//     };
+//     int main(int argc, char** argv) {
+//         poligon::ApplicationConfig config;
+//         config.name = "hunt";
+//         config.asset_paths = {"data/cooked"};
+//         config.level = "data/levels/reserve.level";
+//         Hunt hunt;
+//         return poligon::RunApplication(hunt, config, argc, argv);
+//     }
+//
+// Keys with a window: Escape quits, Tab shows or hides the debug windows, F switches the free
+// camera (docs/en/debug_tools.md).
+class Application {
+public:
+    Application();
+    virtual ~Application();
+    Application(const Application&) = delete;
+    Application& operator=(const Application&) = delete;
+
+    // Called before anything else, to add the game's actions and bindings (a replay needs them).
+    virtual void OnSetUpInput(Input& /*input*/) {}
+    // Called once the world and the scene exist and before the level loads: register the game's
+    // components here (Scene::RegisterComponent) and create its systems (each with a phase).
+    virtual void OnCreateWorld() {}
+    // Called once after the level is loaded, before the first tick.
+    virtual void OnStart() {}
+    // Called every tick before the world's systems run (world.progress), with Input at this tick.
+    virtual void OnTick(const TickInfo& /*tick*/) {}
+    // Called every frame with the scene's camera (or the default one), to change it.
+    virtual void OnCamera(Camera& /*camera*/) {}
+    // Called every frame after the scene is drawn, between Renderer::BeginFrame and EndFrame.
+    virtual void OnDraw() {}
+    // Called every frame the debug windows are shown (never in headless runs): ImGui windows.
+    virtual void OnDebugWindows() {}
+    // Called once after the last tick.
+    virtual void OnShutdown() {}
+
+    flecs::world& GetWorld();
+    Scene& GetScene();
+    Renderer& GetRenderer();
+    Input& GetInput();
+    PhysicsWorld& GetPhysics();
+    AudioSystem& GetAudio();
+    AssetLibrary& GetAssets();
+    RenderSettings& GetRenderSettings();
+    const CommandLineOptions& GetOptions() const;
+    const ApplicationConfig& GetConfig() const;
+    // The level loaded (its land, start, objects and the lines the game reads itself).
+    Level& GetLevel();
+    const std::string& GetLevelPath() const;
+    // The program's folder; relative paths of the config are taken from it.
+    const std::string& GetProgramFolder() const;
+    bool IsHeadless() const;
+    // Ends the run after this tick.
+    void Quit();
+
+    // Replaces the scene's entities and the level by those of another level file.
+    bool LoadLevel(const std::string& path, std::string& error);
+
+    struct Context;
+
+private:
+    friend int RunApplication(Application& application, const ApplicationConfig& config, int argc, char** argv);
+    Context* context_ = nullptr;
+};
+
+// Runs the game; returns the program's exit code (0, 1 when writing a result failed, 2 for a
+// bad command line or a missing file). Command line: the standard options (docs/en/game_loop.md)
+// plus --level PATH and --assets PATH and the config's own.
+int RunApplication(Application& application, const ApplicationConfig& config, int argc, char** argv);
+
+} // namespace poligon

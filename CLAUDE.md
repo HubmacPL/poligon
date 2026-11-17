@@ -11,6 +11,7 @@ This file is the table of contents and the rule book. Details live in topic file
 - A game's own shaders: material shaders (Vertex, Surface, Light, Ambient) on every pass and draw path, the public HLSL library, render passes at seven points of the frame, `poligon_shader_tool` and the CMake functions, shaders in the asset list, texture channels, what poligon-dev holds: [docs/en/shaders.md](docs/en/shaders.md)
 - Rendering work agreed but not done yet (FSR 2, stopped: how much it would cost): [docs/en/rendering_roadmap.md](docs/en/rendering_roadmap.md)
 - ECS (flecs): rules, changes during a system, JSON state dump, state hash, repeatability test: [docs/en/ecs.md](docs/en/ecs.md)
+- Scene and Application: entities with models, bodies, lights, sounds and cameras run by the scene's systems, levels and prefabs as text, `RunApplication` (a layer over the engine, not in `poligon_runtime`): [docs/en/scene.md](docs/en/scene.md)
 - Input as actions, bindings, recording and replay, recording file format: [docs/en/input.md](docs/en/input.md)
 - Determinism: what is guaranteed, how to compare two runs and find the tick where they diverge, what breaks it: [docs/en/determinism.md](docs/en/determinism.md)
 - Crashes: report with call stack, program exit codes, how to read a report: [docs/en/crashes.md](docs/en/crashes.md)
@@ -23,7 +24,7 @@ This file is the table of contents and the rule book. Details live in topic file
 - Assets and levels: the asset list, the cooker and texture compression, loading by name from a folder or an archive, textures shared between models and freeing models, plants made from models, the level file: [docs/en/assets.md](docs/en/assets.md)
 - World streaming: patches, the window around the camera, background loading, what keeps it deterministic, patches computed from the whole land: [docs/en/streaming.md](docs/en/streaming.md)
 - Terrain: the terrain generator (uplift, erosion, lakes, maps), ground layers chosen by the maps, height maps, real elevation data from Geoportal and its pitfalls, the terrain tool, the Batorz map: [docs/en/terrain.md](docs/en/terrain.md)
-- Layout: `engine/` (libraries per area: core, ecs, render, animation, physics, audio, assets, world, debug, all linked by `poligon_engine`; headers in `engine/include/poligon/<area>/`, sources in `engine/src/<area>/<module>/`; layers and how to add code: [docs/en/building.md](docs/en/building.md)), `game/` (toy game `toy`), `examples/<area>/` and `tests/<area>/` (grouped like the engine), `tools/` (scripts, `image_compare`, `state_compare`, `model_viewer`, `forest_scene`, `image_tool`, `terrain_tool`, `impostor_baker`, `asset_cooker`, `shader_tool`, `package_dev`), `cmake/`, `docs/en/` and `docs/pl/`.
+- Layout: `engine/` (libraries per area: core, ecs, render, animation, physics, audio, assets, world, debug, scene, all linked by `poligon_engine`; headers in `engine/include/poligon/<area>/`, sources in `engine/src/<area>/<module>/`; layers and how to add code: [docs/en/building.md](docs/en/building.md)), `game/` (toy game `toy`), `examples/<area>/` and `tests/<area>/` (grouped like the engine), `tools/` (scripts, `image_compare`, `state_compare`, `model_viewer`, `forest_scene`, `image_tool`, `terrain_tool`, `impostor_baker`, `asset_cooker`, `shader_tool`, `package_dev`), `cmake/`, `docs/en/` and `docs/pl/`.
 - While working run the quick check `powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Quick`; before every commit run the full `powershell -ExecutionPolicy Bypass -File tools\check.ps1` (author's decision of 2026-11-01). Only `CHECK PASSED` from the full check means it works.
 
 ## Project state
@@ -43,6 +44,8 @@ Details, measurements and limits of every feature are in the topic files; histor
 ## Roadmap
 
 Goal scene: about 1 km² of terrain with forest and a lake, one animal species, a player walking in first person. It should look impressive. The milestones that lead there (2 to 8) are behind us; what remains is the port's gap list and the open points below.
+
+Since 2026-11-17 the author's plan "a layer over the API plus an editor": A the scene and `Application` (done, [docs/en/scene.md](docs/en/scene.md)), B an editor of entities and level objects (ImGuizmo, MIT, approved), C the land, plants and water in the scene and their settings in the editor, D brushes for terrain and plants, E `poligon new` (a game project template). The port must not be affected: it does not link `poligon_scene`.
 
 Sound is in (gap 50, 2026-11-16). Networking, scripting, hot reload and gamepad come after milestone 8.
 

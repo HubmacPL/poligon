@@ -1,0 +1,99 @@
+# Scene and Application
+
+A layer over the engine's modules in which a game says what there is (an entity with a model, a body, a light, a sound, a camera) instead of calling the modules every tick and every frame; the scene's systems draw, simulate, animate and play it. `Application` and `RunApplication` start a whole game on it: window, renderer, flecs world, physics, sound, assets, input with recording and replay, the standard command line, the level, the loop and the results at the end.
+
+Headers: `poligon/scene/scene.h`, `poligon/scene/scene_level.h`, `poligon/scene/application.h`. Library: `poligon_scene` (area `scene`, above every other area of the game side). Example: `examples/scene/scene`. Tests: `tests/scene/scene_test.cpp` (without a window), `tests/scene/scene_model_test.cpp` (cooked model, clip, joint, sound; both backends).
+
+**State (2026-11-17): built** as step A of the author's plan "a layer over the API plus an editor" (the editor, the land in the scene, brushes and `poligon new` follow).
+
+## A layer, not a replacement
+
+- Everything below stays as it is and can still be used directly, beside a scene or without one. `poligon_runtime` does not contain the scene: a game that wants it links `poligon_scene` (`poligon_engine`, for tools, tests and examples, has it). A game that does not, such as the theHunter Classic port, builds and runs exactly as before.
+- Rule of the area: it only uses the modules below it and changes nothing in them.
+
+## Entities and components
+
+Entities are flecs entities ([ecs.md](ecs.md)), so the scene's state is in the state dump and the hash. Components are plain values with registered members:
+
+| Component | What the scene does with it |
+|---|---|
+| `Transform` (`poligon/core/math.h`) | where the entity is relative to its parent (flecs `child_of`), or in the world |
+| `WorldTransform` | worked out by the scene before (PreUpdate) and after (PostUpdate) the game's systems; read only, not saved |
+| `ModelRenderer` | draws a cooked model by name (`AssetRef`), posed by the `Animator` |
+| `ShapeRenderer` | draws a plain cube or plane in one color: for trying things out, tests, the editor |
+| `Animator` | the state of an `AnimationPlayer` as a value; `Scene::PlayAnimation(entity, "walk")` |
+| `AttachToJoint` | puts a child at a joint of its parent's model (a rifle in a hand, the camera at the eyes; joints no vertex follows are kept by `keep_joint`, [animation.md](animation.md)) |
+| `RigidBody`, `Collider` | a static or dynamic body in the physics world (box, sphere, capsule, cylinder, or the model's triangles); a dynamic body moves its entity |
+| `CharacterController` | a walking character: the game sets `walk_velocity` and `jump`, the scene moves it |
+| `Light` | a point or spot light (spot along the entity's -Z) |
+| `SoundSource` | a sound asset at the entity, following it; starts by itself or by `Scene::PlaySound` |
+| `CameraComponent` | the first active one is the scene's camera (`Scene::GetCamera`); the listener follows it |
+
+- An asset is held as `AssetRef`, a 64-bit hash of its name (`Scene::GetAssetRef`), so that a component stays a value; the scene keeps the names.
+- What cannot be a value (a body, a character, an animation player, a voice) the scene keeps beside the world by entity; `PhysicsLink` shows the body and character ids in the dump. `Scene::Refresh(entity)` remakes them after a tool changed an entity by hand.
+- Systems: `PreUpdate` world places, then making what is missing (bodies, characters, players; models are loaded by name; sounds that start by themselves). The game's systems run in `OnUpdate`. `PostUpdate`: characters' input, the physics step (`SceneServices::step_physics`), dynamic bodies and characters back into `Transform`, the animation players, world places again, sound positions, the listener and `AudioSystem::Update`.
+- Bodies and characters only for entities without a scene parent. Dynamic bodies are moved through the scene (`SetBodyPosition`, `SetBodyVelocity`, `AddImpulse`, `SetCharacterPosition`), not by writing the components.
+- A game's own component joins levels, prefabs and the editor with `Scene::RegisterComponent<T>()` after its members are registered.
+
+## Levels and prefabs (text)
+
+Entities are blocks in the level file ([assets.md](assets.md), "The level file"); `LoadSceneLevel` gives the level's own lines to `ParseLevel` and the blocks to the scene, `SaveSceneLevel` writes both:
+
+```
+entity hunter
+    prefab characters/hunter
+    Transform.position 12 0.5 -40
+    entity rifle
+        AttachToJoint.joint AttachHandRight
+        ModelRenderer.model weapons/rifle_243
+    end
+end
+```
+
+- One line per member that differs from the component's default, or, for an entity made from a prefab, from the prefab's value; a component alone on a line is there with its defaults; children are blocks inside their parent's.
+- Values as in the render settings file: numbers with 9 or 17 significant digits (exact when read back), quaternions x y z w, bools 0 or 1, enums by name, assets, clips and joints by name. An unknown component or member, a bad value or a block without `end` is an error naming the line.
+- A prefab is `NAME.prefab`: `poligon-prefab 1` and one block. `Scene::Spawn(prefab, transform, error)` makes one at run time. Where prefabs come from: `Scene::SetPrefabSource` (`MakePrefabFolderSource(folder)` reads a folder).
+- Entity names are optional; flecs keeps them unique among siblings, so a taken name gets `_2`, `_3`.
+
+## Application
+
+```cpp
+class Hunt : public poligon::Application {
+    void OnSetUpInput(poligon::Input& input) override;   // actions and bindings
+    void OnCreateWorld() override;                       // the game's components and systems
+    void OnStart() override;                             // after the level is loaded
+    void OnTick(const poligon::TickInfo& tick) override; // before the systems run
+    void OnCamera(poligon::Camera& camera) override;     // change the scene's camera
+    void OnDraw() override;                              // draw more, between BeginFrame and EndFrame
+    void OnDebugWindows() override;                      // ImGui windows (never headless)
+};
+int main(int argc, char** argv) {
+    poligon::ApplicationConfig config;
+    config.name = "hunt";
+    config.asset_paths = {"data/cooked"};
+    config.level = "data/levels/reserve.level";
+    config.prefab_folder = "data/prefabs";
+    Hunt hunt;
+    return poligon::RunApplication(hunt, config, argc, argv);
+}
+```
+
+- Command line: the standard options ([game_loop.md](game_loop.md)) plus `--level PATH`, `--assets PATH;PATH` and the config's own (`ApplicationConfig::options`, read from `GetOptions().extra`). Paths of the config are relative to the program's folder, those on the command line to the current folder.
+- At the end it prints `ticks=`, `frames=` (headless) and `state_hash=`, and writes `--dump-state`, `--dump-frame`, `--record` and `--hash-log`, as the toy game does.
+- The look: `ApplicationConfig::render_settings`, the level's `render_settings` file, `--render-settings`, then `--quality`. Keys with a window: Escape quits, Tab hides the windows (render settings, frame stats, world, the game's), F the free camera.
+- The level's things put by hand (`object` lines) are drawn and get a static body of their triangles, at height 0 while there is no land in the scene (step C).
+- Everything is reachable: `GetRenderer`, `GetPhysics`, `GetAudio`, `GetAssets`, `GetInput`, `GetWorld`, `GetScene`, `GetLevel`.
+
+## Measured and checked
+
+- `scene_test`: a crate from a prefab falls 3 m onto a static ground box and rests at 0.48 m (Jolt's convex radius); a character walks 1 m/s for 2 s (5 m to 6.98 m) on the ground; a light under the character follows it to 1e-9 m; the level written back has the crate as its prefab plus one line, `Collider` alone, the light's changed range only; read back and written again the text is the same; two scenes from it are identical after 90 ticks; a double read back is the same to the bit; errors name the line (unknown component, enum value, block without end, missing prefab); destroying an entity removes its body.
+- `scene_model_test` (both backends): the cooked arm's clip named in the level plays; the rifle stand-in on `grip` is at (9.753, 1.460, 0) half way, where the clip puts the joint (to 2e-3 m), keeping its own scale; clip, joint and model are written back by name; the looping sound 5 m in front of the camera is heard equally on both sides; drawn once.
+- `example_scene`: the level of `examples/scene/scene` with a tower of two crates, a third dropped at tick 30 (rests at 2.49 m), a sign turned by the game's own `Spinner` component, a lamp and a camera.
+
+## Simplifications (named)
+
+- The `Animator` plays layer 0 only and ignores root motion; a game that needs layers or root motion keeps an `AnimationPlayer` of its own for that entity.
+- `RigidBody` is static or dynamic; no kinematic bodies (moved by the game, pushing others) yet.
+- An entity made from a prefab saves only its own differences; the prefab's children are made again from the prefab, so a change to them in a level is not saved. A component the prefab has cannot be taken away in a level.
+- Prefabs are read from a folder, not from the cooked assets or the archive.
+- `Scene::LoadModels` loads with the loading threads but waits for them (no loading bar).

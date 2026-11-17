@@ -11,4 +11,5 @@ $allowed = @{
     'assets'    = @('core', 'render', 'animation', 'assets')
     'world'     = @('core', 'render', 'animation', 'assets', 'physics', 'world')
     'debug'     = @('core', 'render', 'ecs', 'debug')
+    'scene'     = @('core', 'ecs', 'render', 'animation', 'physics', 'audio', 'assets', 'world', 'debug', 'scene')
 }

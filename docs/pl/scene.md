@@ -1,0 +1,99 @@
+# Scena i Application
+
+Warstwa nad modułami silnika, w której gra mówi, co jest (encja z modelem, ciałem, światłem, dźwiękiem, kamerą), zamiast wołać moduły w każdym ticku i każdej klatce; systemy sceny to rysują, symulują, animują i odtwarzają. `Application` i `RunApplication` uruchamiają na niej całą grę: okno, renderer, świat flecs, fizykę, dźwięk, assety, wejście z nagrywaniem i odtwarzaniem, standardowy wiersz poleceń, poziom, pętlę i wyniki na końcu.
+
+Nagłówki: `poligon/scene/scene.h`, `poligon/scene/scene_level.h`, `poligon/scene/application.h`. Biblioteka: `poligon_scene` (obszar `scene`, ponad każdym innym obszarem strony gry). Przykład: `examples/scene/scene`. Testy: `tests/scene/scene_test.cpp` (bez okna), `tests/scene/scene_model_test.cpp` (ugotowany model, klip, kość, dźwięk; oba backendy).
+
+**Stan (2026-11-17): zrobione** jako krok A planu autora „nakładka na API plus edytor” (dalej: edytor, ląd w scenie, pędzle i `poligon new`).
+
+## Nakładka, nie zamiennik
+
+- Wszystko pod nią zostaje jak było i dalej można tego używać wprost, obok sceny albo bez niej. `poligon_runtime` nie zawiera sceny: gra, która jej chce, linkuje `poligon_scene` (`poligon_engine`, dla narzędzi, testów i przykładów, ją ma). Gra, która jej nie chce, jak port theHunter Classic, buduje się i działa dokładnie jak wcześniej.
+- Zasada obszaru: tylko używa modułów pod sobą i niczego w nich nie zmienia.
+
+## Encje i komponenty
+
+Encje to encje flecs ([ecs.md](ecs.md)), więc stan sceny jest w zrzucie stanu i w hashu. Komponenty to zwykłe wartości z zarejestrowanymi składowymi:
+
+| Komponent | Co robi z nim scena |
+|---|---|
+| `Transform` (`poligon/core/math.h`) | gdzie jest encja względem rodzica (flecs `child_of`) albo w świecie |
+| `WorldTransform` | liczony przez scenę przed (PreUpdate) i po (PostUpdate) systemach gry; tylko do odczytu, nie zapisywany |
+| `ModelRenderer` | rysuje ugotowany model po nazwie (`AssetRef`), w pozie z `Animator` |
+| `ShapeRenderer` | rysuje zwykły sześcian albo płaszczyznę w jednym kolorze: do prób, testów, edytora |
+| `Animator` | stan `AnimationPlayer` jako wartość; `Scene::PlayAnimation(entity, "walk")` |
+| `AttachToJoint` | stawia dziecko w kości modelu rodzica (karabin w dłoni, kamera przy oczach; kości bez wierzchołków zostawia `keep_joint`, [animation.md](animation.md)) |
+| `RigidBody`, `Collider` | ciało statyczne albo dynamiczne w świecie fizyki (prostopadłościan, kula, kapsuła, walec albo trójkąty modelu); ciało dynamiczne przesuwa swoją encję |
+| `CharacterController` | chodząca postać: gra ustawia `walk_velocity` i `jump`, scena ją przesuwa |
+| `Light` | światło punktowe albo reflektor (reflektor wzdłuż -Z encji) |
+| `SoundSource` | dźwięk z assetów przy encji, idący za nią; startuje sam albo przez `Scene::PlaySound` |
+| `CameraComponent` | pierwsza aktywna to kamera sceny (`Scene::GetCamera`); słuchacz idzie za nią |
+
+- Asset jest trzymany jako `AssetRef`, 64-bitowy hash nazwy (`Scene::GetAssetRef`), żeby komponent został wartością; nazwy trzyma scena.
+- To, co nie może być wartością (ciało, postać, odtwarzacz animacji, głos), scena trzyma obok świata według encji; `PhysicsLink` pokazuje w zrzucie identyfikatory ciała i postaci. `Scene::Refresh(entity)` robi je od nowa, gdy narzędzie zmieniło encję ręcznie.
+- Systemy: w `PreUpdate` położenia w świecie, potem robienie tego, czego brakuje (ciała, postacie, odtwarzacze; modele wczytywane po nazwie; dźwięki, które startują same). Systemy gry działają w `OnUpdate`. W `PostUpdate`: wejście postaci, krok fizyki (`SceneServices::step_physics`), ciała dynamiczne i postacie z powrotem do `Transform`, odtwarzacze animacji, znów położenia w świecie, położenia dźwięków, słuchacz i `AudioSystem::Update`.
+- Ciała i postacie tylko dla encji bez rodzica w scenie. Ciała dynamiczne przesuwa się przez scenę (`SetBodyPosition`, `SetBodyVelocity`, `AddImpulse`, `SetCharacterPosition`), nie przez pisanie komponentów.
+- Własny komponent gry trafia do poziomów, prefabów i edytora przez `Scene::RegisterComponent<T>()` po zarejestrowaniu jego składowych.
+
+## Poziomy i prefaby (tekst)
+
+Encje to bloki w pliku poziomu ([assets.md](assets.md), „Plik poziomu”); `LoadSceneLevel` daje własne wiersze poziomu do `ParseLevel`, a bloki scenie, `SaveSceneLevel` zapisuje jedno i drugie:
+
+```
+entity hunter
+    prefab characters/hunter
+    Transform.position 12 0.5 -40
+    entity rifle
+        AttachToJoint.joint AttachHandRight
+        ModelRenderer.model weapons/rifle_243
+    end
+end
+```
+
+- Jeden wiersz na składową, która różni się od domyślnej wartości komponentu albo, dla encji z prefabu, od wartości prefabu; sam komponent w wierszu jest z wartościami domyślnymi; dzieci to bloki w bloku rodzica.
+- Wartości jak w pliku ustawień obrazu: liczby z 9 albo 17 cyframi znaczącymi (po odczycie dokładnie te same), kwaterniony x y z w, wartości logiczne 0 albo 1, wyliczenia po nazwie, assety, klipy i kości po nazwie. Nieznany komponent albo składowa, zła wartość albo blok bez `end` to błąd, który podaje wiersz.
+- Prefab to `NAZWA.prefab`: `poligon-prefab 1` i jeden blok. `Scene::Spawn(prefab, transform, error)` robi go w czasie gry. Skąd brać prefaby: `Scene::SetPrefabSource` (`MakePrefabFolderSource(folder)` czyta folder).
+- Nazwy encji są opcjonalne; flecs trzyma je unikalne wśród rodzeństwa, więc zajęta nazwa dostaje `_2`, `_3`.
+
+## Application
+
+```cpp
+class Hunt : public poligon::Application {
+    void OnSetUpInput(poligon::Input& input) override;   // akcje i przypisania
+    void OnCreateWorld() override;                       // komponenty i systemy gry
+    void OnStart() override;                             // po wczytaniu poziomu
+    void OnTick(const poligon::TickInfo& tick) override; // przed systemami
+    void OnCamera(poligon::Camera& camera) override;     // zmiana kamery sceny
+    void OnDraw() override;                              // więcej rysowania, między BeginFrame a EndFrame
+    void OnDebugWindows() override;                      // okna ImGui (nigdy bez okna)
+};
+int main(int argc, char** argv) {
+    poligon::ApplicationConfig config;
+    config.name = "hunt";
+    config.asset_paths = {"data/cooked"};
+    config.level = "data/levels/reserve.level";
+    config.prefab_folder = "data/prefabs";
+    Hunt hunt;
+    return poligon::RunApplication(hunt, config, argc, argv);
+}
+```
+
+- Wiersz poleceń: standardowe opcje ([game_loop.md](game_loop.md)) plus `--level PATH`, `--assets PATH;PATH` i własne z konfiguracji (`ApplicationConfig::options`, czytane z `GetOptions().extra`). Ścieżki z konfiguracji są względem folderu programu, te z wiersza poleceń względem bieżącego folderu.
+- Na końcu wypisuje `ticks=`, `frames=` (bez okna) i `state_hash=` oraz zapisuje `--dump-state`, `--dump-frame`, `--record` i `--hash-log`, jak gra toy.
+- Wygląd: `ApplicationConfig::render_settings`, plik `render_settings` poziomu, `--render-settings`, potem `--quality`. Klawisze w oknie: Escape kończy, Tab chowa okna (ustawienia obrazu, statystyki klatki, świat, okna gry), F wolna kamera.
+- Rzeczy postawione ręcznie w poziomie (wiersze `object`) są rysowane i dostają statyczne ciało ze swoich trójkątów, na wysokości 0, dopóki w scenie nie ma lądu (krok C).
+- Wszystko jest pod ręką: `GetRenderer`, `GetPhysics`, `GetAudio`, `GetAssets`, `GetInput`, `GetWorld`, `GetScene`, `GetLevel`.
+
+## Zmierzone i sprawdzone
+
+- `scene_test`: skrzynia z prefabu spada 3 m na statyczny prostopadłościan gruntu i leży na 0,48 m (promień wypukłości Jolta); postać idzie 1 m/s przez 2 s (z 5 m na 6,98 m) po ziemi; światło pod postacią idzie za nią z dokładnością 1e-9 m; zapisany poziom ma skrzynię jako jej prefab plus jeden wiersz, sam `Collider`, tylko zmieniony zasięg światła; odczytany i zapisany znów daje ten sam tekst; dwie sceny z niego są identyczne po 90 tickach; liczba double po odczycie jest ta sama co do bitu; błędy podają wiersz (nieznany komponent, wartość wyliczenia, blok bez end, brak prefabu); usunięcie encji usuwa jej ciało.
+- `scene_model_test` (oba backendy): klip ugotowanego ramienia nazwany w poziomie gra; atrapa karabinu na `grip` jest w połowie w (9,753; 1,460; 0), tam gdzie klip stawia kość (z dokładnością 2e-3 m), i zachowuje swoją skalę; klip, kość i model zapisują się z powrotem po nazwie; zapętlony dźwięk 5 m przed kamerą słychać po obu stronach tak samo; narysowane raz.
+- `example_scene`: poziom z `examples/scene/scene` z wieżą z dwóch skrzyń, trzecią zrzuconą w ticku 30 (leży na 2,49 m), znakiem obracanym przez własny komponent gry `Spinner`, lampą i kamerą.
+
+## Uproszczenia (nazwane)
+
+- `Animator` gra tylko warstwę 0 i pomija root motion; gra, która potrzebuje warstw albo root motion, trzyma dla tej encji własny `AnimationPlayer`.
+- `RigidBody` jest statyczne albo dynamiczne; ciał kinematycznych (przesuwanych przez grę, pchających inne) jeszcze nie ma.
+- Encja z prefabu zapisuje tylko własne różnice; dzieci prefabu robią się od nowa z prefabu, więc ich zmiana w poziomie się nie zapisuje. Komponentu, który ma prefab, nie da się w poziomie zabrać.
+- Prefaby są czytane z folderu, nie z ugotowanych assetów ani z archiwum.
+- `Scene::LoadModels` wczytuje wątkami ładowania, ale na nie czeka (bez paska ładowania).

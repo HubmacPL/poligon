@@ -1,0 +1,36 @@
+poligon-level 1
+
+# The example's scene (examples/scene/scene/main.cpp): ground, a tower of crates from the
+# prefab, a spinning sign of the game's own component, a lamp and a camera.
+
+entity ground
+    Transform.position 0 -0.5 0
+    Transform.scale 30 1 30
+    ShapeRenderer.color 0.35 0.45 0.3 1
+    RigidBody
+    Collider
+end
+entity crate_1
+    prefab crate
+    Transform.position 0 0.5 0
+end
+entity crate_2
+    prefab crate
+    Transform.position 0.1 1.6 0
+end
+entity sign
+    Transform.position -3 1.5 0
+    Transform.scale 1.5 1 0.1
+    ShapeRenderer.color 0.8 0.15 0.1 1
+    Spinner.degrees_per_second 90
+end
+entity lamp
+    Transform.position 2 2 2
+    Light.color 1 0.75 0.45 1
+    Light.intensity 6
+end
+entity camera
+    Transform.position 6 4 9
+    Transform.rotation -0.129076 0.287137 0.039081 0.948348
+    CameraComponent
+end

@@ -1,0 +1,9 @@
+poligon-prefab 1
+
+# A wooden crate, 1 m: drawn as a plain cube, falls and is pushed.
+entity crate
+    ShapeRenderer.color 0.62 0.45 0.25 1
+    RigidBody.kind Dynamic
+    RigidBody.mass 15
+    Collider
+end

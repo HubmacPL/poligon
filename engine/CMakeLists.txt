@@ -12,11 +12,14 @@
 #              + assets_cook: model files, the asset list, cooking (tool side)
 #   world      terrain, vegetation, water, the level file                         (assets, physics, render)
 #   debug      debug windows and the free camera                                  (render, ecs)
+#   scene      entities drawn and simulated by the scene, levels and prefabs,     (all of the above,
+#              Application                                                       game side)
 #
 # The tool-side libraries (animation_build, assets_cook) are what a released game can leave
 # out: it loads cooked assets only. poligon_runtime links the game-side libraries (the toy
 # game uses it, which proves they link without the tool side); poligon_engine links them
-# all, for tools, tests and examples.
+# all, for tools, tests and examples. poligon_scene is a layer over the game side, linked by the
+# games that use it; poligon_runtime stays without it.
 
 find_package(SDL3 CONFIG REQUIRED)
 find_package(Stb REQUIRED)
@@ -47,9 +50,10 @@ add_subdirectory(src/audio)
 add_subdirectory(src/assets)
 add_subdirectory(src/world)
 add_subdirectory(src/debug)
+add_subdirectory(src/scene)
 
 add_library(poligon_runtime INTERFACE)
 target_link_libraries(poligon_runtime INTERFACE poligon_core poligon_ecs poligon_render poligon_animation poligon_physics
                       poligon_audio poligon_assets poligon_world poligon_debug)
 add_library(poligon_engine INTERFACE)
-target_link_libraries(poligon_engine INTERFACE poligon_runtime poligon_animation_build poligon_assets_cook)
+target_link_libraries(poligon_engine INTERFACE poligon_runtime poligon_scene poligon_animation_build poligon_assets_cook)
