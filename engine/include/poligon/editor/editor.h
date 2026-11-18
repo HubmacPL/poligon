@@ -1,0 +1,150 @@
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "poligon/scene/scene.h"
+#include "poligon/world/level.h"
+
+namespace poligon {
+
+class AssetLibrary;
+class Renderer;
+
+// The level editor (docs/en/editor.md): a level file with its entities and its things put by hand,
+// changed through operations that can be undone, and saved back as text. EditorDocument holds the
+// operations and knows nothing of windows, so a test or the agent drives it from code exactly as
+// the editor's windows do; RunEditor puts the windows (Dear ImGui and ImGuizmo) on top.
+//
+//     poligon::EditorDocument document(services, prefab_source);
+//     document.Open("levels/reserve.level", error);
+//     const flecs::entity crate = document.AddPrefab("props/crate", poligon::Transform({3.0, 0.0, 2.0}), error);
+//     document.SetMember(crate, "Transform.position", "3 0.5 2", error);
+//     document.Undo();
+//     document.Save(error);
+
+// What can be selected: an entity, or a thing put by hand in the level (Level::objects[index]).
+struct EditorSelection {
+    flecs::entity entity;
+    int object = -1;
+    bool IsEmpty() const { return !entity && object < 0; }
+};
+
+// A ray from the camera through a point of the picture, for picking.
+struct EditorRay {
+    glm::dvec3 origin{0.0};
+    glm::vec3 direction{0.0f, 0.0f, -1.0f};
+};
+
+class EditorDocument {
+public:
+    // `services`: a renderer and assets to show and measure models (physics and audio are not
+    // used: the editor does not simulate). `register_components` is called on every new scene
+    // world: a game registers its own components there (Scene::RegisterComponent) so that its
+    // levels load and its components can be edited.
+    EditorDocument(const SceneServices& services, PrefabSource prefabs,
+                   std::function<void(Scene&)> register_components = nullptr,
+                   std::vector<std::string> level_words = {});
+    ~EditorDocument();
+    EditorDocument(const EditorDocument&) = delete;
+    EditorDocument& operator=(const EditorDocument&) = delete;
+
+    // --- The file ---
+
+    // An empty level (no entities, no objects).
+    void New();
+    bool Open(const std::string& path, std::string& error);
+    bool OpenText(const std::string& text, std::string& error);
+    // Saves to the file it was opened from or last saved to; false without one.
+    bool Save(std::string& error);
+    bool SaveAs(const std::string& path, std::string& error);
+    // The whole level as its file would hold it (the level's lines, then the entity blocks).
+    std::string GetText() const;
+    const std::string& GetPath() const;
+    // Changed since it was opened or saved.
+    bool IsDirty() const;
+
+    Scene& GetScene();
+    flecs::world& GetWorld();
+    Level& GetLevel();
+
+    // --- Selection ---
+
+    const EditorSelection& GetSelection() const;
+    void Select(flecs::entity entity);
+    void SelectObject(int index);
+    void ClearSelection();
+    // The nearest entity or object the ray hits (by the box around its model or shape; entities
+    // with neither by a 0.5 m ball around them); an empty selection when none.
+    EditorSelection Pick(const EditorRay& ray);
+
+    // --- Changes (each can be undone) ---
+
+    flecs::entity AddEntity(const std::string& name, flecs::entity parent = flecs::entity());
+    flecs::entity AddPrefab(const std::string& prefab, const Transform& transform, std::string& error);
+    // Deletes the selected entity (with its children) or object.
+    void DeleteSelection();
+    // A copy of the selected entity (with its children) or object, next to it, and selects it.
+    void DuplicateSelection();
+    bool SetMember(flecs::entity entity, const std::string& member_path, const std::string& value, std::string& error);
+    void AddComponent(flecs::entity entity, flecs::entity_t component);
+    void RemoveComponent(flecs::entity entity, flecs::entity_t component);
+    bool Rename(flecs::entity entity, const std::string& name);
+    // Puts `entity` under `parent` (0: at the top), keeping where it is in the world.
+    bool Reparent(flecs::entity entity, flecs::entity parent);
+    int AddObject(const LevelObject& object);
+    void SetObject(int index, const LevelObject& object);
+    // Changes that the editor's windows make while a slider or a handle is dragged: BeginChange
+    // remembers the document once, the changes in between are made directly (SetTransform,
+    // SetObject, SetMember), EndChange makes them one step to undo.
+    void BeginChange();
+    void EndChange();
+    void SetTransform(flecs::entity entity, const Transform& transform);
+
+    // Undo and Redo read the whole level back from its text, so entity handles taken before them
+    // belong to deleted entities: find entities again afterwards (Scene::FindEntity, GetSelection).
+    bool CanUndo() const;
+    bool CanRedo() const;
+    bool Undo();
+    bool Redo();
+
+    // Where an entity is in the world (WorldTransform worked out now, without running the
+    // scene's systems).
+    WorldTransform GetWorldTransform(flecs::entity entity) const;
+    // Sets every entity's WorldTransform from the Transforms (Scene::Draw reads them), without
+    // running the scene's or the game's systems: the editor shows the level, it does not play it.
+    void UpdateWorldTransforms();
+    // Where a level object stands (on the ground at height 0 while the scene has no land).
+    Transform GetObjectTransform(int index) const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// What the editor program starts with.
+struct EditorConfig {
+    std::string title = "Poligon editor";
+    // Cooked asset folders or archives; the asset list (its names fill the asset browser).
+    std::vector<std::string> asset_paths;
+    std::string asset_list;
+    std::string prefab_folder;
+    // The level opened at start; empty = a new one.
+    std::string level;
+    // The game started by "Play": the program and the arguments before "--level FILE" (the level
+    // saved to a file next to the edited one, ending in ".play.level").
+    std::string game_program;
+    std::vector<std::string> game_arguments;
+    // The game's own components (Scene::RegisterComponent) and level words.
+    std::function<void(Scene&)> register_components;
+    std::vector<std::string> level_words;
+};
+
+// Runs the editor with a window (or, with --headless --ticks N, without one, for tests). Command
+// line: the standard options plus --level, --assets, --asset-list, --prefabs, --game. Returns
+// the program's exit code.
+int RunEditor(const EditorConfig& config, int argc, char** argv);
+
+} // namespace poligon

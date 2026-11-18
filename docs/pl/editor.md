@@ -1,0 +1,51 @@
+# Edytor poziomów
+
+Program, który otwiera plik poziomu, pokazuje jego encje ([scene.md](scene.md)) i rzeczy postawione ręcznie, pozwala je dodawać, przesuwać, obracać, skalować i zmieniać składowa po składowej, cofa i ponawia, i zapisuje poziom z powrotem jako ten sam tekst, który czyta i pisze agent. Każda operacja jego okien to funkcja `EditorDocument`, więc test albo agent robi z kodu to, co autor robi myszą, a wynikiem jest ten sam plik.
+
+Nagłówek: `poligon/editor/editor.h`. Biblioteka: `poligon_editor` (obszar `editor`, strona narzędzi: wydana gra go nie linkuje). Program: `tools/editor` (`editor.exe`). Przykład: `examples/editor/editor`. Test: `tests/editor/editor_test.cpp`; sam program jest uruchamiany bez okna przy każdym checku (`editor_runs_headless`).
+
+**Stan (2026-11-17): zrobione** jako krok B planu autora. Uchwyty: ImGuizmo 1.10 (MIT, Cedric Guillemet; zależy tylko od Dear ImGui; z vcpkg), zatwierdzone przez autora 2026-11-17 zamiast własnych uchwytów.
+
+## Program
+
+```
+editor --level PATH --assets COOKED[;COOKED] --asset-list assets.txt --prefabs FOLDER --game GRA.exe
+```
+
+- Okna: **Level** (encje jako drzewo: kliknięcie zaznacza, przeciągnięcie jednej na drugą wkłada ją pod nią, na „drop here: top level” wyjmuje na wierzch; poniżej rzeczy postawione ręcznie), **Inspector** (nazwa zaznaczonej encji, jej prefab, każdy komponent z kontrolką na składową: liczby i wektory się przeciąga, wartości logiczne zaznacza, wyliczenia i assety to listy, obroty są pokazane jako kąty w stopniach, kolory jako próbnik koloru, wszystko inne jako tekst; krzyżyk przy komponencie go usuwa, „add a component” dodaje; rzecz postawiona ręcznie ma x, z, obrót i skalę), **Assets** (prefaby z folderu i modele z listy assetów: kliknięcie dodaje encję, Shift+kliknięcie rzecz postawioną ręcznie, 6 m przed kamerą albo tam, gdzie wzrok trafia w ziemię), wiersz stanu z plikiem, `*` przy zmianach i ostatnim komunikatem.
+- Na obrazie: kliknięcie zaznacza to, co jest pod kursorem (prostopadłościan wokół modelu albo kształtu; encje, które same nic nie rysują, to małe niebieskie sześciany, zaznaczona żółta); uchwyt przesuwa (W), obraca (E) albo skaluje (R) zaznaczenie, w osiach świata albo encji (menu Handle). Rzecz postawiona ręcznie przesuwa się po x i z, obraca wokół y i skaluje równo.
+- Klawisze: I/J/K/L i U/O lot, środkowy przycisk myszy rozglądanie, Shift szybciej (jak wolna kamera, [debug_tools.md](debug_tools.md)); Ctrl+Z cofnij, Ctrl+Y ponów, Ctrl+S zapisz, Ctrl+D powiel, Del usuń.
+- Plik: New, Open, Save, Save as (ścieżka wpisywana; bez systemowego okna wyboru pliku). **Play** zapisuje poziom obok edytowanego jako `NAZWA.play.level` i uruchamia grę podaną w `--game` z `--level` tego pliku.
+- Edytor nie uruchamia systemów sceny ani gry: podczas edycji nic nie spada ani nie gra; modele skórowane stoją w pozie spoczynkowej, dzieci na kościach w miejscu kości w tej pozie.
+- Gra z własnymi komponentami buduje własny edytor: program, który woła `RunEditor` z `EditorConfig::register_components` (i `level_words` dla wierszy, które czyta sama).
+
+## EditorDocument
+
+```cpp
+poligon::EditorDocument document(services, poligon::MakePrefabFolderSource("prefabs"), register_game_components);
+document.Open("levels/reserve.level", error);
+const flecs::entity crate = document.AddPrefab("props/crate", poligon::Transform({3.0, 0.0, 2.0}), error);
+document.SetMember(crate, "Transform.position", "3 0.5 2", error);
+document.Undo();
+document.Save(error);
+```
+
+- Plik: `New`, `Open`, `OpenText`, `Save`, `SaveAs`, `GetText` (cały plik tak, jak by się zapisał), `IsDirty`.
+- Zaznaczenie: `Select`, `SelectObject`, `ClearSelection`, `Pick(ray)` (najbliższa encja albo rzecz postawiona ręcznie, w którą trafia promień).
+- Zmiany, każda jako jeden krok do cofnięcia: `AddEntity`, `AddPrefab`, `DeleteSelection`, `DuplicateSelection` (w tym samym miejscu, pod tym samym rodzicem, z wolną nazwą), `SetMember` (tekst jak w pliku poziomu), `AddComponent`, `RemoveComponent` (nie `Transform`), `Rename` (odmowa, gdy rodzeństwo ma tę nazwę, albo dla spacji, kropki lub dwukropka), `Reparent` (zachowuje miejsce w świecie; odmowa pod samą siebie), `AddObject`, `SetObject`, `SetTransform`. `BeginChange` i `EndChange` robią ze wszystkich zmian między nimi jeden krok: przeciągnięcie suwaka albo uchwytu.
+- `Undo`, `Redo`, `CanUndo`, `CanRedo`. Krok trzyma cały poziom jako tekst (i to, co było zaznaczone): cofnięcie czyta ten tekst z powrotem, więc uchwyty encji wzięte przed cofnięciem albo ponowieniem należą do usuniętych encji (trzeba je znaleźć znów po nazwie albo przez zaznaczenie). Proste i dokładne; kosztuje odczyt poziomu na każde cofnięcie (dobre dla setek encji, wolne dla dziesiątek tysięcy).
+- `GetWorldTransform`, `UpdateWorldTransforms` (położenia bez uruchamiania systemów), `GetObjectTransform`.
+
+## Sprawdzone
+
+- `editor_test`: poziom otwiera się bez zmian; prefab jest dodany i zaznaczony i zapisany ze swoim prefabem i dwiema zmienionymi składowymi (jedna z nich to własny komponent gry); zła wartość jest odrzucona; dwa cofnięcia dają tekst jak po otwarciu co do bajtu, dwa ponowienia przywracają go razem z zaznaczeniem; dziesięć przesunięć w jednej zmianie cofa się naraz; encja wyjęta na wierzch zostaje w swoim miejscu w świecie (z dokładnością 1e-9 m) i nie da się jej włożyć pod samą siebie; kopia dostaje `flag_2` w tym samym miejscu; usuwanie; promień prosto w dół wybiera flagę nad ziemią, obok niej ziemię, nad głazem głaz; rzecz postawiona ręcznie jest zmieniona i powielona 1 m obok; zapisany poziom wczytany do drugiego dokumentu daje ten sam tekst.
+- `editor_runs_headless`: program otwiera poziom przykładu sceny bez okna i go rysuje (`--headless --ticks 2 --dump-frame`).
+- `example_editor`: dokłada do poziomu przykładu sceny skrzynię i lampę pod nią, przesuwa znak i to cofa, zapisuje.
+
+## Uproszczenia (nazwane)
+
+- Bez systemowego okna wyboru pliku: ścieżki się wpisuje.
+- Zaznaczenie nie jest wyróżnione na obrazie poza uchwytem (i żółtym sześcianem encji bez kształtu).
+- Ciała nie są pokazane (bez obrysów kształtów kolizji).
+- Prefaby stawia się jako egzemplarze; pliku prefabu nie edytuje się w edytorze (to plik tekstowy).
+- Lądu, roślin i wody poziomu nie ma jeszcze w scenie (krok C); rzeczy postawione ręcznie stoją na wysokości 0.

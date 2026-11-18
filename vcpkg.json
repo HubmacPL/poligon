@@ -26,6 +26,7 @@
         "sdlgpu3-binding"
       ]
     },
+    "imguizmo",
     {
       "name": "directx-dxc",
       "host": true

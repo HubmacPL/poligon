@@ -1,0 +1,584 @@
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <sstream>
+
+#include "poligon/assets/assets.h"
+#include "poligon/editor/editor.h"
+#include "poligon/scene/scene_level.h"
+
+namespace poligon {
+
+namespace {
+
+// One step back: the whole document as its text, and what was selected.
+struct Snapshot {
+    std::string text;
+    int selected_entity = -1;  // index in Scene::ListEntities
+    int selected_object = -1;
+};
+
+// Ray against a box [low, high] in an entity's own space; the distance along the ray, or -1.
+double HitBox(const EditorRay& ray, const glm::dvec3& position, const glm::quat& rotation, const glm::vec3& scale, glm::vec3 low,
+              glm::vec3 high) {
+    const glm::quat inverse = glm::inverse(rotation);
+    const glm::vec3 safe_scale = glm::max(glm::abs(scale), glm::vec3(1e-6f)) * glm::sign(scale + glm::vec3(1e-12f));
+    const glm::vec3 origin = (inverse * glm::vec3(ray.origin - position)) / safe_scale;
+    const glm::vec3 direction = (inverse * ray.direction) / safe_scale;
+    float near_t = -std::numeric_limits<float>::max();
+    float far_t = std::numeric_limits<float>::max();
+    for (int axis = 0; axis < 3; ++axis) {
+        if (std::abs(direction[axis]) < 1e-12f) {
+            if (origin[axis] < low[axis] || origin[axis] > high[axis]) {
+                return -1.0;
+            }
+            continue;
+        }
+        float t0 = (low[axis] - origin[axis]) / direction[axis];
+        float t1 = (high[axis] - origin[axis]) / direction[axis];
+        if (t0 > t1) {
+            std::swap(t0, t1);
+        }
+        near_t = std::max(near_t, t0);
+        far_t = std::min(far_t, t1);
+    }
+    if (near_t > far_t || far_t < 0.0f) {
+        return -1.0;
+    }
+    return std::max(near_t, 0.0f);
+}
+
+WorldTransform ComposeTransform(const WorldTransform& parent, const Transform& local) {
+    WorldTransform out;
+    out.position = parent.position + glm::dvec3(parent.rotation * (parent.scale * glm::vec3(local.position)));
+    out.rotation = glm::normalize(parent.rotation * local.rotation);
+    out.scale = parent.scale * local.scale;
+    return out;
+}
+
+} // namespace
+
+struct EditorDocument::Impl {
+    SceneServices services;
+    PrefabSource prefabs;
+    std::function<void(Scene&)> register_components;
+    std::vector<std::string> level_words;
+    std::unique_ptr<flecs::world> world;
+    std::unique_ptr<Scene> scene;
+    Level level;
+    std::string path;
+    std::string saved_text;
+    EditorSelection selection;
+    std::vector<Snapshot> undo;
+    std::vector<Snapshot> redo;
+    int change_depth = 0;
+
+    std::string Text() const { return WriteSceneLevel(*scene, level); }
+
+    Snapshot Take() const {
+        Snapshot snapshot;
+        snapshot.text = Text();
+        if (selection.entity) {
+            const std::vector<flecs::entity> list = scene->ListEntities();
+            const auto found = std::find(list.begin(), list.end(), selection.entity);
+            snapshot.selected_entity = found != list.end() ? static_cast<int>(found - list.begin()) : -1;
+        }
+        snapshot.selected_object = selection.object;
+        return snapshot;
+    }
+
+    // Before a change: remember the document (once for a change made of many steps).
+    void Remember() {
+        if (change_depth > 0) {
+            return;
+        }
+        undo.push_back(Take());
+        redo.clear();
+    }
+
+    // After a change that turned out to change nothing (or failed): forget the step.
+    void ForgetIfSame() {
+        if (change_depth == 0 && !undo.empty() && undo.back().text == Text()) {
+            undo.pop_back();
+        }
+    }
+
+    void RemoveEntities() {
+        for (const flecs::entity root : scene->GetRoots()) {
+            root.destruct();
+        }
+        // Entities a game made by hand without the tag of a scene root are not ours to remove.
+    }
+
+    bool Load(const std::string& text, std::string& error) {
+        RemoveEntities();
+        selection = EditorSelection{};
+        level = Level();
+        return ParseSceneLevel(text, *scene, level, error, level_words);
+    }
+
+    void Restore(const Snapshot& snapshot) {
+        std::string error;
+        Load(snapshot.text, error);
+        const std::vector<flecs::entity> list = scene->ListEntities();
+        if (snapshot.selected_entity >= 0 && static_cast<size_t>(snapshot.selected_entity) < list.size()) {
+            selection.entity = list[static_cast<size_t>(snapshot.selected_entity)];
+        }
+        if (snapshot.selected_object >= 0 && static_cast<size_t>(snapshot.selected_object) < level.objects.size()) {
+            selection.object = snapshot.selected_object;
+        }
+    }
+
+    // The joint's place in its model in the rest pose (the editor does not play clips).
+    WorldTransform JointRestPlace(flecs::entity parent, int joint) {
+        const LoadedModel* model = scene->GetModel(parent);
+        WorldTransform place;
+        if (model == nullptr || joint < 0 || static_cast<size_t>(joint) >= model->model.skeleton.joints.size()) {
+            return place;
+        }
+        glm::mat4 matrix(1.0f);
+        for (int current = joint; current >= 0; current = model->model.skeleton.joints[static_cast<size_t>(current)].parent) {
+            matrix = model->model.skeleton.joints[static_cast<size_t>(current)].rest.ToMatrix() * matrix;
+        }
+        place.position = glm::dvec3(glm::vec3(matrix[3]));
+        place.scale = glm::vec3(glm::length(glm::vec3(matrix[0])), glm::length(glm::vec3(matrix[1])), glm::length(glm::vec3(matrix[2])));
+        place.rotation = glm::normalize(glm::quat_cast(
+            glm::mat3(glm::vec3(matrix[0]) / place.scale.x, glm::vec3(matrix[1]) / place.scale.y, glm::vec3(matrix[2]) / place.scale.z)));
+        return place;
+    }
+
+    // Puts an entity under `parent` (0: at the top) with its name made free among the new siblings.
+    void MoveUnder(flecs::entity entity, flecs::entity parent) {
+        const std::string name = entity.name().c_str();
+        if (!name.empty()) {
+            entity.set_name(nullptr);
+        }
+        if (parent) {
+            entity.child_of(parent);
+        } else {
+            entity.remove(flecs::ChildOf, flecs::Wildcard);
+        }
+        if (!name.empty()) {
+            std::string unique = name;
+            for (int i = 2; parent ? parent.lookup(unique.c_str(), false) : world->lookup(unique.c_str(), "::", "::", false); ++i) {
+                unique = name + "_" + std::to_string(i);
+            }
+            entity.set_name(unique.c_str());
+        }
+    }
+
+    WorldTransform WorldOf(flecs::entity entity) {
+        const Transform* local = entity.try_get<Transform>();
+        const Transform own = local != nullptr ? *local : Transform();
+        const flecs::entity parent = entity.parent();
+        if (!parent || !parent.has<Transform>()) {
+            WorldTransform out;
+            out.position = own.position;
+            out.rotation = own.rotation;
+            out.scale = own.scale;
+            return out;
+        }
+        WorldTransform base = WorldOf(parent);
+        const AttachToJoint* attach = entity.try_get<AttachToJoint>();
+        if (attach != nullptr && attach->joint >= 0) {
+            const WorldTransform joint = JointRestPlace(parent, attach->joint);
+            base = ComposeTransform(base, Transform(joint.position, joint.rotation, joint.scale));
+        }
+        return ComposeTransform(base, own);
+    }
+};
+
+EditorDocument::EditorDocument(const SceneServices& services, PrefabSource prefabs, std::function<void(Scene&)> register_components,
+                               std::vector<std::string> level_words)
+    : impl_(std::make_unique<Impl>()) {
+    Impl& impl = *impl_;
+    impl.services = services;
+    impl.services.physics = nullptr;  // the editor does not simulate
+    impl.services.audio = nullptr;
+    impl.prefabs = std::move(prefabs);
+    impl.register_components = std::move(register_components);
+    impl.level_words = std::move(level_words);
+    impl.world = std::make_unique<flecs::world>();
+    RegisterEngineTypes(*impl.world);
+    impl.scene = std::make_unique<Scene>(*impl.world, impl.services);
+    impl.scene->SetPrefabSource(impl.prefabs);
+    if (impl.register_components) {
+        impl.register_components(*impl.scene);
+    }
+    New();
+}
+
+EditorDocument::~EditorDocument() {
+    impl_->scene.reset();
+    impl_->world.reset();
+}
+
+void EditorDocument::New() {
+    Impl& impl = *impl_;
+    impl.RemoveEntities();
+    impl.level = Level();
+    impl.path.clear();
+    impl.selection = EditorSelection{};
+    impl.undo.clear();
+    impl.redo.clear();
+    impl.saved_text = impl.Text();
+}
+
+bool EditorDocument::OpenText(const std::string& text, std::string& error) {
+    Impl& impl = *impl_;
+    if (!impl.Load(text, error)) {
+        return false;
+    }
+    impl.undo.clear();
+    impl.redo.clear();
+    impl.saved_text = impl.Text();
+    return true;
+}
+
+bool EditorDocument::Open(const std::string& path, std::string& error) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        error = "cannot open " + path;
+        return false;
+    }
+    std::ostringstream stream;
+    stream << file.rdbuf();
+    if (!OpenText(stream.str(), error)) {
+        error = path + ": " + error;
+        return false;
+    }
+    impl_->path = path;
+    return true;
+}
+
+bool EditorDocument::Save(std::string& error) {
+    if (impl_->path.empty()) {
+        error = "the level has no file yet (Save As)";
+        return false;
+    }
+    return SaveAs(impl_->path, error);
+}
+
+bool EditorDocument::SaveAs(const std::string& path, std::string& error) {
+    Impl& impl = *impl_;
+    const std::string text = impl.Text();
+    std::ofstream file(path, std::ios::binary);
+    file << text;
+    if (!file) {
+        error = "cannot write " + path;
+        return false;
+    }
+    impl.path = path;
+    impl.saved_text = text;
+    return true;
+}
+
+std::string EditorDocument::GetText() const {
+    return impl_->Text();
+}
+
+const std::string& EditorDocument::GetPath() const {
+    return impl_->path;
+}
+
+bool EditorDocument::IsDirty() const {
+    return impl_->Text() != impl_->saved_text;
+}
+
+Scene& EditorDocument::GetScene() {
+    return *impl_->scene;
+}
+
+flecs::world& EditorDocument::GetWorld() {
+    return *impl_->world;
+}
+
+Level& EditorDocument::GetLevel() {
+    return impl_->level;
+}
+
+const EditorSelection& EditorDocument::GetSelection() const {
+    return impl_->selection;
+}
+
+void EditorDocument::Select(flecs::entity entity) {
+    impl_->selection = EditorSelection{};
+    impl_->selection.entity = entity;
+}
+
+void EditorDocument::SelectObject(int index) {
+    impl_->selection = EditorSelection{};
+    if (index >= 0 && static_cast<size_t>(index) < impl_->level.objects.size()) {
+        impl_->selection.object = index;
+    }
+}
+
+void EditorDocument::ClearSelection() {
+    impl_->selection = EditorSelection{};
+}
+
+EditorSelection EditorDocument::Pick(const EditorRay& ray) {
+    Impl& impl = *impl_;
+    EditorSelection best;
+    double best_distance = std::numeric_limits<double>::max();
+    for (const flecs::entity entity : impl.scene->ListEntities()) {
+        const WorldTransform place = impl.WorldOf(entity);
+        double distance = -1.0;
+        const LoadedModel* model = entity.has<ModelRenderer>() ? impl.scene->GetModel(entity) : nullptr;
+        const ShapeRenderer* shape = entity.try_get<ShapeRenderer>();
+        if (model != nullptr) {
+            distance = HitBox(ray, place.position, place.rotation, place.scale, model->model.bounds_min, model->model.bounds_max);
+        } else if (shape != nullptr) {
+            const glm::vec3 half = shape->shape == BasicShape::Cube ? glm::vec3(0.5f) : glm::vec3(0.5f, 0.01f, 0.5f);
+            distance = HitBox(ray, place.position, place.rotation, place.scale, -half, half);
+        } else {
+            distance = HitBox(ray, place.position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f), glm::vec3(-0.5f), glm::vec3(0.5f));
+        }
+        if (distance >= 0.0 && distance < best_distance) {
+            best_distance = distance;
+            best = EditorSelection{};
+            best.entity = entity;
+        }
+    }
+    for (size_t i = 0; i < impl.level.objects.size(); ++i) {
+        const LoadedModel* model = impl.services.assets != nullptr ? impl.services.assets->FindModel(impl.level.objects[i].asset) : nullptr;
+        if (model == nullptr && impl.services.assets != nullptr && impl.services.renderer != nullptr) {
+            std::string error;
+            model = impl.services.assets->LoadModel(*impl.services.renderer, impl.level.objects[i].asset, error);
+        }
+        const Transform place = GetObjectTransform(static_cast<int>(i));
+        const glm::vec3 low = model != nullptr ? model->model.bounds_min : glm::vec3(-0.5f);
+        const glm::vec3 high = model != nullptr ? model->model.bounds_max : glm::vec3(0.5f);
+        const double distance = HitBox(ray, place.position, place.rotation, place.scale, low, high);
+        if (distance >= 0.0 && distance < best_distance) {
+            best_distance = distance;
+            best = EditorSelection{};
+            best.object = static_cast<int>(i);
+        }
+    }
+    return best;
+}
+
+flecs::entity EditorDocument::AddEntity(const std::string& name, flecs::entity parent) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    flecs::entity entity = impl.scene->CreateEntity(name);
+    if (parent) {
+        entity.child_of(parent);
+    }
+    Select(entity);
+    return entity;
+}
+
+flecs::entity EditorDocument::AddPrefab(const std::string& prefab, const Transform& transform, std::string& error) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    const std::string base = prefab.substr(prefab.find_last_of('/') + 1);
+    flecs::entity entity = impl.scene->Spawn(prefab, transform, error, base);
+    if (!entity) {
+        impl.ForgetIfSame();
+        return entity;
+    }
+    Select(entity);
+    return entity;
+}
+
+void EditorDocument::DeleteSelection() {
+    Impl& impl = *impl_;
+    if (impl.selection.IsEmpty()) {
+        return;
+    }
+    impl.Remember();
+    if (impl.selection.entity) {
+        impl.selection.entity.destruct();
+    } else {
+        impl.level.objects.erase(impl.level.objects.begin() + impl.selection.object);
+    }
+    impl.selection = EditorSelection{};
+}
+
+void EditorDocument::DuplicateSelection() {
+    Impl& impl = *impl_;
+    if (impl.selection.IsEmpty()) {
+        return;
+    }
+    BeginChange();
+    if (impl.selection.object >= 0) {
+        LevelObject copy = impl.level.objects[static_cast<size_t>(impl.selection.object)];
+        copy.position.x += 1.0;
+        impl.level.objects.push_back(copy);
+        SelectObject(static_cast<int>(impl.level.objects.size()) - 1);
+        EndChange();
+        return;
+    }
+    const flecs::entity original = impl.selection.entity;
+    const flecs::entity parent = original.parent();
+    const std::vector<flecs::entity> roots_before = impl.scene->GetRoots();
+    std::string error;
+    if (impl.scene->LoadEntitiesFromText(impl.scene->SaveEntity(original), error)) {
+        const std::vector<flecs::entity> roots_after = impl.scene->GetRoots();
+        flecs::entity copy = roots_after.empty() ? flecs::entity() : roots_after.back();
+        if (copy && std::find(roots_before.begin(), roots_before.end(), copy) == roots_before.end()) {
+            if (parent && parent.has<SceneEntity>()) {
+                impl.MoveUnder(copy, parent);  // the same place under the same parent as the original
+            }
+            Select(copy);
+        }
+    }
+    EndChange();
+}
+
+bool EditorDocument::SetMember(flecs::entity entity, const std::string& member_path, const std::string& value, std::string& error) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    const bool done = impl.scene->SetMemberFromText(entity, member_path, value, error);
+    impl.ForgetIfSame();
+    return done;
+}
+
+void EditorDocument::AddComponent(flecs::entity entity, flecs::entity_t component) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    entity.add(component);
+    impl.ForgetIfSame();
+}
+
+void EditorDocument::RemoveComponent(flecs::entity entity, flecs::entity_t component) {
+    Impl& impl = *impl_;
+    if (component == impl.world->component<Transform>().id()) {
+        return;  // every scene entity has one
+    }
+    impl.Remember();
+    entity.remove(component);
+    impl.ForgetIfSame();
+}
+
+bool EditorDocument::Rename(flecs::entity entity, const std::string& name) {
+    Impl& impl = *impl_;
+    const flecs::entity parent = entity.parent();
+    const flecs::entity taken = parent ? parent.lookup(name.c_str(), false) : impl.world->lookup(name.c_str(), "::", "::", false);
+    if (name.empty() || (taken && taken != entity) || name.find_first_of(" .:") != std::string::npos) {
+        return false;
+    }
+    impl.Remember();
+    entity.set_name(name.c_str());
+    impl.ForgetIfSame();
+    return true;
+}
+
+bool EditorDocument::Reparent(flecs::entity entity, flecs::entity parent) {
+    Impl& impl = *impl_;
+    for (flecs::entity up = parent; up; up = up.parent()) {
+        if (up == entity) {
+            return false;  // not under itself
+        }
+    }
+    const WorldTransform world_place = impl.WorldOf(entity);
+    impl.Remember();
+    impl.MoveUnder(entity, parent);
+    Transform local(world_place.position, world_place.rotation, world_place.scale);
+    if (parent) {
+        const WorldTransform base = impl.WorldOf(parent);
+        const glm::quat inverse = glm::inverse(base.rotation);
+        local.position = glm::dvec3((inverse * glm::vec3(world_place.position - base.position)) / base.scale);
+        local.rotation = glm::normalize(inverse * world_place.rotation);
+        local.scale = world_place.scale / base.scale;
+    }
+    entity.set<Transform>(local);
+    entity.remove<AttachToJoint>();
+    impl.ForgetIfSame();
+    return true;
+}
+
+int EditorDocument::AddObject(const LevelObject& object) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    impl.level.objects.push_back(object);
+    SelectObject(static_cast<int>(impl.level.objects.size()) - 1);
+    return static_cast<int>(impl.level.objects.size()) - 1;
+}
+
+void EditorDocument::SetObject(int index, const LevelObject& object) {
+    Impl& impl = *impl_;
+    if (index < 0 || static_cast<size_t>(index) >= impl.level.objects.size()) {
+        return;
+    }
+    impl.Remember();
+    impl.level.objects[static_cast<size_t>(index)] = object;
+    impl.ForgetIfSame();
+}
+
+void EditorDocument::BeginChange() {
+    Impl& impl = *impl_;
+    if (impl.change_depth++ == 0) {
+        impl.undo.push_back(impl.Take());
+        impl.redo.clear();
+    }
+}
+
+void EditorDocument::EndChange() {
+    Impl& impl = *impl_;
+    if (impl.change_depth > 0 && --impl.change_depth == 0) {
+        impl.ForgetIfSame();
+    }
+}
+
+void EditorDocument::SetTransform(flecs::entity entity, const Transform& transform) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    entity.set<Transform>(transform);
+    impl.ForgetIfSame();
+}
+
+bool EditorDocument::CanUndo() const {
+    return !impl_->undo.empty();
+}
+
+bool EditorDocument::CanRedo() const {
+    return !impl_->redo.empty();
+}
+
+bool EditorDocument::Undo() {
+    Impl& impl = *impl_;
+    if (impl.undo.empty() || impl.change_depth > 0) {
+        return false;
+    }
+    impl.redo.push_back(impl.Take());
+    const Snapshot snapshot = impl.undo.back();
+    impl.undo.pop_back();
+    impl.Restore(snapshot);
+    return true;
+}
+
+bool EditorDocument::Redo() {
+    Impl& impl = *impl_;
+    if (impl.redo.empty() || impl.change_depth > 0) {
+        return false;
+    }
+    impl.undo.push_back(impl.Take());
+    const Snapshot snapshot = impl.redo.back();
+    impl.redo.pop_back();
+    impl.Restore(snapshot);
+    return true;
+}
+
+WorldTransform EditorDocument::GetWorldTransform(flecs::entity entity) const {
+    return impl_->WorldOf(entity);
+}
+
+void EditorDocument::UpdateWorldTransforms() {
+    Impl& impl = *impl_;
+    for (const flecs::entity entity : impl.scene->ListEntities()) {
+        entity.set<WorldTransform>(impl.WorldOf(entity));
+    }
+    impl.world->each([&impl](flecs::entity entity, const FromPrefab&) { entity.set<WorldTransform>(impl.WorldOf(entity)); });
+}
+
+Transform EditorDocument::GetObjectTransform(int index) const {
+    const LevelObject& object = impl_->level.objects[static_cast<size_t>(index)];
+    return Transform(glm::dvec3(object.position.x, 0.0, object.position.y),
+                     glm::angleAxis(glm::radians(object.turn_degrees), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(object.scale));
+}
+
+} // namespace poligon

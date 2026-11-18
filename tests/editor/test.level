@@ -1,0 +1,22 @@
+poligon-level 1
+
+# The level editor_runs_headless opens: ground, two crates from the scene example's prefab, a lamp.
+
+entity ground
+    Transform.position 0 -0.5 0
+    Transform.scale 20 1 20
+    ShapeRenderer.color 0.35 0.45 0.3 1
+end
+entity crate_1
+    prefab crate
+    Transform.position -1 0.5 -6
+end
+entity crate_2
+    prefab crate
+    Transform.position 1 0.5 -7
+    Transform.rotation 0 0.3826834 0 0.9238795
+end
+entity lamp
+    Transform.position 0 2 -5
+    Light.intensity 4
+end

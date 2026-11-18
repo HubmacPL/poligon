@@ -93,13 +93,13 @@
       "name": "dev",
       "configurePreset": "dev",
       "output": { "outputOnFailure": true },
-      "execution": { "jobs": 6 }
+      "execution": { "jobs": 6, "timeout": 900 }
     },
     {
       "name": "asan",
       "configurePreset": "asan",
       "output": { "outputOnFailure": true },
-      "execution": { "jobs": 6 }
+      "execution": { "jobs": 6, "timeout": 900 }
     }
   ]
 }

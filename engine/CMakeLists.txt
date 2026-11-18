@@ -51,9 +51,10 @@ add_subdirectory(src/assets)
 add_subdirectory(src/world)
 add_subdirectory(src/debug)
 add_subdirectory(src/scene)
+add_subdirectory(src/editor)
 
 add_library(poligon_runtime INTERFACE)
 target_link_libraries(poligon_runtime INTERFACE poligon_core poligon_ecs poligon_render poligon_animation poligon_physics
                       poligon_audio poligon_assets poligon_world poligon_debug)
 add_library(poligon_engine INTERFACE)
-target_link_libraries(poligon_engine INTERFACE poligon_runtime poligon_scene poligon_animation_build poligon_assets_cook)
+target_link_libraries(poligon_engine INTERFACE poligon_runtime poligon_scene poligon_editor poligon_animation_build poligon_assets_cook)

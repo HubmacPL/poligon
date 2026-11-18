@@ -111,11 +111,11 @@ int main() {
 
     // Written back: the crate only with what differs from its prefab, Collider alone on the ground.
     std::printf("%s", saved_before.c_str());
-    Expect(saved_before.find("entity crate_1\nprefab crate\nTransform.position 0 3 0\nend\n") != std::string::npos,
+    Expect(saved_before.find("entity crate_1\n    prefab crate\n    Transform.position 0 3 0\nend\n") != std::string::npos,
            "an entity from a prefab is written with its prefab and what differs from it");
-    Expect(saved_before.find("Collider\n") != std::string::npos && saved_before.find("    entity lamp\n") != std::string::npos,
+    Expect(saved_before.find("\n    Collider\n") != std::string::npos && saved_before.find("\n    entity lamp\n") != std::string::npos,
            "a component with its defaults is written alone, a child inside its parent");
-    Expect(saved_before.find("Light.range 7.25\n") != std::string::npos && saved_before.find("Light.intensity") == std::string::npos,
+    Expect(saved_before.find("\n        Light.range 7.25\n") != std::string::npos && saved_before.find("Light.intensity") == std::string::npos,
            "only members that differ from the defaults are written");
 
     // --- The same text twice gives the same state ---

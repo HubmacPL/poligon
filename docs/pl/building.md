@@ -28,11 +28,11 @@ Tylko konfiguracja dev: sprawdzenie warstw, konfiguracja, budowanie i testy tego
 | `docs/`, `*.md` | żadne |
 | cokolwiek innego (`cmake/`, `tools/`, `tests/test_support.h`, presety...) | wszystkie testy dev |
 
-Ręcznie: `-Area render,physics` uruchamia to, co zmiana w tych obszarach (`-Area all` wszystkie testy dev; obszary to `core`, `ecs`, `render`, `animation`, `physics`, `audio`, `assets`, `world`, `debug`, `scene`, `game`), `-Filter sky_` testy o pasujących nazwach (`ctest -R`). Tabela obszarów jest w `tools/engine_areas.ps1`, z którego korzysta też `check_layers.ps1`. Testy niosą swój obszar jako etykietę CTest: `ctest --preset dev -L render`. Test zrobiony przez `poligon_add_render_test` niesie też `render`, gdziekolwiek leży.
+Ręcznie: `-Area render,physics` uruchamia to, co zmiana w tych obszarach (`-Area all` wszystkie testy dev; obszary to `core`, `ecs`, `render`, `animation`, `physics`, `audio`, `assets`, `world`, `debug`, `scene`, `editor`, `game`), `-Filter sky_` testy o pasujących nazwach (`ctest -R`). Tabela obszarów jest w `tools/engine_areas.ps1`, z którego korzysta też `check_layers.ps1`. Testy niosą swój obszar jako etykietę CTest: `ctest --preset dev -L render`. Test zrobiony przez `poligon_add_render_test` niesie też `render`, gdziekolwiek leży.
 
 ## Testy równolegle
 
-Presety testów `dev` i `asan` uruchamiają po 6 testów naraz (`"execution": { "jobs": 6 }` w `CMakePresets.json`). Pomiar na komputerze z GTX 980 (6 rdzeni, 12 procesorów logicznych, 16 GB), z pulpitem na tej samej karcie, który zajmuje z niej około 1 GB:
+Presety testów `dev` i `asan` uruchamiają po 6 testów naraz i przerywają test po 900 s (`"execution": { "jobs": 6, "timeout": 900 }` w `CMakePresets.json`; 2026-11-17 `model_loading_test_d3d12` pod ASan raz zawiesił się, zajmując procesor przez 12 godzin, i nie dało się tego powtórzyć, więc zawieszenie jest teraz błędem, a nie checkiem bez końca). Pomiar na komputerze z GTX 980 (6 rdzeni, 12 procesorów logicznych, 16 GB), z pulpitem na tej samej karcie, który zajmuje z niej około 1 GB:
 
 | Zadania | dev | asan | Szczyt karty |
 |---|---|---|---|
@@ -102,6 +102,7 @@ Wszystkie cztery są włączone, gdy Poligon jest budowanym projektem (`PROJECT_
 - Zainstalowane biblioteki trafiają do `vcpkg_installed/` w projekcie (wspólne dla wszystkich presetów). Pobrane źródła i zbudowane paczki vcpkg trzyma w swojej pamięci podręcznej w profilu użytkownika.
 - Przed dodaniem zależności: poszukać gotowej biblioteki (zasada „najpierw biblioteka"), sprawdzić licencję w źródle i uzyskać zgodę autora.
 - `imgui` z cechami `sdl3-binding` i `sdlgpu3-binding` (MIT; nie ciągnie nic poza SDL3): okna narzędzi.
+- `imguizmo` 1.10 (MIT, Cedric Guillemet; zależy tylko od Dear ImGui, biblioteka statyczna): uchwyty edytora poziomów ([editor.md](editor.md)), zatwierdzone 2026-11-17. Linkuje ją tylko `poligon_editor`, który jest po stronie narzędzi.
 - `ozz-animation` 0.17.0 (MIT; zależy tylko od biblioteki standardowej C++): animacja szkieletowa. Nie ma go w katalogu vcpkg, więc repozytorium niesie własny mały opis paczki w `ports/ozz-animation` (zarejestrowany w `vcpkg-configuration.json`), przypięty do wydania wersją i sumą kontrolną. Budowane są same biblioteki, jako DLL (jako statyczne nie dają się połączyć z budową AddressSanitizer): bez narzędzi, importerów i przykładów.
 - `joltphysics` 5.6.0 (MIT; zależy tylko od biblioteki standardowej C++): fizyka. Budowany z naszego portu nakładkowego w `ports/joltphysics`, tak jak ozz z `ports/ozz-animation`: kopia portu z katalogu vcpkg tego samego wydania z `DOUBLE_PRECISION=ON` (pozycje w świecie w double, patrz physics.md); kod Jolta bez zmian.
 - `assimp` (BSD-3; ciągnie kubazip, pugixml i rapidjson na MIT, poly2tri na BSD-3, minizip i zlib na zlib, polyclipping i utfcpp na Boost; vcpkg wymienia też ISC dla dołączonej części).
@@ -260,6 +261,7 @@ Silnik to zestaw bibliotek statycznych, po jednej na obszar. Każdy obszar ma na
 | `poligon_assets_cook` | `assets` | `cook`: pliki modeli (Assimp), lista assetów, wypiekanie, pakowanie (strona narzędzi) | core, render, animation, assets |
 | `poligon_world` | `world` | `terrain` (z przesłanianiem nieba, a generator w `terrain/generator`: po pliku na etap, duża skala, mała skala i mapy), `vegetation` (z regułami sadzenia, roślinami z kodu, wydeptywaniem), `water`, `level`, `particles` (emiter), `footprints` | core, render, animation, assets, physics |
 | `poligon_debug` | `debug` | okna debug, swobodna kamera | core, render, ecs |
+| `poligon_editor` | `editor` | edytor poziomów: `EditorDocument` i jego okna ([editor.md](editor.md)); strona narzędzi | każdy obszar wyżej i scene |
 | `poligon_scene` | `scene` | encje rysowane i symulowane przez systemy sceny, poziomy i prefaby jako tekst, `Application` ([scene.md](scene.md)); nie ma jej w `poligon_runtime` | każdy obszar wyżej |
 
 - Strona narzędzi (`poligon_animation_build`, `poligon_assets_cook`, nagłówki `animation_build.h`, `model_import.h`, `cooking.h`) to to, bez czego wydana gra może się obejść: wczytuje tylko wypieczone assety. `poligon_runtime` łączy biblioteki strony gry i używa jej gra toy, więc każdy check dowodzi, że linkują się bez Assimp i bez części ozz do budowania. `poligon_engine` łączy wszystko, dla narzędzi, testów i przykładów.

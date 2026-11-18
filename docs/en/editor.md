@@ -1,0 +1,51 @@
+# Level editor
+
+A program that opens a level file, shows its entities ([scene.md](scene.md)) and its things put by hand, lets them be added, moved, turned, scaled and changed member by member, undoes and redoes, and saves the level back as the same text the agent reads and writes. Every operation of its windows is a function of `EditorDocument`, so a test or the agent does from code what the author does with the mouse, and the result is the same file.
+
+Header: `poligon/editor/editor.h`. Library: `poligon_editor` (area `editor`, tool side: a released game does not link it). Program: `tools/editor` (`editor.exe`). Example: `examples/editor/editor`. Test: `tests/editor/editor_test.cpp`; the program itself is run without a window on every check (`editor_runs_headless`).
+
+**State (2026-11-17): built** as step B of the author's plan. Handles: ImGuizmo 1.10 (MIT, Cedric Guillemet; depends on Dear ImGui only; from vcpkg), approved by the author on 2026-11-17 over handles of our own.
+
+## The program
+
+```
+editor --level PATH --assets COOKED[;COOKED] --asset-list assets.txt --prefabs FOLDER --game GAME.exe
+```
+
+- Windows: **Level** (the entities as a tree: click selects, dragging one onto another puts it under it, onto "drop here: top level" takes it out; below, the things put by hand), **Inspector** (the selected entity's name, its prefab, every component with a widget per member: numbers and vectors drag, bools tick, enums and assets are lists, rotations are shown as angles in degrees, colors as a color picker, everything else as text; the cross on a component removes it, "add a component" adds one; a thing put by hand has x, z, turn and scale), **Assets** (prefabs from the folder and models from the asset list: a click adds an entity, Shift+click a thing put by hand, 6 m ahead or where the view meets the ground), a status line with the file, `*` when it is changed, and the last message.
+- In the picture: a click selects what is under the cursor (the box around a model or a shape; entities that draw nothing are small blue cubes, the selected one yellow); the handle moves (W), turns (E) or scales (R) the selection, in the world or in the entity's own axes (menu Handle). A thing put by hand moves along x and z, turns about y and scales evenly.
+- Keys: I/J/K/L and U/O fly, the middle mouse button looks, Shift faster (as the free camera, [debug_tools.md](debug_tools.md)); Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save, Ctrl+D duplicate, Del delete.
+- File: New, Open, Save, Save as (a path typed in; no system file dialog). **Play** saves the level beside the edited one as `NAME.play.level` and starts the game given by `--game` with `--level` that file.
+- The editor does not run the scene's systems or the game's: nothing falls or plays while editing; skinned models stand in their rest pose, children on joints at the joint's rest place.
+- A game with components of its own builds its own editor: a program that calls `RunEditor` with `EditorConfig::register_components` (and `level_words` for the lines it reads itself).
+
+## EditorDocument
+
+```cpp
+poligon::EditorDocument document(services, poligon::MakePrefabFolderSource("prefabs"), register_game_components);
+document.Open("levels/reserve.level", error);
+const flecs::entity crate = document.AddPrefab("props/crate", poligon::Transform({3.0, 0.0, 2.0}), error);
+document.SetMember(crate, "Transform.position", "3 0.5 2", error);
+document.Undo();
+document.Save(error);
+```
+
+- File: `New`, `Open`, `OpenText`, `Save`, `SaveAs`, `GetText` (the whole file as it would be saved), `IsDirty`.
+- Selection: `Select`, `SelectObject`, `ClearSelection`, `Pick(ray)` (the nearest entity or thing put by hand the ray hits).
+- Changes, each one step to undo: `AddEntity`, `AddPrefab`, `DeleteSelection`, `DuplicateSelection` (in the same place, under the same parent, with a free name), `SetMember` (text as in a level file), `AddComponent`, `RemoveComponent` (not `Transform`), `Rename` (refused when a sibling has the name, or for a space, dot or colon), `Reparent` (keeps the place in the world; refused under itself), `AddObject`, `SetObject`, `SetTransform`. `BeginChange` and `EndChange` make all changes between them one step: a drag of a slider or a handle.
+- `Undo`, `Redo`, `CanUndo`, `CanRedo`. A step keeps the whole level as text (and what was selected): an undo reads that text back, so entity handles taken before an undo or redo belong to deleted entities (find them again by name or through the selection). Simple and exact; it costs a read of the level per undo (fine for hundreds of entities, slow for tens of thousands).
+- `GetWorldTransform`, `UpdateWorldTransforms` (places without running systems), `GetObjectTransform`.
+
+## Checked
+
+- `editor_test`: a level opens unchanged; a prefab is added and selected and written with its prefab and its two changed members (one of them a game's own component); a wrong value is refused; two undos give the text as opened to the byte, two redos give it back with the selection; ten moves inside one change are undone at once; an entity moved to the top keeps its place in the world (to 1e-9 m) and cannot be put under itself; a duplicate gets `flag_2` in the same place; delete; a ray straight down picks the flag above the ground, beside it the ground, over the boulder the boulder; a thing put by hand is changed and duplicated 1 m beside; the saved level read into a second document gives the same text.
+- `editor_runs_headless`: the program opens the scene example's level with no window and draws it (`--headless --ticks 2 --dump-frame`).
+- `example_editor`: adds a crate and a lamp under it to the scene example's level, moves the sign and undoes it, saves.
+
+## Simplifications (named)
+
+- No system file dialog: paths are typed.
+- No marking of the selection in the picture beyond the handle (and the yellow cube of entities without a shape).
+- Bodies are not shown (no collider outlines).
+- Prefabs are placed as instances; a prefab file is not edited in the editor (it is a text file).
+- The land, plants and water of a level are not in the scene yet (step C); things put by hand stand at height 0.

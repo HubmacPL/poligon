@@ -657,11 +657,11 @@ static void AppendBlock(const Scene& scene, flecs::entity entity, int depth, std
     out += indent + (name.empty() ? "entity" : "entity " + name) + "\n";
     const std::string prefab = scene.GetPrefab(entity);
     if (!prefab.empty()) {
-        out += indent + "prefab " + prefab + "\n";
+        out += indent + "    prefab " + prefab + "\n";
     }
     for (const flecs::entity_t component : scene.GetComponents()) {
         for (const std::string& line : scene.GetComponentLines(entity, component, true)) {
-            out += indent + line + "\n";
+            out += indent + "    " + line + "\n";
         }
     }
     for (const flecs::entity child : scene.GetChildren(entity)) {

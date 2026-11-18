@@ -11,6 +11,7 @@ This file is the table of contents and the rule book. Details live in topic file
 - A game's own shaders: material shaders (Vertex, Surface, Light, Ambient) on every pass and draw path, the public HLSL library, render passes at seven points of the frame, `poligon_shader_tool` and the CMake functions, shaders in the asset list, texture channels, what poligon-dev holds: [docs/en/shaders.md](docs/en/shaders.md)
 - Rendering work agreed but not done yet (FSR 2, stopped: how much it would cost): [docs/en/rendering_roadmap.md](docs/en/rendering_roadmap.md)
 - ECS (flecs): rules, changes during a system, JSON state dump, state hash, repeatability test: [docs/en/ecs.md](docs/en/ecs.md)
+- Level editor: `EditorDocument` (every operation from code, undo by the level's text), the `editor` program with ImGui windows and ImGuizmo handles, Play, a game's own editor: [docs/en/editor.md](docs/en/editor.md)
 - Scene and Application: entities with models, bodies, lights, sounds and cameras run by the scene's systems, levels and prefabs as text, `RunApplication` (a layer over the engine, not in `poligon_runtime`): [docs/en/scene.md](docs/en/scene.md)
 - Input as actions, bindings, recording and replay, recording file format: [docs/en/input.md](docs/en/input.md)
 - Determinism: what is guaranteed, how to compare two runs and find the tick where they diverge, what breaks it: [docs/en/determinism.md](docs/en/determinism.md)
@@ -24,7 +25,7 @@ This file is the table of contents and the rule book. Details live in topic file
 - Assets and levels: the asset list, the cooker and texture compression, loading by name from a folder or an archive, textures shared between models and freeing models, plants made from models, the level file: [docs/en/assets.md](docs/en/assets.md)
 - World streaming: patches, the window around the camera, background loading, what keeps it deterministic, patches computed from the whole land: [docs/en/streaming.md](docs/en/streaming.md)
 - Terrain: the terrain generator (uplift, erosion, lakes, maps), ground layers chosen by the maps, height maps, real elevation data from Geoportal and its pitfalls, the terrain tool, the Batorz map: [docs/en/terrain.md](docs/en/terrain.md)
-- Layout: `engine/` (libraries per area: core, ecs, render, animation, physics, audio, assets, world, debug, scene, all linked by `poligon_engine`; headers in `engine/include/poligon/<area>/`, sources in `engine/src/<area>/<module>/`; layers and how to add code: [docs/en/building.md](docs/en/building.md)), `game/` (toy game `toy`), `examples/<area>/` and `tests/<area>/` (grouped like the engine), `tools/` (scripts, `image_compare`, `state_compare`, `model_viewer`, `forest_scene`, `image_tool`, `terrain_tool`, `impostor_baker`, `asset_cooker`, `shader_tool`, `package_dev`), `cmake/`, `docs/en/` and `docs/pl/`.
+- Layout: `engine/` (libraries per area: core, ecs, render, animation, physics, audio, assets, world, debug, scene, editor, all linked by `poligon_engine`; headers in `engine/include/poligon/<area>/`, sources in `engine/src/<area>/<module>/`; layers and how to add code: [docs/en/building.md](docs/en/building.md)), `game/` (toy game `toy`), `examples/<area>/` and `tests/<area>/` (grouped like the engine), `tools/` (scripts, `image_compare`, `state_compare`, `model_viewer`, `forest_scene`, `image_tool`, `terrain_tool`, `impostor_baker`, `asset_cooker`, `shader_tool`, `editor`, `package_dev`), `cmake/`, `docs/en/` and `docs/pl/`.
 - While working run the quick check `powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Quick`; before every commit run the full `powershell -ExecutionPolicy Bypass -File tools\check.ps1` (author's decision of 2026-11-01). Only `CHECK PASSED` from the full check means it works.
 
 ## Project state
@@ -45,7 +46,7 @@ Details, measurements and limits of every feature are in the topic files; histor
 
 Goal scene: about 1 km² of terrain with forest and a lake, one animal species, a player walking in first person. It should look impressive. The milestones that lead there (2 to 8) are behind us; what remains is the port's gap list and the open points below.
 
-Since 2026-11-17 the author's plan "a layer over the API plus an editor": A the scene and `Application` (done, [docs/en/scene.md](docs/en/scene.md)), B an editor of entities and level objects (ImGuizmo, MIT, approved), C the land, plants and water in the scene and their settings in the editor, D brushes for terrain and plants, E `poligon new` (a game project template). The port must not be affected: it does not link `poligon_scene`.
+Since 2026-11-17 the author's plan "a layer over the API plus an editor": A the scene and `Application` (done, [docs/en/scene.md](docs/en/scene.md)), B an editor of entities and level objects (done, [docs/en/editor.md](docs/en/editor.md)), C the land, plants and water in the scene and their settings in the editor, D brushes for terrain and plants, E `poligon new` (a game project template). The port must not be affected: it does not link `poligon_scene`.
 
 Sound is in (gap 50, 2026-11-16). Networking, scripting, hot reload and gamepad come after milestone 8.
 
@@ -90,6 +91,7 @@ Sound is in (gap 50, 2026-11-16). Networking, scripting, hot reload and gamepad 
 - Shader compiler DXC (NCSA license, not on the list) is allowed only as a build-time tool. Shipping `dxcompiler.dll` with a game would be a new dependency and a separate decision. poligon-dev carries `dxcompiler.dll` for building a game's shaders, never Microsoft's `dxil.dll` (2026-11-03).
 - Math: GLM (under MIT), used directly, always through `poligon/core/math.h`.
 - Images: `stb_image` and `stb_image_write` from the stb package.
+- Level editor handles: ImGuizmo 1.10 (MIT), approved on 2026-11-17 over handles of our own; tool side only (`poligon_editor`).
 - Debug windows: Dear ImGui (MIT) with its SDL3 and SDL GPU backends, from vcpkg. Used directly (`ImGui::` calls in game code); never active in headless mode. Every setting a window can change must also be settable from code or from a file, so the agent can reproduce what the author set by hand.
 - Skeletal animation: ozz-animation (MIT), approved on 2026-10-14 over a player of our own because blending by body part and foot placement come with it. Built as DLLs from our own vcpkg port in `ports/ozz-animation`, since the vcpkg catalog does not have it. Hidden behind `poligon/animation/animation.h`, like Assimp behind `model.h`.
 - Sound: SDL3_mixer 3.2.4 (zlib, in vcpkg, WAV and OGG through its own stb_vorbis), approved on 2026-11-16; miniaudio was the other candidate (its licence, Unlicense or MIT-0, is not on the list). Hidden behind `poligon/audio/audio.h`.
@@ -114,7 +116,7 @@ Navigation: Recast/Detour (zlib).
 
 ## Open
 
-- Terrain and level editor.
+- The editor's land: terrain, plants and water in the scene and the editor (step C), brushes (step D).
 - Loading a state dump back (save games; replaying a bug from the tick before it): not done; comes with the first save-game feature.
 - Waiting for the author's decision: the text for SDL issue 16369 (not sent); what to do about 16 point and spot lights costing 0.7 to 2.1 ms (0.5 ms was asked for); a shared or background-built shape for convex hulls (`docs/en/physics.md`); shadows, the sky light map, fog and exposure for a game's own render passes; moon, stars and the night sky.
 - A game without physics not linking Jolt would need `poligon_world` split further (plants make colliders). A 32 km land would need a tiled terrain generator.

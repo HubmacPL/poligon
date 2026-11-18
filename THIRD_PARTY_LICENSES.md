@@ -21,6 +21,7 @@ and are shipped beside the programs in the release archive.
 | Assimp (model import) | 6.0.5 | BSD 3-Clause | https://github.com/assimp/assimp |
 | flecs (ECS) | 4.1.6 | MIT; bundles EmbeddableWebServer (BSD 2-Clause), wyhash (Unlicense, public domain), stm32tpl float formatting (MIT) | https://github.com/SanderMertens/flecs |
 | Dear ImGui with its SDL3 and SDL GPU backends (debug windows) | 1.92.9 | MIT | https://github.com/ocornut/imgui |
+| ImGuizmo (the level editor's handles; the editor and tools only, not a game) | 1.10 | MIT (checked 2026-11-17) | https://github.com/CedricGuillemet/ImGuizmo |
 | ozz-animation (skeletal animation; built from our port in `ports/ozz-animation`) | 0.17.0 | MIT | https://github.com/guillaumeblanc/ozz-animation |
 | Jolt Physics (physics; built from our port in `ports/joltphysics`, double precision) | 5.6.0 | MIT | https://github.com/jrouwe/JoltPhysics |
 

@@ -11,8 +11,8 @@ $engine = Join-Path (Split-Path -Parent $PSScriptRoot) 'engine'
 
 # Tool-side libraries (what a released game can leave out) and their headers: only they may
 # include these headers, so that the game-side libraries never need them.
-$toolHeaders = @('poligon/animation/animation_build.h', 'poligon/assets/model_import.h', 'poligon/assets/cooking.h')
-$toolFolders = @('src\animation\build\', 'src\assets\cook\')
+$toolHeaders = @('poligon/animation/animation_build.h', 'poligon/assets/model_import.h', 'poligon/assets/cooking.h', 'poligon/editor/editor.h')
+$toolFolders = @('src\animation\build\', 'src\assets\cook\', 'src\editor\')
 
 $failures = @()
 foreach ($file in Get-ChildItem -Path $engine -Recurse -File -Include *.h, *.cpp) {

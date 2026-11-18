@@ -11,7 +11,7 @@ endfunction()
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/test_output)
 
 # Each area's examples carry its name as a label, as tests do.
-foreach(area core ecs render animation physics audio assets world debug scene)
+foreach(area core ecs render animation physics audio assets world debug scene editor)
   add_subdirectory(${area})
   set_property(DIRECTORY ${area} PROPERTY LABELS ${area})
 endforeach()
