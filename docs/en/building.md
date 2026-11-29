@@ -195,6 +195,8 @@ Configure with vcpkg's toolchain, as Poligon's presets do (`CMAKE_TOOLCHAIN_FILE
 - The engine's shaders are compiled with DXC as part of its build, so the game needs `directx-dxc` like Poligon (a build tool only).
 - The game's own command line options: `ParseCommandLine` with a list of them ([game_loop.md](game_loop.md)).
 
+- Easiest: `poligon new FOLDER` makes such a game with everything in it, built against this repository's `build/dev` (a package by itself) or a poligon-dev package: [project.md](project.md).
+
 ## Development package (poligon-dev)
 
 `tools\package_dev.ps1 [-Version 0.1.0]` makes `build\release_package\poligon-dev-VERSION-windows-x64.zip` (116 MB, 520 MB unpacked). With it a game is built without Poligon's source and without vcpkg, on Visual Studio 2022 alone:
@@ -215,7 +217,7 @@ configured with `-DCMAKE_PREFIX_PATH=<the unpacked folder>`, and no toolchain fi
 | `RelWithDebInfo` with `-DPOLIGON_ASAN=ON` | `lib\asan`; `find_package` turns on `/fsanitize=address` for the game's folder, as sanitized and plain code must not be mixed; Debug is refused |
 
 - `deps\` holds every library the engine links, with our altered SDL, without `.pdb` files and without the shader compiler. `find_package` uses only these, whatever else the game has, as the engine was built against them. A game that also uses vcpkg for libraries of its own keeps its manifest for those.
-- `tools\`: `asset_cooker`, `impostor_baker`, `model_viewer`, `image_tool`, `terrain_tool`, `image_compare`, `state_compare`, release builds with their DLLs. In CMake they are programs of those names, so `$<TARGET_FILE:asset_cooker>` works as with `add_subdirectory`.
+- `tools\`: `asset_cooker`, `impostor_baker`, `model_viewer`, `image_tool`, `terrain_tool`, `image_compare`, `state_compare`, `editor`, `poligon` (new game projects; the CMake program is `poligon_tool`), release builds with their DLLs. In CMake they are programs of those names, so `$<TARGET_FILE:asset_cooker>` works as with `add_subdirectory`.
 - The libraries carry their debug information inside (`/Z7`, the `package-*` presets): `poligon_build_options` links with `/WX`, and a static library with a separate `.pdb` would stop a game's link with a missing-file warning.
 - AddressSanitizer's runtime DLL is not in the package: `poligon_copy_runtime` takes it from the compiler in use, from the Visual Studio environment.
 - A game's own shaders ([shaders.md](shaders.md)): the package has `tools\poligon_shader_tool.exe`, the HLSL library (`include\poligon\shaders`), the engine's entry files (`shaders\internal`) and `poligon_add_material_shader` and `poligon_add_render_pass_shader`, and DXC's `dxcompiler.dll` next to the tool, which signs shaders itself (no `dxil.dll`; decision 8 of shaders.md). `-DPOLIGON_DXC_DIR=<a folder with dxcompiler.dll>` uses another DXC.

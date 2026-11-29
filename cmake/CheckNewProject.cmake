@@ -1,0 +1,31 @@
+# Makes a new game project with "poligon new", builds it against the build folder POLIGON_BUILD (as a
+# game on this machine is) and runs its test, its game and its editor without a window.
+# Usage: cmake -DPOLIGON_BUILD=<build folder> -DFOLDER=<where> -DGENERATOR=<CMake generator> -DMAKE_PROGRAM=<ninja>
+#              -DBUILD_TYPE=<type> -P CheckNewProject.cmake
+file(REMOVE_RECURSE ${FOLDER})
+function(run)
+  execute_process(COMMAND ${ARGN} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+  if(NOT result EQUAL 0)
+    message(FATAL_ERROR "failed (${result}): ${ARGN}\n${output}")
+  endif()
+  set(output "${output}" PARENT_SCOPE)
+endfunction()
+run(${POLIGON_BUILD}/bin/poligon.exe new ${FOLDER} check_game)
+if(NOT EXISTS ${FOLDER}/CMakeUserPresets.json)
+  message(FATAL_ERROR "poligon new did not find the package it lies in")
+endif()
+run(${CMAKE_COMMAND} -S ${FOLDER} -B ${FOLDER}/build -G ${GENERATOR} -DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM}
+    -DCMAKE_BUILD_TYPE=${BUILD_TYPE} -DCMAKE_PREFIX_PATH=${POLIGON_BUILD})
+run(${CMAKE_COMMAND} --build ${FOLDER}/build)
+run(${CMAKE_CTEST_COMMAND} --test-dir ${FOLDER}/build --output-on-failure)
+run(${FOLDER}/build/bin/check_game.exe --headless --ticks 120)
+string(REGEX MATCH "state_hash=[0-9a-f]+" first "${output}")
+run(${FOLDER}/build/bin/check_game.exe --headless --ticks 120)
+if(first STREQUAL "" OR NOT output MATCHES "${first}")
+  message(FATAL_ERROR "two runs of the game differ:\n${first}\n${output}")
+endif()
+run(${FOLDER}/build/bin/check_game_editor.exe --headless --ticks 2)
+if(NOT output MATCHES "6 entities")
+  message(FATAL_ERROR "the editor did not open the project's level:\n${output}")
+endif()
+message(STATUS "the new project builds and runs: ${first}")

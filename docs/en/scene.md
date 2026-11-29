@@ -4,7 +4,7 @@ A layer over the engine's modules in which a game says what there is (an entity 
 
 Headers: `poligon/scene/scene.h`, `poligon/scene/scene_level.h`, `poligon/scene/application.h`. Library: `poligon_scene` (area `scene`, above every other area of the game side). Example: `examples/scene/scene`. Tests: `tests/scene/scene_test.cpp` (without a window), `tests/scene/scene_model_test.cpp` (cooked model, clip, joint, sound; both backends).
 
-**State (2026-11-17): built** as step A of the author's plan "a layer over the API plus an editor" (since then: the editor, step B, and the land, step C of 2026-11-29; brushes and `poligon new` follow).
+**State (2026-11-17): built** as step A of the author's plan "a layer over the API plus an editor" (since then: the editor, step B, and the land, step C of 2026-11-29; and projects with `poligon new`, step E; brushes follow).
 
 ## A layer, not a replacement
 
@@ -78,7 +78,8 @@ int main(int argc, char** argv) {
 }
 ```
 
-- Command line: the standard options ([game_loop.md](game_loop.md)) plus `--level PATH`, `--assets PATH;PATH`, `--land PATH` and the config's own (`ApplicationConfig::options`, read from `GetOptions().extra`). Paths of the config are relative to the program's folder, those on the command line to the current folder.
+- `ApplicationConfig::project` names the game's project file ([project.md](project.md)), which fills in the assets, level, prefabs and land left empty.
+- Command line: the standard options ([game_loop.md](game_loop.md)) plus `--project PATH`, `--level PATH`, `--assets PATH;PATH`, `--land PATH` and the config's own (`ApplicationConfig::options`, read from `GetOptions().extra`). Paths of the config are relative to the program's folder, those on the command line to the current folder.
 - At the end it prints `ticks=`, `frames=` (headless) and `state_hash=`, and writes `--dump-state`, `--dump-frame`, `--record` and `--hash-log`, as the toy game does.
 - The look: `ApplicationConfig::render_settings`, the level's `render_settings` file, `--render-settings`, then `--quality`. Keys with a window: Escape quits, Tab hides the windows (render settings, frame stats, world, the game's), F the free camera.
 - The level's things put by hand (`object` lines) are drawn and get a static body of their triangles, on the land (the lowest ground under the footprint's middle and corners, so that no corner hangs in the air) or at height 0 without one.

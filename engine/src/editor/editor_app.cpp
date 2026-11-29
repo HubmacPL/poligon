@@ -1,9 +1,11 @@
 // The editor's windows (Dear ImGui) and handles (ImGuizmo) over an EditorDocument.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <set>
 
 #include <imgui.h>
@@ -18,7 +20,9 @@
 #include "poligon/debug/debug_ui.h"
 #include "poligon/debug/free_camera.h"
 #include "poligon/editor/editor.h"
+#include "poligon/editor/project_template.h"
 #include "poligon/render/renderer.h"
+#include "poligon/scene/project.h"
 #include "poligon/scene/scene_level.h"
 #include "editor_land.h"
 
@@ -48,10 +52,45 @@ std::string FormatNumbers(const double* values, int count) {
 
 constexpr float kFarPlane = 12000.0f;
 
+// Starts another program and goes on.
+bool StartProgram(const std::string& program, const std::vector<std::string>& arguments) {
+    std::string command = "start \"\" \"" + program + "\"";
+    for (const std::string& argument : arguments) {
+        command += " \"" + argument + "\"";
+    }
+    return std::system(command.c_str()) == 0;
+}
+
+// Cooks a project's asset list into its cooked folder; what there is to say about it.
+std::string CookProject(const Project& project, Renderer& renderer) {
+    const std::string list_path = project.GetPath(project.asset_list);
+    const std::string cooked = project.GetPath(project.cooked);
+    std::error_code ec;
+    std::filesystem::create_directories(cooked, ec);
+    if (!std::filesystem::exists(list_path, ec)) {
+        return "no asset list " + list_path;
+    }
+    AssetList list;
+    std::string error;
+    if (!LoadAssetList(list_path.c_str(), list, error)) {
+        return error;
+    }
+    const CookReport report =
+        CookAssets(list, list_path.c_str(), project.GetPath(project.asset_sources).c_str(), cooked.c_str(), &renderer);
+    std::string text = "assets: " + std::to_string(report.cooked) + " cooked, " + std::to_string(report.up_to_date) + " up to date";
+    if (!report.errors.empty()) {
+        text += ", " + std::to_string(report.errors.size()) + " failed: " + report.errors[0];
+    }
+    return text;
+}
+
 class EditorApp {
 public:
-    EditorApp(const EditorConfig& config, Renderer& renderer, AssetLibrary* assets, bool headless)
+    EditorApp(const EditorConfig& config, const Project& project, const std::string& program, Renderer& renderer, AssetLibrary* assets,
+              bool headless)
         : config_(config),
+          project_(project),
+          program_(program),
           renderer_(renderer),
           assets_(assets),
           document_(SceneServices{&renderer, assets, nullptr, nullptr, false},
@@ -64,10 +103,12 @@ public:
         settings_.post.auto_exposure = true;
         camera_.SetFromCamera(Camera{});
         ReadAssetNames();
-        land_.SetAssetNames(models_, ground_textures_);
     }
 
     EditorDocument& GetDocument() { return document_; }
+    bool WantsToQuit() const { return quit_; }
+    // The window was closed: with unsaved changes it asks first.
+    void Close() { Ask([this] { quit_ = true; }); }
     std::string& GetMessage() { return message_; }
 
     EditorLand& GetEditorLand() { return land_; }
@@ -84,6 +125,10 @@ public:
     void LevelChanged() {
         LoadLookOfLevel();
         land_.LevelChanged();
+        GoToStart();
+    }
+
+    void GoToStart() {
         if (land_.GetLand() != nullptr) {
             const LevelStart start = land_.GetLand()->GetStart();
             camera_.position = start.position + glm::dvec3(0.0, 3.0, 0.0);
@@ -106,6 +151,10 @@ public:
     }
 
     void Frame() {
+        WatchAssetList();
+        if (land_.TakeAdded()) {
+            GoToStart();
+        }
         document_.UpdateWorldTransforms();
         Camera camera = camera_.ToCamera(Camera{});
         camera.far_plane = kFarPlane;
@@ -136,15 +185,61 @@ public:
     }
 
 private:
-    void ReadAssetNames() {
-        if (config_.asset_list.empty()) {
-            return;
+    // Every file with this ending in a folder and below, as its path there without the ending.
+    static std::vector<std::string> ListFiles(const std::string& folder, const std::string& ending) {
+        std::vector<std::string> names;
+        std::error_code ec;
+        if (folder.empty() || !std::filesystem::is_directory(folder, ec)) {
+            return names;
         }
+        for (const auto& file : std::filesystem::recursive_directory_iterator(folder, ec)) {
+            const std::string path = std::filesystem::relative(file.path(), folder, ec).generic_string();
+            if (path.size() > ending.size() && path.compare(path.size() - ending.size(), ending.size(), ending) == 0) {
+                names.push_back(path.substr(0, path.size() - ending.size()));
+            }
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    std::filesystem::file_time_type AssetListTime() const {
+        std::error_code ec;
+        const auto time = std::filesystem::last_write_time(config_.asset_list, ec);
+        return ec ? std::filesystem::file_time_type::min() : time;
+    }
+
+    void Cook() {
+        message_ = CookProject(project_, renderer_);
+        std::printf("editor: %s\n", message_.c_str());
+        failed_.clear();
+        ReadAssetNames();
+    }
+
+    // Once a second: an asset list that was changed beside is cooked.
+    void WatchAssetList() {
+        if (!project_.path.empty() && ++frames_ % 60 == 0 && AssetListTime() != list_time_) {
+            Cook();
+        }
+    }
+
+    void ReadAssetNames() {
+        models_.clear();
+        sounds_.clear();
+        ground_textures_.clear();
+        prefabs_ = ListFiles(config_.prefab_folder, ".prefab");
+        levels_.clear();
+        if (!project_.path.empty()) {
+            for (const std::string& level : ListFiles(project_.GetPath(project_.levels), ".level")) {
+                if (level.size() < 5 || level.compare(level.size() - 5, 5, ".play") != 0) {  // Play's own copy
+                    levels_.push_back(level);
+                }
+            }
+        }
+        list_time_ = AssetListTime();
         AssetList list;
         std::string error;
-        if (!LoadAssetList(config_.asset_list.c_str(), list, error)) {
+        if (!config_.asset_list.empty() && !LoadAssetList(config_.asset_list.c_str(), list, error)) {
             message_ = error;
-            return;
         }
         for (const AssetEntry& entry : list.entries) {
             if (entry.kind == AssetKind::Model) {
@@ -156,15 +251,7 @@ private:
                 ground_textures_.push_back(entry.name.substr(0, entry.name.size() - 6));
             }
         }
-        if (!config_.prefab_folder.empty()) {
-            std::error_code ec;
-            for (const auto& file : std::filesystem::recursive_directory_iterator(config_.prefab_folder, ec)) {
-                if (file.path().extension() == ".prefab") {
-                    std::string name = std::filesystem::relative(file.path(), config_.prefab_folder, ec).replace_extension().generic_string();
-                    prefabs_.push_back(name);
-                }
-            }
-        }
+        land_.SetAssetNames(models_, ground_textures_);
     }
 
     void DrawObjectsAndMarkers() {
@@ -224,6 +311,7 @@ private:
         Viewport(camera);
         StatusBar();
         FileDialog();
+        UnsavedDialog();
         // A drag of a slider or a handle is one step to undo, from its start to its end.
         if (editing_ && !ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing()) {
             document_.EndChange();
@@ -269,6 +357,93 @@ private:
         }
     }
 
+    // Does it now, or after the question whether to save what was changed.
+    void Ask(const std::function<void()>& action) {
+        if (document_.IsDirty() && renderer_.IsDebugUiActive()) {
+            asked_action_ = action;
+        } else {
+            action();
+        }
+    }
+
+    void UnsavedDialog() {
+        if (!asked_action_) {
+            return;
+        }
+        ImGui::OpenPopup("Unsaved changes");
+        if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("%s has changes that are not saved.", document_.GetPath().empty() ? "The new level" : document_.GetPath().c_str());
+            bool go = false;
+            bool close = false;
+            if (!document_.GetPath().empty()) {
+                if (ImGui::Button("Save")) {
+                    Save();
+                    go = !document_.IsDirty();
+                    close = true;
+                }
+                ImGui::SameLine();
+            }
+            if (ImGui::Button("Do not save")) {
+                go = true;
+                close = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel")) {
+                close = true;
+            }
+            if (close) {
+                const std::function<void()> action = asked_action_;
+                asked_action_ = nullptr;
+                ImGui::CloseCurrentPopup();
+                if (go) {
+                    action();
+                }
+            }
+            ImGui::EndPopup();
+        }
+    }
+
+    void OpenLevel(const std::string& path) {
+        std::string error;
+        if (document_.Open(path, error)) {
+            message_ = "opened " + path;
+            LevelChanged();
+        } else {
+            message_ = error;
+        }
+    }
+
+    // A level's path as typed: in a project from its levels folder, with .level at the end.
+    std::string LevelPath(const std::string& typed) const {
+        std::filesystem::path path(typed);
+        if (!project_.path.empty() && path.is_relative()) {
+            path = std::filesystem::path(project_.GetPath(project_.levels)) / path;
+        }
+        if (!path.has_extension()) {
+            path += ".level";
+        }
+        return path.lexically_normal().string();
+    }
+
+    // Another project is another editor: its own, when it is built (it knows the game's components),
+    // else this program.
+    void OpenProject(const std::string& path) {
+        Project project;
+        std::string error;
+        if (!LoadProject(path, project, error)) {
+            message_ = error;
+            return;
+        }
+        const std::string own = project.GetPath(project.editor);
+        std::error_code ec;
+        const std::string program = !own.empty() && std::filesystem::exists(own, ec) ? own : program_;
+        if (StartProgram(program, {project.path})) {
+            quit_ = true;
+        } else {
+            message_ = "cannot start " + program;
+        }
+    }
+
     void Save() {
         std::string error;
         if (document_.GetPath().empty()) {
@@ -285,12 +460,24 @@ private:
             return;
         }
         if (ImGui::BeginMenu("File")) {
-            if (ImGui::MenuItem("New")) {
-                document_.New();
-                land_.LevelChanged();
+            if (ImGui::MenuItem("New project...")) {
+                Ask([this] { dialog_ = Dialog::NewProject; });
             }
-            if (ImGui::MenuItem("Open...")) {
-                dialog_ = Dialog::Open;
+            if (ImGui::MenuItem("Open project...")) {
+                Ask([this] { dialog_ = Dialog::OpenProject; });
+            }
+            if (!project_.path.empty() && ImGui::MenuItem("Cook assets")) {
+                Cook();
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("New level")) {
+                Ask([this] {
+                    document_.New();
+                    land_.LevelChanged();
+                });
+            }
+            if (ImGui::MenuItem("Open level...")) {
+                Ask([this] { dialog_ = Dialog::Open; });
             }
             if (ImGui::MenuItem("Save", "Ctrl+S")) {
                 Save();
@@ -340,18 +527,20 @@ private:
     }
 
     void Play() {
-        const std::string base = document_.GetPath().empty() ? std::string("untitled.level") : document_.GetPath();
+        std::error_code ec;
+        if (!std::filesystem::exists(config_.game_program, ec)) {
+            message_ = config_.game_program + " is not there: build the game first";
+            return;
+        }
+        const std::string base = document_.GetPath().empty() ? LevelPath("untitled") : document_.GetPath();
         const std::string play_path = base.substr(0, base.rfind('.')) + ".play.level";
         std::ofstream(play_path, std::ios::binary) << document_.GetText();
-        std::string command = "start \"\" \"" + config_.game_program + "\"";
-        for (const std::string& argument : config_.game_arguments) {
-            command += " \"" + argument + "\"";
-        }
-        command += " --level \"" + play_path + "\"";
+        std::vector<std::string> arguments = config_.game_arguments;
+        arguments.insert(arguments.end(), {"--level", play_path});
         if (!config_.land_folder.empty() && !document_.GetLevel().world.empty()) {
-            command += " --land \"" + config_.land_folder + "\"";
+            arguments.insert(arguments.end(), {"--land", config_.land_folder});
         }
-        message_ = std::system(command.c_str()) == 0 ? "started " + config_.game_program : "cannot start " + config_.game_program;
+        message_ = StartProgram(config_.game_program, arguments) ? "started " + config_.game_program : "cannot start " + config_.game_program;
     }
 
     void EntityNode(flecs::entity entity) {
@@ -652,6 +841,22 @@ private:
         ImGui::SetNextWindowSize(ImVec2(280.0f, 300.0f), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Assets")) {
             std::string error;
+            if (!project_.path.empty()) {
+                ImGui::Text("project %s", project_.name.c_str());
+                ImGui::SameLine();
+                if (ImGui::SmallButton("read folders again")) {
+                    ReadAssetNames();
+                }
+                if (ImGui::CollapsingHeader("Levels", ImGuiTreeNodeFlags_DefaultOpen)) {
+                    for (const std::string& level : levels_) {
+                        const std::string path = LevelPath(level + ".level");
+                        const bool current = std::filesystem::path(document_.GetPath()).lexically_normal() == std::filesystem::path(path);
+                        if (ImGui::Selectable((level + "##level").c_str(), current) && !current) {
+                            Ask([this, path] { OpenLevel(path); });
+                        }
+                    }
+                }
+            }
             if (ImGui::CollapsingHeader("Prefabs", ImGuiTreeNodeFlags_DefaultOpen)) {
                 for (const std::string& prefab : prefabs_) {
                     if (ImGui::Selectable(("+ " + prefab).c_str())) {
@@ -787,27 +992,33 @@ private:
         ImGui::End();
     }
 
-    enum class Dialog { None, Open, SaveAs };
+    enum class Dialog { None, Open, SaveAs, NewProject, OpenProject };
 
     void FileDialog() {
         if (dialog_ == Dialog::None) {
             return;
         }
-        const char* title = dialog_ == Dialog::Open ? "Open level" : "Save level as";
+        const char* title = dialog_ == Dialog::Open         ? "Open level"
+                            : dialog_ == Dialog::SaveAs     ? "Save level as"
+                            : dialog_ == Dialog::NewProject ? "New project"
+                                                            : "Open project";
         ImGui::OpenPopup(title);
         if (ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextUnformatted("File (a path, absolute or from the current folder):");
+            if (dialog_ == Dialog::NewProject) {
+                ImGui::TextUnformatted("Folder of the new game, named as the game (a path, absolute or from the current folder):");
+            } else if (dialog_ == Dialog::OpenProject) {
+                ImGui::TextUnformatted("Project file, NAME.poligon (a path, absolute or from the current folder):");
+            } else {
+                ImGui::TextUnformatted(project_.path.empty() ? "File (a path, absolute or from the current folder):"
+                                                             : "Level (a name, or a path from the project's levels):");
+            }
             ImGui::SetNextItemWidth(520.0f);
             const bool entered = ImGui::InputText("##path", path_buffer_, sizeof(path_buffer_), ImGuiInputTextFlags_EnterReturnsTrue);
             if (entered || ImGui::Button("OK")) {
-                std::string error;
-                const bool done = dialog_ == Dialog::Open ? document_.Open(path_buffer_, error) : document_.SaveAs(path_buffer_, error);
-                message_ = done ? std::string(dialog_ == Dialog::Open ? "opened " : "saved ") + path_buffer_ : error;
-                if (done && dialog_ == Dialog::Open) {
-                    LevelChanged();
-                }
+                const Dialog asked = dialog_;
                 dialog_ = Dialog::None;
                 ImGui::CloseCurrentPopup();
+                EnterPath(asked, path_buffer_);
             }
             ImGui::SameLine();
             if (ImGui::Button("Cancel")) {
@@ -818,7 +1029,41 @@ private:
         }
     }
 
+    void EnterPath(Dialog dialog, const std::string& typed) {
+        std::string error;
+        if (typed.empty()) {
+            return;
+        }
+        if (dialog == Dialog::Open) {
+            OpenLevel(LevelPath(typed));
+        } else if (dialog == Dialog::SaveAs) {
+            const std::string path = LevelPath(typed);
+            std::error_code ec;
+            std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+            message_ = document_.SaveAs(path, error) ? "saved " + path : error;
+            ReadAssetNames();
+        } else if (dialog == Dialog::OpenProject) {
+            OpenProject(typed);
+        } else {
+            std::string file;
+            std::error_code ec;
+            const std::string folder = std::filesystem::absolute(typed, ec).lexically_normal().string();
+            if (CreateProject(folder, ProjectNameOfFolder(folder), FindPoligonPackage(program_), file, error)) {
+                OpenProject(file);
+            } else {
+                message_ = error;
+            }
+        }
+    }
+
     const EditorConfig& config_;
+    const Project& project_;
+    std::string program_;
+    std::vector<std::string> levels_;
+    std::filesystem::file_time_type list_time_ = std::filesystem::file_time_type::min();
+    int frames_ = 0;
+    bool quit_ = false;
+    std::function<void()> asked_action_;
     Renderer& renderer_;
     AssetLibrary* assets_;
     EditorDocument document_;
@@ -848,14 +1093,14 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     EditorConfig config = given_config;
     CommandLineOptions options;
     std::string error;
-    const std::vector<CommandLineOption> own = {{"level", true}, {"assets", true}, {"asset-list", true}, {"prefabs", true}, {"land", true}, {"game", true}, {"show-all", false}};
-    if (ParseCommandLine(argc, argv, options, error, own) && !options.positional.empty()) {
-        error = "unexpected argument \"" + options.positional[0] + "\"";
+    const std::vector<CommandLineOption> own = {{"level", true}, {"assets", true}, {"asset-list", true}, {"prefabs", true}, {"land", true}, {"game", true}, {"show-all", false}, {"project", true}};
+    if (ParseCommandLine(argc, argv, options, error, own) && options.positional.size() > 1) {
+        error = "unexpected argument \"" + options.positional[1] + "\"";
     }
     if (!error.empty()) {
         std::fprintf(stderr,
                      "editor: %s\n"
-                     "usage: editor [--level PATH] [--assets PATH;PATH] [--asset-list PATH] [--prefabs FOLDER] [--land FOLDER]\n"
+                     "usage: editor [PROJECT.poligon] [--level PATH] [--assets PATH;PATH] [--asset-list PATH] [--prefabs FOLDER] [--land FOLDER]\n"
                      "              [--game PROGRAM] [--render-settings PATH]\n"
                      "              [--headless --ticks N] [--dump-frame PATH.png] [--backend d3d12|vulkan] [--resolution WxH]\n",
                      error.c_str());
@@ -889,6 +1134,51 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     if (options.extra.count("game") != 0) {
         config.game_program = absolute(options.extra["game"]);
     }
+    const std::string program = absolute(argv[0]);
+    std::string project_path;
+    if (options.extra.count("project") != 0) {
+        project_path = absolute(options.extra["project"]);
+    } else if (!options.positional.empty()) {
+        project_path = absolute(options.positional[0]);
+    } else if (!config.project.empty()) {
+        project_path = FindProject(std::filesystem::path(program).parent_path().string(), config.project);
+        if (project_path.empty()) {
+            std::fprintf(stderr, "editor: no %s beside the program or in the folders above it\n", config.project.c_str());
+            return 2;
+        }
+    }
+    Project project;
+    if (!project_path.empty()) {
+        if (!LoadProject(project_path, project, error)) {
+            std::fprintf(stderr, "editor: %s\n", error.c_str());
+            return 2;
+        }
+        // A game's own editor knows its components, so it takes over when it is built.
+        const std::string own_editor = project.GetPath(project.editor);
+        if (!config.register_components && !options.headless && !own_editor.empty() && std::filesystem::exists(own_editor, path_error) &&
+            !std::filesystem::equivalent(own_editor, program, path_error)) {
+            std::printf("editor: starting %s\n", own_editor.c_str());
+            return StartProgram(own_editor, {project.path}) ? 0 : 1;
+        }
+        const auto fill = [&project](std::string& value, const std::string& relative) {
+            if (value.empty()) {
+                value = project.GetPath(relative);
+            }
+        };
+        fill(config.asset_list, project.asset_list);
+        fill(config.prefab_folder, project.prefabs);
+        fill(config.land_folder, project.land);
+        fill(config.game_program, project.game);
+        if (config.asset_paths.empty()) {
+            config.asset_paths = {project.GetPath(project.cooked)};
+        }
+        const std::string level = project.GetPath(project.start_level);
+        if (config.level.empty() && std::filesystem::exists(level, path_error)) {
+            config.level = level;
+        }
+        config.game_arguments.insert(config.game_arguments.end(), {"--project", project.path});
+        config.title = project.name + " - " + config.title;
+    }
     if (options.headless && options.ticks == 0) {
         options.ticks = 1;
     }
@@ -904,13 +1194,16 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     renderer_config.clear_color = {0.45f, 0.55f, 0.65f, 1.0f};
     Renderer renderer(renderer_config);
     AssetLibrary assets;
+    if (!project.path.empty()) {
+        std::printf("editor: %s\n", CookProject(project, renderer).c_str());
+    }
     if (!config.asset_paths.empty() && !assets.Open(config.asset_paths, error)) {
         std::fprintf(stderr, "editor: %s\n", error.c_str());
         return 2;
     }
     int exit_code = 0;
     {
-        EditorApp app(config, renderer, config.asset_paths.empty() ? nullptr : &assets, options.headless);
+        EditorApp app(config, project, program, renderer, config.asset_paths.empty() ? nullptr : &assets, options.headless);
         if (options.extra.count("show-all") != 0) {
             app.ShowAll();
         }
@@ -920,14 +1213,21 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
             return 2;
         }
         if (!config.level.empty()) {
-            if (!app.GetDocument().Open(config.level, error)) {
+            if (app.GetDocument().Open(config.level, error)) {
+                app.LevelChanged();
+            } else {
                 std::fprintf(stderr, "editor: %s\n", error.c_str());
-                return 2;
+                if (options.headless) {
+                    return 2;
+                }
+                app.GetMessage() = error;  // with a window: an empty level, and the reason in the status line
             }
-            app.LevelChanged();
         }
         for (std::int64_t frame = 0; options.ticks == 0 || frame < options.ticks; ++frame) {
             if (!ProcessPlatformEvents()) {  // Escape stays with the editor's windows
+                app.Close();
+            }
+            if (app.WantsToQuit()) {
                 break;
             }
             app.Frame();

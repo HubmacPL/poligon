@@ -1,0 +1,35 @@
+# find_package(poligon) from a build folder of Poligon itself (build/dev, build/release), written by its
+# CMakeLists.txt: a game on this machine builds against what was just built here, without making the
+# poligon-dev package. Gives what the package gives (cmake/poligonConfig.cmake), for one
+# configuration only.
+include(CMakeFindDependencyMacro)
+
+if(NOT CMAKE_BUILD_TYPE STREQUAL "@CMAKE_BUILD_TYPE@")
+  set(poligon_FOUND FALSE)
+  set(poligon_NOT_FOUND_MESSAGE "this build of Poligon is @CMAKE_BUILD_TYPE@; the game is configured as '${CMAKE_BUILD_TYPE}'")
+  return()
+endif()
+# vcpkg's libraries are Debug or Release.
+set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO "RelWithDebInfo;Release;")
+
+set(POLIGON_DEPS_DIR "@VCPKG_INSTALLED_DIR@/@VCPKG_TARGET_TRIPLET@")
+list(PREPEND CMAKE_PREFIX_PATH "${POLIGON_DEPS_DIR}")
+foreach(dependency SDL3 glm flecs imgui imguizmo ozz-animation Jolt SDL3_mixer assimp)
+  find_dependency(${dependency} CONFIG PATHS "${POLIGON_DEPS_DIR}" NO_DEFAULT_PATH)
+endforeach()
+list(REMOVE_AT CMAKE_PREFIX_PATH 0)
+
+include("${CMAKE_CURRENT_LIST_DIR}/poligonTargets.cmake")
+
+set(POLIGON_SHADER_LIBRARY_DIR "@PROJECT_SOURCE_DIR@/engine/include/poligon/shaders")
+set(POLIGON_SHADER_INTERNAL_DIR "@PROJECT_SOURCE_DIR@/engine/src/render/shaders/internal")
+set(POLIGON_DXC_DIR "" CACHE PATH "A folder with another DXC's dxcompiler.dll for the game's shaders (empty: Poligon's own)")
+include("@PROJECT_SOURCE_DIR@/cmake/PoligonShaders.cmake")
+
+# Copies the DLLs a program needs next to it, after it is built.
+function(poligon_copy_runtime target)
+  file(GLOB poligon_dlls "@CMAKE_RUNTIME_OUTPUT_DIRECTORY@/*.dll")
+  add_custom_command(TARGET ${target} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${poligon_dlls} "$<TARGET_FILE_DIR:${target}>"
+    VERBATIM)
+endfunction()

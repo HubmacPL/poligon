@@ -56,9 +56,21 @@ if(POLIGON_BUILD_TOOLS)
   add_subdirectory(tools/impostor_baker)
   add_subdirectory(tools/asset_cooker)
   add_subdirectory(tools/editor)
+  add_subdirectory(tools/project_tool)
 endif()
 if(POLIGON_BUILD_TESTS)
   add_subdirectory(tests)
+endif()
+# The build folder as a package for games on this machine (find_package(poligon) with
+# CMAKE_PREFIX_PATH = build/dev): docs/en/project.md.
+if(PROJECT_IS_TOP_LEVEL AND POLIGON_BUILD_TOOLS AND NOT POLIGON_INSTALL AND NOT POLIGON_ASAN AND NOT POLIGON_ANALYZE)
+  export(TARGETS poligon_build_options poligon_core poligon_ecs poligon_render poligon_animation poligon_animation_build
+                 poligon_physics poligon_audio poligon_assets poligon_assets_cook poligon_world poligon_debug poligon_scene
+                 poligon_editor poligon_runtime poligon_engine asset_cooker image_compare state_compare poligon_shader_tool
+         FILE ${CMAKE_BINARY_DIR}/cmake/poligonTargets.cmake)
+  configure_file(cmake/poligonBuildTreeConfig.cmake.in ${CMAKE_BINARY_DIR}/cmake/poligonConfig.cmake @ONLY)
+  include(CMakePackageConfigHelpers)
+  write_basic_package_version_file(${CMAKE_BINARY_DIR}/cmake/poligonConfigVersion.cmake COMPATIBILITY SameMinorVersion)
 endif()
 if(POLIGON_INSTALL)
   include(cmake/PoligonInstall.cmake)

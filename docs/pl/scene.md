@@ -4,7 +4,7 @@ Warstwa nad modułami silnika, w której gra mówi, co jest (encja z modelem, ci
 
 Nagłówki: `poligon/scene/scene.h`, `poligon/scene/scene_level.h`, `poligon/scene/application.h`. Biblioteka: `poligon_scene` (obszar `scene`, ponad każdym innym obszarem strony gry). Przykład: `examples/scene/scene`. Testy: `tests/scene/scene_test.cpp` (bez okna), `tests/scene/scene_model_test.cpp` (ugotowany model, klip, kość, dźwięk; oba backendy).
 
-**Stan (2026-11-17): zrobione** jako krok A planu autora „nakładka na API plus edytor” (od tego czasu: edytor, krok B, i ląd, krok C z 2026-11-29; dalej pędzle i `poligon new`).
+**Stan (2026-11-17): zrobione** jako krok A planu autora „nakładka na API plus edytor” (od tego czasu: edytor, krok B, i ląd, krok C z 2026-11-29; i projekty z `poligon new`, krok E; dalej pędzle).
 
 ## Nakładka, nie zamiennik
 
@@ -78,7 +78,8 @@ int main(int argc, char** argv) {
 }
 ```
 
-- Wiersz poleceń: standardowe opcje ([game_loop.md](game_loop.md)) plus `--level PATH`, `--assets PATH;PATH`, `--land PATH` i własne z konfiguracji (`ApplicationConfig::options`, czytane z `GetOptions().extra`). Ścieżki z konfiguracji są względem folderu programu, te z wiersza poleceń względem bieżącego folderu.
+- `ApplicationConfig::project` podaje plik projektu gry ([project.md](project.md)), który uzupełnia puste assety, poziom, prefaby i ląd.
+- Wiersz poleceń: standardowe opcje ([game_loop.md](game_loop.md)) plus `--project PATH`, `--level PATH`, `--assets PATH;PATH`, `--land PATH` i własne z konfiguracji (`ApplicationConfig::options`, czytane z `GetOptions().extra`). Ścieżki z konfiguracji są względem folderu programu, te z wiersza poleceń względem bieżącego folderu.
 - Na końcu wypisuje `ticks=`, `frames=` (bez okna) i `state_hash=` oraz zapisuje `--dump-state`, `--dump-frame`, `--record` i `--hash-log`, jak gra toy.
 - Wygląd: `ApplicationConfig::render_settings`, plik `render_settings` poziomu, `--render-settings`, potem `--quality`. Klawisze w oknie: Escape kończy, Tab chowa okna (ustawienia obrazu, statystyki klatki, świat, okna gry), F wolna kamera.
 - Rzeczy postawione ręcznie w poziomie (wiersze `object`) są rysowane i dostają statyczne ciało ze swoich trójkątów, na lądzie (na najniższym miejscu pod środkiem i rogami podstawy, żeby żaden róg nie wisiał w powietrzu) albo na wysokości 0 bez niego.

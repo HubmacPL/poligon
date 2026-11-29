@@ -90,7 +90,8 @@ game switches by replacing that line with find_package.
 
 - include\       the engine's headers; those of the libraries are in deps\include
 - tools\         asset_cooker, impostor_baker, model_viewer, image_tool, terrain_tool,
-                 image_compare, state_compare, poligon_shader_tool; in CMake they are programs
+                 image_compare, state_compare, poligon_shader_tool, editor, poligon (poligon new
+                 FOLDER makes a game project; in CMake poligon_tool); in CMake they are programs
                  of those names
 - deps\          every library the engine links, with SDL 3.4.18 as altered by us (not the
                  original: ports\sdl3 in the repository), used whatever else the game has

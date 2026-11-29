@@ -24,6 +24,11 @@ struct ApplicationConfig {
     // In the window's title and in messages ("hunt: cannot open ...").
     std::string name = "game";
     int ticks_per_second = 60;
+    // The game's project file (poligon/scene/project.h), looked for in the program's folder and the
+    // folders above it; --project PATH replaces it. It fills in what is left empty below: the
+    // assets (the cooked folder, or the archive beside it: cooked.pak), the level, the prefabs, the land. Empty:
+    // no project.
+    std::string project;
     // Cooked asset folders or archives (AssetLibrary::Open), absolute or relative to the
     // program's folder. --assets PATH (repeatable as PATH;PATH) replaces them.
     std::vector<std::string> asset_paths;
@@ -132,7 +137,7 @@ private:
 
 // Runs the game; returns the program's exit code (0, 1 when writing a result failed, 2 for a
 // bad command line or a missing file). Command line: the standard options (docs/en/game_loop.md)
-// plus --level PATH, --assets PATH, --land PATH and the config's own.
+// plus --project PATH, --level PATH, --assets PATH, --land PATH and the config's own.
 int RunApplication(Application& application, const ApplicationConfig& config, int argc, char** argv);
 
 } // namespace poligon

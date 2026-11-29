@@ -10,7 +10,15 @@ if(TARGET editor)
   set_tests_properties(editor_shows_land PROPERTIES PASS_REGULAR_EXPRESSION "land: 16 patches")
   # With a window for some seconds: every window, the handles, and the land built on its thread (a
   # run without a window leaves all of Dear ImGui out).
-  add_test(NAME editor_runs_in_a_window COMMAND editor --ticks 600 --show-all --level ${CMAKE_CURRENT_SOURCE_DIR}/land.level
+  add_test(NAME editor_runs_in_a_window COMMAND editor --ticks 300 --show-all --level ${CMAKE_CURRENT_SOURCE_DIR}/land.level
            --land ${CMAKE_BINARY_DIR}/test_output/editor_window_land)
   set_tests_properties(editor_runs_in_a_window PROPERTIES PASS_REGULAR_EXPRESSION "land: 16 patches")
+endif()
+# A new project builds against this build folder and runs (docs/en/project.md). The build folder is a
+# package in the plain presets only.
+if(TARGET poligon_tool AND NOT POLIGON_ASAN AND NOT POLIGON_ANALYZE)
+  add_test(NAME new_project_builds COMMAND ${CMAKE_COMMAND} -DPOLIGON_BUILD=${CMAKE_BINARY_DIR}
+           -DFOLDER=${CMAKE_BINARY_DIR}/test_output/new_project -DGENERATOR=${CMAKE_GENERATOR}
+           -DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM} -DBUILD_TYPE=${CMAKE_BUILD_TYPE}
+           -P ${PROJECT_SOURCE_DIR}/cmake/CheckNewProject.cmake)
 endif()

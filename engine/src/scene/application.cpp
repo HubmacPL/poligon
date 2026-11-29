@@ -16,6 +16,7 @@
 #include "poligon/physics/physics.h"
 #include "poligon/render/graphics_quality.h"
 #include "poligon/render/renderer.h"
+#include "poligon/scene/project.h"
 #include "poligon/scene/scene_level.h"
 #include "poligon/world/level_land.h"
 
@@ -364,10 +365,45 @@ bool Application::LoadLevel(const std::string& path, std::string& error) {
     return LoadLevelInto(*context_, Resolve(context_->program_folder, path), error);
 }
 
-int RunApplication(Application& application, const ApplicationConfig& config, int argc, char** argv) {
+namespace {
+
+// What the project says for everything the config leaves empty.
+bool UseProject(ApplicationConfig& config, const std::string& program_folder, const std::string& given, std::string& error) {
+    const std::string path = given.empty() ? FindProject(program_folder, config.project) : given;
+    if (path.empty()) {
+        error = "no " + config.project + " in " + program_folder + " or the folders above it";
+        return false;
+    }
+    Project project;
+    if (!LoadProject(path, project, error)) {
+        return false;
+    }
+    std::error_code ec;
+    if (config.asset_paths.empty()) {
+        const std::string cooked = project.GetPath(project.cooked);
+        for (const std::string& assets : {cooked, cooked + ".pak"}) {
+            if (!assets.empty() && std::filesystem::exists(assets, ec)) {
+                config.asset_paths.push_back(assets);
+            }
+        }
+    }
+    const auto fill = [&project](std::string& value, const std::string& relative) {
+        if (value.empty()) {
+            value = project.GetPath(relative);
+        }
+    };
+    fill(config.level, project.start_level);
+    fill(config.prefab_folder, project.prefabs);
+    fill(config.land_folder, project.land);
+    return true;
+}
+
+} // namespace
+
+int RunApplication(Application& application, const ApplicationConfig& given_config, int argc, char** argv) {
     InstallCrashHandler();
+    ApplicationConfig config = given_config;
     Application::Context context;
-    context.config = config;
     const char* name = config.name.c_str();
     std::error_code path_error;
     context.program_folder = std::filesystem::absolute(argv[0], path_error).parent_path().string();
@@ -376,6 +412,7 @@ int RunApplication(Application& application, const ApplicationConfig& config, in
     options.push_back({"level", true});
     options.push_back({"assets", true});
     options.push_back({"land", true});
+    options.push_back({"project", true});
     std::string error;
     if (ParseCommandLine(argc, argv, context.options, error, options) && !context.options.positional.empty()) {
         error = "unexpected argument \"" + context.options.positional[0] + "\"";
@@ -383,7 +420,7 @@ int RunApplication(Application& application, const ApplicationConfig& config, in
     if (!error.empty()) {
         std::fprintf(stderr,
                      "%s: %s\n"
-                     "usage: %s [--headless --ticks N] [--level PATH] [--assets PATH;PATH] [--land PATH] [--backend d3d12|vulkan]\n"
+                     "usage: %s [--headless --ticks N] [--project PATH] [--level PATH] [--assets PATH;PATH] [--land PATH] [--backend d3d12|vulkan]\n"
                      "       [--gpu-validation] [--record PATH] [--replay PATH] [--dump-frame PATH.png] [--dump-state PATH.json]\n"
                      "       [--hash-log PATH] [--hash-interval N] [--render-settings PATH] [--quality low|medium|high|ultra]\n"
                      "       [--resolution WxH]\n",
@@ -391,6 +428,16 @@ int RunApplication(Application& application, const ApplicationConfig& config, in
         return 2;
     }
     const CommandLineOptions& given = context.options;
+    const auto project_option = given.extra.find("project");
+    if (!config.project.empty() || project_option != given.extra.end()) {
+        const std::string path =
+            project_option != given.extra.end() ? std::filesystem::absolute(project_option->second, path_error).string() : std::string();
+        if (!UseProject(config, context.program_folder, path, error)) {
+            std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+            return 2;
+        }
+    }
+    context.config = config;
     application.context_ = &context;
 
     // Input first: a replay needs the game's actions.

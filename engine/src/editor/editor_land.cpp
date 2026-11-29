@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 
 #include <imgui.h>
 
@@ -254,6 +255,58 @@ void EditorLand::LevelChanged() {
     Open(level, synchronous_);
 }
 
+bool EditorLand::TakeAdded() {
+    const bool added = added_;
+    added_ = false;
+    return added;
+}
+
+// A first land for a level without one: 1 x 1 km of hills with a hollow, grass and flowers, built at
+// once. One step to undo; everything can be changed afterwards.
+void EditorLand::AddLand() {
+    std::string name = std::filesystem::path(document_.GetPath()).stem().string();
+    for (char& c : name) {
+        const bool good = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+        c = good ? c : '_';
+    }
+    if (name.empty()) {
+        message_ = "land: save the level first (File, Save as): its land is named after it";
+        return;
+    }
+    std::string error;
+    document_.BeginChange();
+    bool good = document_.SetWorldSettings(name, 256.0, 32.0f, error);
+    const std::pair<const char*, const char*> settings[] = {
+        {"size", "1024"},         {"relief", "40"},          {"initial_relief", "25"}, {"initial_hill_size", "400"},
+        {"basin_count", "1"},     {"basin_radius", "150"},   {"basin_sinking", "0.8"}, {"erosion_steps", "60"}};
+    for (const auto& [setting, value] : settings) {
+        good = good && document_.SetTerrainSetting(setting, value, error);
+    }
+    document_.SetPlayerStart(false, glm::dvec2(512.0, 512.0), 0.0f);
+    if (good && document_.GetPlantRules().empty()) {
+        PlantRule grass;
+        grass.is_cover = true;
+        grass.kind = "procedural/short_grass";
+        grass.density = 6.0f;
+        grass.conditions.water_depth = {0.0f, 0.0f, 0.01f};
+        grass.align_to_ground = true;
+        PlantRule flowers = grass;
+        flowers.kind = "procedural/flowers";
+        flowers.density = 0.1f;
+        flowers.align_to_ground = false;
+        flowers.seed = 8;
+        grass.seed = 1;
+        good = document_.SetPlantRules({grass, flowers}, error);
+    }
+    document_.EndChange();
+    if (!good) {
+        message_ = "land: " + error;
+        return;
+    }
+    adding_ = true;
+    StartBuild();
+}
+
 void EditorLand::StartBuild() {
     std::string error;
     if (!CheckLevelLand(document_.GetLevel(), error)) {
@@ -282,6 +335,7 @@ void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality
         if (!worker_ok_) {
             message_ = "land: " + worker_error_;
             build_ = Build::None;
+            adding_ = false;
             if (!land_) {
                 LevelChanged();
             }
@@ -292,6 +346,8 @@ void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality
         } else {
             build_ = Build::None;
             Open(build_level_, false);  // the document may have gone on since
+            added_ = adding_ && land_;
+            adding_ = false;
         }
     }
     if (!land_) {
@@ -337,16 +393,20 @@ void EditorLand::Window(const std::function<void()>& start_edit) {
     if (build_ != Build::None) {
         ImGui::Text("%s... (minutes for a large land)", build_ == Build::Generating ? "generating" : "cooking into patches");
     } else if (folder_.empty()) {
-        ImGui::TextDisabled("no land folder (--land): the land cannot be built here");
+        ImGui::TextWrapped("The land cannot be built: there is nowhere to put it. Open a project (File), or start the editor with --land FOLDER.");
     } else {
-        ImGui::BeginDisabled(level.world.empty());
-        if (ImGui::Button("Build")) {
+        if (level.world.empty()) {
+            if (ImGui::Button("Add land")) {
+                AddLand();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("1 x 1 km, to change afterwards");
+        } else if (ImGui::Button("Build")) {
             StartBuild();
         }
-        ImGui::EndDisabled();
         ImGui::SameLine();
-        if (level.world.empty()) {
-            ImGui::TextDisabled("name a world (Terrain) to give the level a land");
+        if (level.world.empty() || build_ != Build::None) {
+            ImGui::NewLine();
         } else if (!land_) {
             ImGui::TextUnformatted("no land shown");
         } else if (MakeLandKey(level) == land_key_) {
@@ -355,8 +415,12 @@ void EditorLand::Window(const std::function<void()>& start_edit) {
             ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "changed: Build shows it");
         }
     }
-    if (++shown_frames_ == 1 && show_all_ && !folder_.empty() && !level.world.empty()) {
-        StartBuild();
+    if (++shown_frames_ == 1 && show_all_ && !folder_.empty()) {
+        if (level.world.empty()) {
+            AddLand();
+        } else {
+            StartBuild();
+        }
     }
     const auto tab_flags = [this](int tab) {
         return show_all_ && (shown_frames_ / 4) % 4 == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;

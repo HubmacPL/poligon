@@ -144,6 +144,10 @@ private:
 // What the editor program starts with.
 struct EditorConfig {
     std::string title = "Poligon editor";
+    // The game's project file (poligon/scene/project.h), looked for in the program's folder and the
+    // folders above it; a path on the command line replaces it. It fills in what is left empty
+    // below, and its asset list is cooked at start and whenever it changes.
+    std::string project;
     // Cooked asset folders or archives; the asset list (its names fill the asset browser).
     std::vector<std::string> asset_paths;
     std::string asset_list;
@@ -163,7 +167,7 @@ struct EditorConfig {
 };
 
 // Runs the editor with a window (or, with --headless --ticks N, without one, for tests). Command
-// line: the standard options plus --level, --assets, --asset-list, --prefabs, --land, --game. Returns
+// line: a project file, the standard options and --level, --assets, --asset-list, --prefabs, --land, --game. Returns
 // the program's exit code.
 int RunEditor(const EditorConfig& config, int argc, char** argv);
 

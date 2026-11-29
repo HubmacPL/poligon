@@ -31,7 +31,7 @@ install(EXPORT poligonTargets DESTINATION ${poligon_export_dir})
 if(poligon_kind STREQUAL "release")
   install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/include/ DESTINATION include)
   install(TARGETS asset_cooker impostor_baker model_viewer image_tool terrain_tool image_compare state_compare
-                  poligon_shader_tool
+                  poligon_shader_tool editor poligon_tool
           EXPORT poligonTools
           RUNTIME DESTINATION tools)
   # A game's shaders: DXC's compiler next to the shader tool, the private entry files the tool

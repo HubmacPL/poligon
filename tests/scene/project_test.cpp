@@ -1,0 +1,71 @@
+// Project files (poligon/scene/project.h): read, written back, wrong ones refused with their line,
+// found from a program's folder; and new projects (poligon/editor/project_template.h).
+// Usage: project_test OUTPUT_DIRECTORY
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+#include "poligon/assets/cooking.h"
+#include "poligon/editor/project_template.h"
+#include "poligon/scene/project.h"
+#include "test_support.h"
+
+namespace fs = std::filesystem;
+using test::Expect;
+
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::printf("usage: project_test OUTPUT_DIRECTORY\n");
+        return 2;
+    }
+    const fs::path folder = fs::absolute(fs::path(argv[1]) / "project test");  // a space in the path
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+
+    poligon::Project project;
+    std::string error;
+    Expect(poligon::ParseProject("poligon-project 1\r\n# a comment\nname hunt\nlevels my levels\r\ngame build/bin/hunt.exe  \n", project, error),
+           "a project reads");
+    Expect(project.name == "hunt" && project.levels == "my levels" && project.game == "build/bin/hunt.exe" && project.prefabs == "prefabs",
+           "with its values, spaces in them, and the defaults");
+    poligon::Project again;
+    Expect(poligon::ParseProject(poligon::WriteProject(project), again, error) && poligon::WriteProject(again) == poligon::WriteProject(project),
+           "written and read again it is the same");
+    for (const char* bad : {"", "name hunt\n", "poligon-project 1\nname 3d\n", "poligon-project 1\nname a b\n", "poligon-project 1\n",
+                            "poligon-project 1\nname a\nlevels\n"}) {
+        Expect(!poligon::ParseProject(bad, project, error) && !error.empty(), "a wrong project is refused");
+    }
+    Expect(!poligon::ParseProject("poligon-project 1\nname a\nsounds x\n", project, error) && error.find("line 3") == 0,
+           "an unknown word names its line");
+    Expect(project.name == "hunt", "a refused file changes nothing");
+
+    // A new project.
+    std::string file;
+    Expect(poligon::ProjectNameOfFolder("C:/games/my hunt/") == "my_hunt" && poligon::ProjectNameOfFolder("C:/games/3d") == "game_3d",
+           "a name is made from a folder");
+    const fs::path game = folder / "my hunt";
+    Expect(!poligon::CreateProject(game.string(), "my hunt", "", file, error) && !fs::exists(game), "a bad name makes nothing");
+    Expect(!poligon::CreateProject(game.string(), "test", "", file, error) && !fs::exists(game), "nor does a name CMake uses");
+    Expect(poligon::CreateProject(game.string(), "hunt", "C:\\poligon dev", file, error), "a project is made");
+    Expect(poligon::LoadProject(file, project, error) && project.name == "hunt" && fs::exists(project.GetPath(project.start_level)) &&
+               fs::exists(project.GetPath(project.prefabs) + "/crate.prefab") && project.GetPath(project.game) == (game / "build/bin/hunt.exe").lexically_normal().string(),
+           "it loads and its files are where it says");
+    poligon::AssetList list;
+    Expect(poligon::LoadAssetList(project.GetPath(project.asset_list).c_str(), list, error) && list.entries.empty(), "its asset list reads, empty");
+    std::ifstream presets(game / "CMakeUserPresets.json", std::ios::binary);
+    const std::string presets_text((std::istreambuf_iterator<char>(presets)), std::istreambuf_iterator<char>());
+    Expect(presets_text.find("\"C:/poligon dev\"") != std::string::npos, "the presets say where Poligon is");
+    std::ifstream source(game / "src" / "main.cpp", std::ios::binary);
+    const std::string source_text((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
+    Expect(source_text.find("\"hunt.poligon\"") != std::string::npos && source_text.find("@NAME@") == std::string::npos, "the name is filled in");
+    Expect(!poligon::CreateProject(game.string(), "hunt", "", file, error) && error.find("there already") != std::string::npos,
+           "nothing is written over");
+
+    // Found from a program's folder, two folders down.
+    fs::create_directories(game / "build" / "bin", ec);
+    Expect(fs::path(poligon::FindProject((game / "build" / "bin").string(), "hunt.poligon")) == game / "hunt.poligon", "found above a program");
+    Expect(poligon::FindProject((game / "build" / "bin").string(), "other.poligon").empty(), "another one is not");
+    return test::ExitCode();
+}

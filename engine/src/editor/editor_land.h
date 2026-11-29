@@ -34,6 +34,9 @@ public:
     // For tests: the window's tabs in turn, with everything in them unfolded, and a build at the start.
     void ShowAll() { show_all_ = true; }
 
+    // True once after a land that "Add land" made is shown, for the view to go there.
+    bool TakeAdded();
+
     // nullptr while no land is shown.
     LevelLand* GetLand() { return land_.get(); }
     // What there is to tell, once: empty when nothing.
@@ -44,6 +47,7 @@ private:
 
     void Open(const Level& level, bool cook);
     void Close();
+    void AddLand();
     void StartBuild();
     void RunBuildStep();
     void TerrainTab();
@@ -68,6 +72,8 @@ private:
 
     Build build_ = Build::None;
     Level build_level_;
+    bool adding_ = false;
+    bool added_ = false;
     std::thread worker_;
     std::atomic<bool> worker_done_{false};
     bool worker_ok_ = false;
