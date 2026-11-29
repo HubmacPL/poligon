@@ -70,7 +70,9 @@ struct EditorDocument::Impl {
     std::unique_ptr<Scene> scene;
     Level level;
     std::string path;
-    std::string saved_text;
+    std::string saved_text;   // the level's own text (Text) when it was opened or saved
+    std::string source_text;  // the file's, whose comments are kept
+    std::string file_text;    // what the file held when it was last read or written here
     EditorSelection selection;
     std::vector<Snapshot> undo;
     std::vector<Snapshot> redo;
@@ -253,6 +255,8 @@ void EditorDocument::New() {
     impl.undo.clear();
     impl.redo.clear();
     impl.saved_text = impl.Text();
+    impl.source_text.clear();
+    impl.file_text.clear();
 }
 
 bool EditorDocument::OpenText(const std::string& text, std::string& error) {
@@ -263,6 +267,7 @@ bool EditorDocument::OpenText(const std::string& text, std::string& error) {
     impl.undo.clear();
     impl.redo.clear();
     impl.saved_text = impl.Text();
+    impl.source_text = text;
     return true;
 }
 
@@ -279,12 +284,17 @@ bool EditorDocument::Open(const std::string& path, std::string& error) {
         return false;
     }
     impl_->path = path;
+    impl_->file_text = impl_->source_text;
     return true;
 }
 
-bool EditorDocument::Save(std::string& error) {
+bool EditorDocument::Save(std::string& error, bool overwrite) {
     if (impl_->path.empty()) {
         error = "the level has no file yet (Save As)";
+        return false;
+    }
+    if (!overwrite && IsChangedOnDisk()) {
+        error = impl_->path + " was changed by another program since it was read";
         return false;
     }
     return SaveAs(impl_->path, error);
@@ -292,20 +302,75 @@ bool EditorDocument::Save(std::string& error) {
 
 bool EditorDocument::SaveAs(const std::string& path, std::string& error) {
     Impl& impl = *impl_;
-    const std::string text = impl.Text();
+    const std::string text = GetText();
     std::ofstream file(path, std::ios::binary);
     file << text;
+    file.flush();
     if (!file) {
         error = "cannot write " + path;
         return false;
     }
     impl.path = path;
-    impl.saved_text = text;
+    impl.saved_text = impl.Text();
+    impl.source_text = text;
+    impl.file_text = text;
     return true;
 }
 
 std::string EditorDocument::GetText() const {
-    return impl_->Text();
+    return KeepLevelComments(impl_->source_text, impl_->Text());
+}
+
+bool EditorDocument::IsChangedOnDisk() const {
+    std::string text;
+    return IsChangedOnDisk(text);
+}
+
+bool EditorDocument::IsChangedOnDisk(std::string& text) const {
+    if (impl_->path.empty()) {
+        return false;
+    }
+    std::ifstream file(impl_->path, std::ios::binary);
+    if (!file) {
+        return false;  // gone, or being written just now
+    }
+    std::ostringstream stream;
+    stream << file.rdbuf();
+    text = stream.str();
+    return text != impl_->file_text;
+}
+
+bool EditorDocument::Reload(std::string& error) {
+    Impl& impl = *impl_;
+    std::string text;
+    if (impl.change_depth > 0 || !IsChangedOnDisk(text)) {
+        error = "nothing to read again";
+        return false;
+    }
+    const Snapshot before = impl.Take();
+    const std::string selected = impl.selection.entity ? impl.selection.entity.name().c_str() : "";
+    if (!impl.Load(text, error)) {
+        impl.Restore(before);
+        error = impl.path + ": " + error;
+        return false;
+    }
+    impl.undo.push_back(before);
+    impl.redo.clear();
+    impl.saved_text = impl.Text();
+    impl.source_text = text;
+    impl.file_text = text;
+    if (!selected.empty()) {
+        impl.selection.entity = impl.scene->FindEntity(selected);
+    }
+    return true;
+}
+
+void EditorDocument::KeepOverDisk() {
+    std::string text;
+    if (IsChangedOnDisk(text)) {
+        impl_->file_text = text;
+        impl_->saved_text.clear();  // what is here is not what the file holds
+    }
 }
 
 const std::string& EditorDocument::GetPath() const {

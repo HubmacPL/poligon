@@ -1,6 +1,11 @@
 // The editor's document driven from code, without a window: open, add, change, duplicate,
 // reparent, delete, undo and redo, pick with a ray, things put by hand, save and read back.
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <sstream>
 #include <string>
 
 #include "poligon/editor/editor.h"
@@ -149,6 +154,113 @@ int main() {
         document.Redo();
     }
     Expect(document.GetText() == with_land && document.GetPlantRules().size() == 2, "redone, the land's settings are back");
+
+    // Comments stay through changes and saving; a file another program changes is noticed.
+    {
+        const std::string commented =
+            "poligon-level 1\n"
+            "# The land of the test.\n"
+            "terrain.seed 4\n"
+            "\n"
+            "# Pines on the slopes.\n"
+            "plant trees/pine\n"
+            "# thin\n"
+            "density 0.001\n"
+            "\n"
+            "# Birches by the water.\n"
+            "plant trees/birch\n"
+            "density 0.002\n"
+            "\n"
+            "# Where the hunt begins.\n"
+            "entity hut\n"
+            "    # on the hill\n"
+            "    Transform.position 3 0 0\n"
+            "    entity door\n"
+            "    end\n"
+            "end\n"
+            "# The far one.\n"
+            "entity far\n"
+            "end\n"
+            "# The end.\n";
+        const std::string path = (std::filesystem::temp_directory_path() / "poligon_editor_test.level").string();
+        std::ofstream(path, std::ios::binary) << commented;
+        poligon::EditorDocument file(poligon::SceneServices{}, prefabs, register_marker);
+        Expect(file.Open(path, error) && !file.IsDirty() && !file.IsChangedOnDisk(), "a level with comments opens");
+        const flecs::entity hut = file.GetScene().FindEntity("hut");
+        file.SetMember(hut, "Transform.position", "8 0 0", error);
+        file.SetMember(hut, "Light.range", "9", error);
+        Expect(file.Save(error), "it is changed and saved");
+        const std::string text = file.GetText();
+        for (const char* kept : {"# The land of the test.\nterrain.seed 4\n", "# Pines on the slopes.\nplant trees/pine\n", "# thin\ndensity 0.001\n",
+                                 "\n# Birches by the water.\nplant trees/birch\n", "\n# Where the hunt begins.\nentity hut\n",
+                                 "    # on the hill\n    Transform.position 8 0 0\n", "# The far one.\nentity far\n", "end\n# The end.\n"}) {
+            Expect(text.find(kept) != std::string::npos, kept);
+        }
+        Expect(text.find("# Things put by hand") == std::string::npos && text.find("# Entities") == std::string::npos,
+               "the writer's own comments are not mixed in");
+        poligon::EditorDocument same(poligon::SceneServices{}, prefabs, register_marker);
+        Expect(same.Open(path, error) && same.GetText() == text, "opened again, the text is the same to the byte");
+        // A rule taken away: its comments go to the next line, nothing is lost; undone, they are back.
+        std::vector<poligon::PlantRule> rules = file.GetPlantRules();
+        rules.erase(rules.begin());
+        file.SetPlantRules(rules, error);
+        const std::string without = file.GetText();
+        Expect(without.find("plant trees/pine") == std::string::npos && without.find("# Pines on the slopes.\n# thin\n\n# Birches by the water.\nplant trees/birch\n") != std::string::npos,
+               "comments of a line that is gone go to the next one");
+        file.Undo();
+        Expect(file.GetText() == text, "undone, they stand where they stood");
+
+        // Another program writes the file.
+        std::string other = text;
+        other.replace(other.find("Transform.position 8 0 0"), 24, "Transform.position 1 2 3");
+        other += "# added\nentity added\nend\n";
+        std::ofstream(path, std::ios::binary) << other;
+        Expect(file.IsChangedOnDisk() && !file.IsDirty(), "a change on disk is noticed");
+        Expect(!file.Save(error) && error.find("another program") != std::string::npos, "saving over it is refused");
+        Expect(file.Reload(error) && !file.IsDirty() && !file.IsChangedOnDisk() && file.GetText() == other, "it is read again, the new comment too");
+        Expect(file.GetScene().FindEntity("hut").get<poligon::Transform>().position == glm::dvec3(1.0, 2.0, 3.0) && file.GetScene().FindEntity("added"),
+               "with what the other program wrote");
+        Expect(file.Undo() && file.IsDirty() && !file.GetScene().FindEntity("added"), "undo takes it back");
+        Expect(file.Redo() && !file.IsDirty(), "redo gives it again");
+        // A file that does not read changes nothing.
+        std::ofstream(path, std::ios::binary) << "poligon-level 1\nentity broken\nNothing.member 1\nend\n";
+        Expect(!file.Reload(error) && error.find("line 3") != std::string::npos && file.GetText() == other, "a broken file changes nothing");
+        // Kept over the disk: the next save writes over it.
+        file.KeepOverDisk();
+        Expect(file.IsDirty() && !file.IsChangedOnDisk() && file.Save(error) && !file.IsDirty(), "kept, it is saved over the file");
+        std::ifstream saved_file(path, std::ios::binary);
+        Expect(std::string((std::istreambuf_iterator<char>(saved_file)), std::istreambuf_iterator<char>()) == other, "with what was here");
+        saved_file.close();
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+
+    // A real level written by hand: every one of its comment lines is there once after it is written.
+    {
+        poligon::EditorDocument forest(poligon::SceneServices{}, prefabs);
+        Expect(forest.Open(POLIGON_FOREST_LEVEL, error), "the forest's level opens");
+        std::ifstream source(POLIGON_FOREST_LEVEL);
+        std::istringstream written(forest.GetText());
+        std::multiset<std::string> comments;
+        std::multiset<std::string> kept;
+        for (std::string line; std::getline(source, line);) {
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            if (line.rfind("#", 0) == 0) {
+                comments.insert(line);
+            }
+        }
+        for (std::string line; std::getline(written, line);) {
+            if (line.rfind("#", 0) == 0) {
+                kept.insert(line);
+            }
+        }
+        std::printf("  the forest's level has %zu comment lines\n", comments.size());
+        Expect(comments.size() > 20 && comments == kept, "its comments are all there, none twice");
+        Expect(forest.GetText().find("procedural/reed") > forest.GetText().find("# --- Water and shore plants"),
+               "before the rules they are about");
+    }
 
     // Saved and read back the same, in a document of its own.
     const std::string saved = document.GetText();

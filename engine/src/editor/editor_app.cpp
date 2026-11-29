@@ -1,5 +1,6 @@
 // The editor's windows (Dear ImGui) and handles (ImGuizmo) over an EditorDocument.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -7,6 +8,7 @@
 #include <fstream>
 #include <functional>
 #include <set>
+#include <sstream>
 
 #include <imgui.h>
 // After imgui.h, whose types it uses.
@@ -114,6 +116,36 @@ public:
     EditorLand& GetEditorLand() { return land_; }
     RenderSettings& GetSettings() { return settings_; }
 
+    // "X,Y,Z,TURN,TILT" (commas or spaces), degrees as FreeCamera's; a Y that begins with + is meters
+    // above the ground there. For pictures of any place without a window.
+    bool SetCamera(const std::string& text) {
+        std::string spaced = text;
+        std::replace(spaced.begin(), spaced.end(), ',', ' ');
+        std::istringstream stream(spaced);
+        std::vector<std::string> words;
+        for (std::string word; stream >> word;) {
+            words.push_back(word);
+        }
+        double values[5] = {};
+        if (words.size() != 5) {
+            return false;
+        }
+        for (size_t i = 0; i < 5; ++i) {
+            char* end = nullptr;
+            values[i] = std::strtod(words[i].c_str(), &end);
+            if (*end != '\0' || !std::isfinite(values[i])) {
+                return false;
+            }
+        }
+        camera_.position = glm::dvec3(values[0], values[1], values[2]);
+        if (words[1][0] == '+' && land_.GetLand() != nullptr) {
+            camera_.position.y += land_.GetLand()->GetHeight(values[0], values[2]);
+        }
+        camera_.yaw_degrees = static_cast<float>(values[3]);
+        camera_.pitch_degrees = glm::clamp(static_cast<float>(values[4]), -89.0f, 89.0f);
+        return true;
+    }
+
     // For tests: the first entity (its inspector and handle) and then the first thing put by hand
     // selected, every window's content shown.
     void ShowAll() {
@@ -152,6 +184,7 @@ public:
 
     void Frame() {
         WatchAssetList();
+        WatchLevelFile();
         if (land_.TakeAdded()) {
             GoToStart();
         }
@@ -213,6 +246,70 @@ private:
         std::printf("editor: %s\n", message_.c_str());
         failed_.clear();
         ReadAssetNames();
+    }
+
+    // Twice a second: a level that another program (an agent, a text editor) wrote is read again, or
+    // asked about when there are changes of one's own. Only once the file has been the same for two
+    // looks: it may be in the middle of being written.
+    void WatchLevelFile() {
+        if (!renderer_.IsDebugUiActive() || editing_ || conflict_ || ++level_frames_ % 30 != 0) {
+            return;
+        }
+        std::string text;
+        if (!document_.IsChangedOnDisk(text)) {
+            seen_text_.clear();
+            return;
+        }
+        if (text != seen_text_) {
+            seen_text_ = text;
+            return;
+        }
+        if (text == refused_text_) {
+            return;  // said already that it does not read
+        }
+        if (document_.IsDirty()) {
+            conflict_ = true;
+        } else {
+            ReloadLevel();
+        }
+    }
+
+    void ReloadLevel() {
+        std::string error;
+        if (document_.Reload(error)) {
+            message_ = "read again: the level was changed on disk (Ctrl+Z takes it back)";
+            LoadLookOfLevel();
+            land_.LevelReloaded();
+        } else {
+            message_ = error;
+            refused_text_ = seen_text_;
+        }
+        std::printf("editor: %s\n", message_.c_str());
+        std::fflush(stdout);
+    }
+
+    void ConflictDialog() {
+        if (!conflict_) {
+            return;
+        }
+        ImGui::OpenPopup("Changed on disk");
+        if (ImGui::BeginPopupModal("Changed on disk", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::Text("%s was changed by another program,", document_.GetPath().c_str());
+            ImGui::TextUnformatted("and there are changes here that are not saved.");
+            if (ImGui::Button("Read the file (Ctrl+Z brings yours back)")) {
+                ReloadLevel();
+                conflict_ = false;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Keep mine (saving writes over it)")) {
+                document_.KeepOverDisk();
+                conflict_ = false;
+            }
+            if (!conflict_) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
     }
 
     // Once a second: an asset list that was changed beside is cooked.
@@ -312,6 +409,7 @@ private:
         StatusBar();
         FileDialog();
         UnsavedDialog();
+        ConflictDialog();
         // A drag of a slider or a handle is one step to undo, from its start to its end.
         if (editing_ && !ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing()) {
             document_.EndChange();
@@ -448,6 +546,8 @@ private:
         std::string error;
         if (document_.GetPath().empty()) {
             dialog_ = Dialog::SaveAs;
+        } else if (document_.IsChangedOnDisk()) {
+            conflict_ = true;
         } else if (document_.Save(error)) {
             message_ = "saved " + document_.GetPath();
         } else {
@@ -1062,6 +1162,10 @@ private:
     std::vector<std::string> levels_;
     std::filesystem::file_time_type list_time_ = std::filesystem::file_time_type::min();
     int frames_ = 0;
+    int level_frames_ = 0;
+    bool conflict_ = false;
+    std::string seen_text_;     // the changed file at the last look
+    std::string refused_text_;  // a changed file that does not read
     bool quit_ = false;
     std::function<void()> asked_action_;
     Renderer& renderer_;
@@ -1093,7 +1197,7 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     EditorConfig config = given_config;
     CommandLineOptions options;
     std::string error;
-    const std::vector<CommandLineOption> own = {{"level", true}, {"assets", true}, {"asset-list", true}, {"prefabs", true}, {"land", true}, {"game", true}, {"show-all", false}, {"project", true}};
+    const std::vector<CommandLineOption> own = {{"level", true}, {"assets", true}, {"asset-list", true}, {"prefabs", true}, {"land", true}, {"game", true}, {"show-all", false}, {"project", true}, {"camera", true}};
     if (ParseCommandLine(argc, argv, options, error, own) && options.positional.size() > 1) {
         error = "unexpected argument \"" + options.positional[1] + "\"";
     }
@@ -1101,7 +1205,7 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
         std::fprintf(stderr,
                      "editor: %s\n"
                      "usage: editor [PROJECT.poligon] [--level PATH] [--assets PATH;PATH] [--asset-list PATH] [--prefabs FOLDER] [--land FOLDER]\n"
-                     "              [--game PROGRAM] [--render-settings PATH]\n"
+                     "              [--game PROGRAM] [--render-settings PATH] [--camera X,Y,Z,TURN,TILT]\n"
                      "              [--headless --ticks N] [--dump-frame PATH.png] [--backend d3d12|vulkan] [--resolution WxH]\n",
                      error.c_str());
         return 2;
@@ -1222,6 +1326,10 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
                 }
                 app.GetMessage() = error;  // with a window: an empty level, and the reason in the status line
             }
+        }
+        if (options.extra.count("camera") != 0 && !app.SetCamera(options.extra["camera"])) {
+            std::fprintf(stderr, "editor: --camera takes X,Y,Z,TURN,TILT\n");
+            return 2;
         }
         for (std::int64_t frame = 0; options.ticks == 0 || frame < options.ticks; ++frame) {
             if (!ProcessPlatformEvents()) {  // Escape stays with the editor's windows

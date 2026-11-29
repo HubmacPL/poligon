@@ -31,4 +31,10 @@ bool SaveSceneLevel(const char* path, const Scene& scene, const Level& level);
 // The text SaveSceneLevel writes.
 std::string WriteSceneLevel(const Scene& scene, const Level& level);
 
+// The level `new_text` (from WriteSceneLevel) with the comments and blank lines of `old_text`, the
+// file it was made from: each stays before the line it stood before, found again by what the line is
+// (the setting, the rule, the entity's member), not by where it is. When that line is gone, its
+// comments go to the next line that is still there. Comments WriteSceneLevel itself writes are left out.
+std::string KeepLevelComments(const std::string& old_text, const std::string& new_text);
+
 } // namespace poligon

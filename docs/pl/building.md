@@ -199,7 +199,7 @@ Konfiguracja z toolchainem vcpkg, tak jak w konfiguracjach Poligonu (`CMAKE_TOOL
 
 ## Paczka deweloperska (poligon-dev)
 
-`tools\package_dev.ps1 [-Version 0.1.0]` tworzy `build\release_package\poligon-dev-WERSJA-windows-x64.zip` (116 MB, po rozpakowaniu 520 MB). Z nią gra buduje się bez źródeł Poligonu i bez vcpkg, na samym Visual Studio 2022:
+`tools\package_dev.ps1 [-Version 0.1.0]` tworzy `build\release_package\poligon-dev-WERSJA-windows-x64.zip` (180 MB, po rozpakowaniu 830 MB). Z nią gra buduje się bez źródeł Poligonu i bez vcpkg, na samym Visual Studio 2022:
 
 ```cmake
 find_package(poligon 0.1 CONFIG REQUIRED)

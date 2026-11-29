@@ -18,6 +18,9 @@ editor --level PATH --assets COOKED[;COOKED] --asset-list assets.txt --prefabs F
 - Na obrazie: kliknięcie zaznacza to, co jest pod kursorem (prostopadłościan wokół modelu albo kształtu; encje, które same nic nie rysują, to małe niebieskie sześciany, zaznaczona żółta); uchwyt przesuwa (W), obraca (E) albo skaluje (R) zaznaczenie, w osiach świata albo encji (menu Handle). Rzecz postawiona ręcznie przesuwa się po x i z, obraca wokół y i skaluje równo.
 - Klawisze: I/J/K/L i U/O lot, środkowy przycisk myszy rozglądanie, Shift szybciej (jak wolna kamera, [debug_tools.md](debug_tools.md)); Ctrl+Z cofnij, Ctrl+Y ponów, Ctrl+S zapisz, Ctrl+D powiel, Del usuń.
 - Plik: New project, Open project, Cook assets ([project.md](project.md)), New level, Open level, Save, Save as (ścieżka wpisywana; bez systemowego okna wyboru pliku). To, co zgubiłoby niezapisane zmiany, najpierw pyta, zamknięcie okna też. **Play** zapisuje poziom obok edytowanego jako `NAZWA.play.level` i uruchamia grę podaną w `--game` z `--level` tego pliku (i `--land`).
+- Poziom zmieniony na dysku przez inny program (agenta, edytor tekstu) jest zauważany w ciągu około sekundy: czytany od razu, gdy tu nic nie jest niezapisane (jeden krok, Ctrl+Z cofa), inaczej edytor pyta: wczytać plik czy zostawić to, co jest tutaj. Zapis na zmieniony plik też pyta. Plik, którego nie da się odczytać, niczego nie zmienia, a wiersz stanu mówi dlaczego.
+- Komentarze i puste wiersze pliku zostają przy zapisie: każdy przed wierszem, przed którym stał, odnalezionym po tym, czym ten wiersz jest (`KeepLevelComments`); te od wiersza, którego już nie ma, przechodzą do następnego.
+- `--camera X,Y,Z,OBRÓT,POCHYLENIE` ustawia widok (stopnie jak w wolnej kamerze: obrót 0 patrzy wzdłuż -Z, 90 wzdłuż -X); Y zaczęte od + to metry nad gruntem: `editor hunt.poligon --headless --ticks 2 --camera 512,+2,512,90,-5 --dump-frame view.png`.
 - Edytor nie uruchamia systemów sceny ani gry: podczas edycji nic nie spada ani nie gra; modele skórowane stoją w pozie spoczynkowej, dzieci na kościach w miejscu kości w tej pozie.
 - Gra z własnymi komponentami buduje własny edytor: program, który woła `RunEditor` z `EditorConfig::register_components` (i `level_words` dla wierszy, które czyta sama).
 
@@ -32,7 +35,7 @@ document.Undo();
 document.Save(error);
 ```
 
-- Plik: `New`, `Open`, `OpenText`, `Save`, `SaveAs`, `GetText` (cały plik tak, jak by się zapisał), `IsDirty`.
+- Plik: `New`, `Open`, `OpenText`, `Save`, `SaveAs`, `GetText` (cały plik tak, jak by się zapisał, z zachowanymi komentarzami), `IsDirty`, `IsChangedOnDisk`, `Reload` (zmieniony plik, jako jeden krok), `KeepOverDisk`; `Save` odmawia zapisu na plik zmieniony przez inny program, chyba że każe się nadpisać.
 - Zaznaczenie: `Select`, `SelectObject`, `ClearSelection`, `Pick(ray)` (najbliższa encja albo rzecz postawiona ręcznie, w którą trafia promień).
 - Zmiany, każda jako jeden krok do cofnięcia: `AddEntity`, `AddPrefab`, `DeleteSelection`, `DuplicateSelection` (w tym samym miejscu, pod tym samym rodzicem, z wolną nazwą), `SetMember` (tekst jak w pliku poziomu), `AddComponent`, `RemoveComponent` (nie `Transform`), `Rename` (odmowa, gdy rodzeństwo ma tę nazwę, albo dla spacji, kropki lub dwukropka), `Reparent` (zachowuje miejsce w świecie; odmowa pod samą siebie), `AddObject`, `SetObject`, `SetTransform`, `SetTerrainSetting`, `SetWaterSetting`, `SetWorldSettings`, `SetPlayerStart`, `SetGroundLayers`, `SetPlantRules`. `BeginChange` i `EndChange` robią ze wszystkich zmian między nimi jeden krok: przeciągnięcie suwaka albo uchwytu.
 - `Undo`, `Redo`, `CanUndo`, `CanRedo`. Krok trzyma cały poziom jako tekst (i to, co było zaznaczone): cofnięcie czyta ten tekst z powrotem, więc uchwyty encji wzięte przed cofnięciem albo ponowieniem należą do usuniętych encji (trzeba je znaleźć znów po nazwie albo przez zaznaczenie). Proste i dokładne; kosztuje odczyt poziomu na każde cofnięcie (dobre dla setek encji, wolne dla dziesiątek tysięcy).
@@ -54,4 +57,6 @@ document.Save(error);
 - To, jaki jest rodzaj rośliny (odległości, wiatr, co zatrzymuje gracza), jest w liście assetów, nie w edytorze.
 - Bez podglądu ustawień terenu: Build robi cały ląd (mniejszy `size` jest szybszy). Budowania nie da się przerwać; zamknięcie edytora czeka na jego koniec.
 - Każdy zbudowany zestaw ustawień generatora zostawia swój plik w `FOLDER_cache` (około 360 MB dla 6 x 6 km); nic ich nie usuwa.
-- Komentarze pliku poziomu giną przy zapisie.
+- Komentarz przed encją, której zmieniono nazwę, przechodzi do następnego wiersza (z nazwy to już inna encja), a komentarze przed jednakowymi wierszami (dwie reguły jednego rodzaju) idą według ich kolejności.
+- Poziom jest zapisywany z każdym ustawieniem generatora, także tymi, których plik nie wymieniał.
+- Bez okna plik nie jest obserwowany.

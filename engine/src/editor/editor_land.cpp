@@ -255,6 +255,18 @@ void EditorLand::LevelChanged() {
     Open(level, synchronous_);
 }
 
+void EditorLand::LevelReloaded() {
+    const Level& level = document_.GetLevel();
+    if (build_ != Build::None || level.world.empty() || (land_ && MakeLandKey(level) == land_key_)) {
+        return;  // the same land, or none: Update sees to it
+    }
+    if (folder_.empty() || IsLevelLandCooked(level, folder_)) {
+        Open(level, false);
+    } else {
+        message_ = "land: not built with these settings (Land window, Build)";
+    }
+}
+
 bool EditorLand::TakeAdded() {
     const bool added = added_;
     added_ = false;

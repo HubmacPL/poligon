@@ -25,6 +25,9 @@ public:
     void SetAssetNames(const std::vector<std::string>& models, const std::vector<std::string>& ground_textures);
     // After a level was opened or made: its land as cooked, if it is (without a window: cooked now).
     void LevelChanged();
+    // After the level was read again from its changed file: the land as cooked for it, if it is; else
+    // the one shown stays until Build.
+    void LevelReloaded();
     // Every frame before the picture begins.
     void Update(const glm::dvec3& camera_position, const GraphicsQuality& quality, bool editing);
     void Draw(const Camera& camera);

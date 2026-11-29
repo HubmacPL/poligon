@@ -60,14 +60,24 @@ public:
     void New();
     bool Open(const std::string& path, std::string& error);
     bool OpenText(const std::string& text, std::string& error);
-    // Saves to the file it was opened from or last saved to; false without one.
-    bool Save(std::string& error);
+    // Saves to the file it was opened from or last saved to; false without one, and, unless
+    // `overwrite`, when another program changed the file since (IsChangedOnDisk). The file's comments
+    // and blank lines stay (KeepLevelComments).
+    bool Save(std::string& error, bool overwrite = false);
     bool SaveAs(const std::string& path, std::string& error);
     // The whole level as its file would hold it (the level's lines, then the entity blocks).
     std::string GetText() const;
     const std::string& GetPath() const;
     // Changed since it was opened or saved.
     bool IsDirty() const;
+    // Whether the file holds something else now than when it was opened or saved (an agent or a text
+    // editor wrote it), and its text as it is there.
+    bool IsChangedOnDisk() const;
+    bool IsChangedOnDisk(std::string& text) const;
+    // Reads the changed file, as one step that Undo takes back. When it does not read, nothing changes.
+    bool Reload(std::string& error);
+    // Knows about the change on disk and goes on with what is here: the next Save writes over it.
+    void KeepOverDisk();
 
     Scene& GetScene();
     flecs::world& GetWorld();

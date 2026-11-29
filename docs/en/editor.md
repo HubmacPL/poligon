@@ -18,6 +18,9 @@ editor --level PATH --assets COOKED[;COOKED] --asset-list assets.txt --prefabs F
 - In the picture: a click selects what is under the cursor (the box around a model or a shape; entities that draw nothing are small blue cubes, the selected one yellow); the handle moves (W), turns (E) or scales (R) the selection, in the world or in the entity's own axes (menu Handle). A thing put by hand moves along x and z, turns about y and scales evenly.
 - Keys: I/J/K/L and U/O fly, the middle mouse button looks, Shift faster (as the free camera, [debug_tools.md](debug_tools.md)); Ctrl+Z undo, Ctrl+Y redo, Ctrl+S save, Ctrl+D duplicate, Del delete.
 - File: New project, Open project, Cook assets ([project.md](project.md)), New level, Open level, Save, Save as (a path typed in; no system file dialog). What would lose unsaved changes asks first, closing the window too. **Play** saves the level beside the edited one as `NAME.play.level` and starts the game given by `--game` with `--level` that file (and `--land`).
+- A level changed on disk by another program (an agent, a text editor) is noticed within about a second: read again at once when nothing here is unsaved (one step, Ctrl+Z takes it back), else asked about: read the file, or keep what is here. Saving over a changed file asks too. A file that does not read changes nothing and the status line says why.
+- Comments and blank lines of the file stay when it is saved: each before the line it stood before, found by what the line is (`KeepLevelComments`); those of a line that is gone go to the next one.
+- `--camera X,Y,Z,TURN,TILT` places the view (degrees as the free camera's: turn 0 looks along -Z, 90 along -X); a Y beginning with + is meters above the ground: `editor hunt.poligon --headless --ticks 2 --camera 512,+2,512,90,-5 --dump-frame view.png`.
 - The editor does not run the scene's systems or the game's: nothing falls or plays while editing; skinned models stand in their rest pose, children on joints at the joint's rest place.
 - A game with components of its own builds its own editor: a program that calls `RunEditor` with `EditorConfig::register_components` (and `level_words` for the lines it reads itself).
 
@@ -32,7 +35,7 @@ document.Undo();
 document.Save(error);
 ```
 
-- File: `New`, `Open`, `OpenText`, `Save`, `SaveAs`, `GetText` (the whole file as it would be saved), `IsDirty`.
+- File: `New`, `Open`, `OpenText`, `Save`, `SaveAs`, `GetText` (the whole file as it would be saved, its comments kept), `IsDirty`, `IsChangedOnDisk`, `Reload` (the changed file, as one step), `KeepOverDisk`; `Save` refuses a file another program changed unless told to overwrite.
 - Selection: `Select`, `SelectObject`, `ClearSelection`, `Pick(ray)` (the nearest entity or thing put by hand the ray hits).
 - Changes, each one step to undo: `AddEntity`, `AddPrefab`, `DeleteSelection`, `DuplicateSelection` (in the same place, under the same parent, with a free name), `SetMember` (text as in a level file), `AddComponent`, `RemoveComponent` (not `Transform`), `Rename` (refused when a sibling has the name, or for a space, dot or colon), `Reparent` (keeps the place in the world; refused under itself), `AddObject`, `SetObject`, `SetTransform`, `SetTerrainSetting`, `SetWaterSetting`, `SetWorldSettings`, `SetPlayerStart`, `SetGroundLayers`, `SetPlantRules`. `BeginChange` and `EndChange` make all changes between them one step: a drag of a slider or a handle.
 - `Undo`, `Redo`, `CanUndo`, `CanRedo`. A step keeps the whole level as text (and what was selected): an undo reads that text back, so entity handles taken before an undo or redo belong to deleted entities (find them again by name or through the selection). Simple and exact; it costs a read of the level per undo (fine for hundreds of entities, slow for tens of thousands).
@@ -54,4 +57,6 @@ document.Save(error);
 - What a kind of plant is like (distances, wind, what blocks the player) is in the asset list, not in the editor.
 - No preview of terrain settings: Build makes the whole land (a smaller `size` is quicker). A build cannot be stopped; closing the editor waits for it.
 - Every combination of generator settings built leaves its file in `FOLDER_cache` (about 360 MB for 6 x 6 km); nothing removes them.
-- Comments of a level file are lost when it is saved.
+- A comment before an entity that is renamed goes to the next line (the entity is another one by its name), and comments before equal lines (two rules of one kind) follow their order.
+- A level is written with every setting of the generator, also those the file did not name.
+- Without a window the file is not watched.
