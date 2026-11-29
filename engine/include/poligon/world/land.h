@@ -179,6 +179,9 @@ bool CookLand(const LandFromHeightMap& land, const std::string& name, std::uint6
 bool CookLevelWorld(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder, const char* terrain_cache,
                     bool& cooked, std::string& error);
 
+// Whether CookLevelWorld would find the level's world up to date in `cooked_folder`.
+bool IsLevelWorldCooked(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder);
+
 // Land read from cooked files. The description is read when it is made (IsOpen and
 // GetError say how it went); patches when asked for, from any thread. `world_origin` puts
 // the land into the world. The library must outlive the source.

@@ -4,7 +4,7 @@ Warstwa nad modułami silnika, w której gra mówi, co jest (encja z modelem, ci
 
 Nagłówki: `poligon/scene/scene.h`, `poligon/scene/scene_level.h`, `poligon/scene/application.h`. Biblioteka: `poligon_scene` (obszar `scene`, ponad każdym innym obszarem strony gry). Przykład: `examples/scene/scene`. Testy: `tests/scene/scene_test.cpp` (bez okna), `tests/scene/scene_model_test.cpp` (ugotowany model, klip, kość, dźwięk; oba backendy).
 
-**Stan (2026-11-17): zrobione** jako krok A planu autora „nakładka na API plus edytor” (dalej: edytor, ląd w scenie, pędzle i `poligon new`).
+**Stan (2026-11-17): zrobione** jako krok A planu autora „nakładka na API plus edytor” (od tego czasu: edytor, krok B, i ląd, krok C z 2026-11-29; dalej pędzle i `poligon new`).
 
 ## Nakładka, nie zamiennik
 
@@ -78,10 +78,11 @@ int main(int argc, char** argv) {
 }
 ```
 
-- Wiersz poleceń: standardowe opcje ([game_loop.md](game_loop.md)) plus `--level PATH`, `--assets PATH;PATH` i własne z konfiguracji (`ApplicationConfig::options`, czytane z `GetOptions().extra`). Ścieżki z konfiguracji są względem folderu programu, te z wiersza poleceń względem bieżącego folderu.
+- Wiersz poleceń: standardowe opcje ([game_loop.md](game_loop.md)) plus `--level PATH`, `--assets PATH;PATH`, `--land PATH` i własne z konfiguracji (`ApplicationConfig::options`, czytane z `GetOptions().extra`). Ścieżki z konfiguracji są względem folderu programu, te z wiersza poleceń względem bieżącego folderu.
 - Na końcu wypisuje `ticks=`, `frames=` (bez okna) i `state_hash=` oraz zapisuje `--dump-state`, `--dump-frame`, `--record` i `--hash-log`, jak gra toy.
 - Wygląd: `ApplicationConfig::render_settings`, plik `render_settings` poziomu, `--render-settings`, potem `--quality`. Klawisze w oknie: Escape kończy, Tab chowa okna (ustawienia obrazu, statystyki klatki, świat, okna gry), F wolna kamera.
-- Rzeczy postawione ręcznie w poziomie (wiersze `object`) są rysowane i dostają statyczne ciało ze swoich trójkątów, na wysokości 0, dopóki w scenie nie ma lądu (krok C).
+- Rzeczy postawione ręcznie w poziomie (wiersze `object`) są rysowane i dostają statyczne ciało ze swoich trójkątów, na lądzie (na najniższym miejscu pod środkiem i rogami podstawy, żeby żaden róg nie wisiał w powietrzu) albo na wysokości 0 bez niego.
+- Poziom, który podaje świat, ma swój ląd ([assets.md](assets.md), Ląd poziomu): `GetLand`. Jest wypiekany do `ApplicationConfig::land_folder` (`--land PATH`), gdy jest nieaktualny, rysowany wokół kamery, z ciałami wokół każdego ruchomego ciała i postaci sceny przed każdym tickiem (tylko według stanu gry). Bez encji kamery widok zaczyna się w miejscu startu poziomu. `Environment::wind_time` to czas gry.
 - Wszystko jest pod ręką: `GetRenderer`, `GetPhysics`, `GetAudio`, `GetAssets`, `GetInput`, `GetWorld`, `GetScene`, `GetLevel`.
 
 ## Zmierzone i sprawdzone
@@ -89,6 +90,7 @@ int main(int argc, char** argv) {
 - `scene_test`: skrzynia z prefabu spada 3 m na statyczny prostopadłościan gruntu i leży na 0,48 m (promień wypukłości Jolta); postać idzie 1 m/s przez 2 s (z 5 m na 6,98 m) po ziemi; światło pod postacią idzie za nią z dokładnością 1e-9 m; zapisany poziom ma skrzynię jako jej prefab plus jeden wiersz, sam `Collider`, tylko zmieniony zasięg światła; odczytany i zapisany znów daje ten sam tekst; dwie sceny z niego są identyczne po 90 tickach; liczba double po odczycie jest ta sama co do bitu; błędy podają wiersz (nieznany komponent, wartość wyliczenia, blok bez end, brak prefabu); usunięcie encji usuwa jej ciało.
 - `scene_model_test` (oba backendy): klip ugotowanego ramienia nazwany w poziomie gra; atrapa karabinu na `grip` jest w połowie w (9,753; 1,460; 0), tam gdzie klip stawia kość (z dokładnością 2e-3 m), i zachowuje swoją skalę; klip, kość i model zapisują się z powrotem po nazwie; zapętlony dźwięk 5 m przed kamerą słychać po obu stronach tak samo; narysowane raz.
 - `example_scene`: poziom z `examples/scene/scene` z wieżą z dwóch skrzyń, trzecią zrzuconą w ticku 30 (leży na 2,49 m), znakiem obracanym przez własny komponent gry `Spinner`, lampą i kamerą.
+- `example_scene_land`: ląd 512 m z jeziorem wypieczony przy pierwszym uruchomieniu; skrzynia spuszczona z poziomu leży 0,51 m nad gruntem pod nią, postać zrobiona w miejscu startu stoi na gruncie (0,02 m); dwa uruchomienia dają ten sam skrót stanu.
 
 ## Uproszczenia (nazwane)
 

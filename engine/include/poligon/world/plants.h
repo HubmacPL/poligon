@@ -77,6 +77,27 @@ struct PlantSettings {
     float trunk_radius = 0.3f;
 };
 
+// Plant settings as text: the asset list's "plant_..." lines, cooked into NAME.pplant.
+//
+//     poligon-plant 1
+//     plant_split 1                     # split_variants
+//     plant_keep_origin 1
+//     plant_distances 28 70 150 1700    # level_distances
+//     plant_distance_without_impostor 450
+//     plant_shadow_distance 110
+//     plant_shadow_bias 1               # shadow_level_bias
+//     plant_wind 1.3 1                  # wind_bend, wind_flutter
+//     plant_normal_up 0.5
+//     plant_casts_ambient_occlusion 0
+//     plant_occlusion_direct 1
+//     plant_collider trunk              # none, trunk, block
+//     plant_trunk_radius 0.4
+//     plant_parameter sway 1 0.5        # a material shader's parameter (shader_parameters)
+bool ParsePlantSettings(const std::string& text, PlantSettings& settings, std::string& error);
+// The settings cooked with a model; the defaults when the list gave none (true). False when the
+// file is broken.
+bool LoadPlantSettings(const AssetLibrary& library, const std::string& model, PlantSettings& settings, std::string& error);
+
 struct PlantVariant {
     VegetationSpecies species;
     // Its number in the Vegetation it was added to.

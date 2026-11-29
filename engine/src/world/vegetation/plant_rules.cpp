@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <sstream>
 
@@ -157,6 +158,55 @@ bool ParsePlantRules(const std::vector<std::pair<int, std::string>>& lines, std:
     }
     rules = std::move(parsed);
     return true;
+}
+
+std::vector<std::string> WritePlantRules(const std::vector<PlantRule>& rules) {
+    std::vector<std::string> lines;
+    char text[160];
+    const auto number = [&](const char* word, float value) {
+        std::snprintf(text, sizeof(text), "%s %.9g", word, static_cast<double>(value));
+        lines.push_back(text);
+    };
+    const PlantRule plain;
+    for (size_t i = 0; i < rules.size(); ++i) {
+        const PlantRule& rule = rules[i];
+        lines.push_back((rule.is_cover ? "cover " : "plant ") + rule.kind);
+        if (!rule.group.empty()) {
+            lines.push_back("group " + rule.group);
+        }
+        number("density", rule.density);
+        if (rule.spacing != plain.spacing) {
+            number("spacing", rule.spacing);
+        }
+        std::snprintf(text, sizeof(text), "scale %.9g %.9g", static_cast<double>(rule.scale_min), static_cast<double>(rule.scale_max));
+        lines.push_back(text);
+        for (const std::string& line : WriteMapConditions(rule.conditions)) {
+            lines.push_back(line);
+        }
+        if (rule.patch_size > 0.0f) {
+            std::snprintf(text, sizeof(text), "patch %.9g %.9g", static_cast<double>(rule.patch_size), static_cast<double>(rule.patch_cover));
+            lines.push_back(text);
+        }
+        if (rule.area != plain.area) {
+            number("area", rule.area);
+        }
+        if (rule.sink != plain.sink) {
+            number("sink", rule.sink);
+        }
+        if (rule.align_to_ground) {
+            lines.push_back("align 1");
+        }
+        if (rule.on_water) {
+            lines.push_back("on_water 1");
+        }
+        if (rule.seed != static_cast<int>(i) * 7 + 1) {
+            lines.push_back("seed " + std::to_string(rule.seed));
+        }
+        if (rule.every_nth != plain.every_nth) {
+            lines.push_back("every_nth " + std::to_string(rule.every_nth));
+        }
+    }
+    return lines;
 }
 
 std::vector<std::pair<int, PlantPlacement>> PlacePlantGroup(const TerrainMaps& maps, const std::vector<const PlantRule*>& rules,

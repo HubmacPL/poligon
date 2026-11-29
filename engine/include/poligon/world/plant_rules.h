@@ -65,6 +65,10 @@ const std::vector<std::string>& GetPlantRuleWords();
 // Reads the rules from the lines a level kept for other readers (Level::other_lines).
 bool ParsePlantRules(const std::vector<std::pair<int, std::string>>& lines, std::vector<PlantRule>& rules, std::string& error);
 
+// The lines of rules as ParsePlantRules reads them, only what differs from the defaults (and
+// each rule's seed when its place in the list would give it another one).
+std::vector<std::string> WritePlantRules(const std::vector<PlantRule>& rules);
+
 // One place a plant goes.
 struct PlantPlacement {
     glm::vec2 position{0.0f};  // meters on the map

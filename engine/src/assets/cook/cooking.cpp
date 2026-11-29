@@ -2,6 +2,7 @@
 // (poligon/assets/cooking.h).
 #include "poligon/assets/cooking.h"
 
+#include <cmath>
 #include <cstring>
 
 #include "poligon/animation/animation_build.h"
@@ -754,6 +755,75 @@ const AssetEntry* AssetList::Find(const std::string& name) const {
     return nullptr;
 }
 
+namespace {
+
+// What a "plant_..." line may hold; empty when it is right. The values' meaning is the world's
+// (ParsePlantSettings, poligon/world/plants.h); here only words and numbers are checked, so that
+// a mistake is found when cooking.
+std::string CheckPlantLine(const std::string& key, const std::vector<std::string>& values) {
+    const auto is_number = [](const std::string& text) {
+        char* end = nullptr;
+        const float value = std::strtof(text.c_str(), &end);
+        return !text.empty() && *end == '\0' && std::isfinite(value);
+    };
+    if (key == "plant_collider") {
+        return values.size() == 1 && (values[0] == "none" || values[0] == "trunk" || values[0] == "block")
+                   ? ""
+                   : "\"plant_collider\" takes none, trunk or block";
+    }
+    if (key == "plant_split" || key == "plant_keep_origin" || key == "plant_casts_ambient_occlusion") {
+        return values.size() == 1 && (values[0] == "0" || values[0] == "1") ? "" : "\"" + key + "\" takes 0 or 1";
+    }
+    size_t first_number = 0;
+    size_t least = 1;
+    size_t most = 1;
+    if (key == "plant_distances") {
+        most = 8;
+    } else if (key == "plant_wind") {
+        least = most = 2;
+    } else if (key == "plant_parameter") {
+        first_number = 1;
+        least = 2;
+        most = 17;
+    } else if (key != "plant_distance_without_impostor" && key != "plant_shadow_distance" && key != "plant_shadow_bias" &&
+               key != "plant_normal_up" && key != "plant_occlusion_direct" && key != "plant_trunk_radius") {
+        return "unknown setting \"" + key + "\" of a plant";
+    }
+    bool good = values.size() >= least && values.size() <= most;
+    for (size_t i = first_number; good && i < values.size(); ++i) {
+        good = is_number(values[i]);
+        if (good && key == "plant_distances") {
+            good = std::strtof(values[i].c_str(), nullptr) > (i > 0 ? std::strtof(values[i - 1].c_str(), nullptr) : 0.0f);
+        }
+    }
+    return good ? "" : "\"" + key + "\" has a wrong number of values, or one that is not a number (distances must grow)";
+}
+
+// NAME.pplant beside the model file: written when it changed, removed when the list has no
+// plant lines for the model any more. It is made on every cook, whatever its model's age.
+bool WritePlantFile(const AssetEntry& entry, const char* cooked_folder) {
+    const fs::path path = fs::path(cooked_folder) / (entry.name + ".pplant");
+    std::error_code ec;
+    if (entry.plant_lines.empty()) {
+        fs::remove(path, ec);
+        return true;
+    }
+    std::string text = "poligon-plant 1\n";
+    for (const std::string& line : entry.plant_lines) {
+        text += line + "\n";
+    }
+    std::string existing;
+    if (fs::exists(path, ec) && ReadFileText(path, existing) && existing == text) {
+        return true;
+    }
+    fs::create_directories(path.parent_path(), ec);
+    std::ofstream file(path, std::ios::binary);
+    file << text;
+    return static_cast<bool>(file);
+}
+
+} // namespace
+
 bool ParseAssetList(const std::string& text, AssetList& list, std::string& error) {
     AssetList parsed;
     std::istringstream stream(text);
@@ -814,6 +884,29 @@ bool ParseAssetList(const std::string& text, AssetList& list, std::string& error
                 return fail("\"root_motion\" needs the name of the joint that moves with the character");
             }
             parsed.entries.back().root_motion_joint = name;
+            continue;
+        }
+        // How a model is used as a plant: kept as written for NAME.pplant.
+        if (key.rfind("plant_", 0) == 0) {
+            if (parsed.entries.empty() || parsed.entries.back().kind != AssetKind::Model) {
+                return fail("\"" + key + "\" is a setting of a model");
+            }
+            std::vector<std::string> values;
+            if (!value.empty()) {
+                values.push_back(value);
+            }
+            while (words >> extra) {
+                values.push_back(extra);
+            }
+            const std::string problem = CheckPlantLine(key, values);
+            if (!problem.empty()) {
+                return fail(problem);
+            }
+            std::string plant_line = key;
+            for (const std::string& word : values) {
+                plant_line += " " + word;
+            }
+            parsed.entries.back().plant_lines.push_back(plant_line);
             continue;
         }
         // A model's material block (see MaterialSettings).
@@ -1061,6 +1154,9 @@ CookReport CookAssets(const AssetList& list, const char* list_path, const char* 
     };
     for (const AssetEntry& entry : list.entries) {
         const fs::path output = fs::path(cooked_folder) / CookedFileName(entry);
+        if (entry.kind == AssetKind::Model && !WritePlantFile(entry, cooked_folder)) {
+            report.errors.push_back(entry.name + ": cannot write its .pplant file");
+        }
         // Up to date when the cooked file is newer than the list and every source, and a
         // model's textures are all there.
         bool fresh = same_cooker && fs::exists(output, ec);

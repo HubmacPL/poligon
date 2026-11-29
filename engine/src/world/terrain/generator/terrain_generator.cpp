@@ -249,6 +249,27 @@ TerrainRange* FindMapCondition(MapConditions& c, const std::string& word) {
                                       : nullptr;
 }
 
+const std::vector<std::string>& GetMapConditionWords() {
+    static const std::vector<std::string> words = {"slope", "height",         "moisture",   "sediment", "rock",
+                                                   "flow",  "water_distance", "water_depth"};
+    return words;
+}
+
+std::vector<std::string> WriteMapConditions(const MapConditions& conditions) {
+    std::vector<std::string> lines;
+    MapConditions copy = conditions;
+    for (const std::string& word : GetMapConditionWords()) {
+        const TerrainRange& range = *FindMapCondition(copy, word);
+        if (IsSet(range)) {
+            char text[160];
+            std::snprintf(text, sizeof(text), "%s %.9g %.9g %.9g", word.c_str(), static_cast<double>(range.low),
+                          static_cast<double>(range.high), static_cast<double>(range.fade));
+            lines.push_back(text);
+        }
+    }
+    return lines;
+}
+
 bool ReadTerrainRange(const std::vector<std::string>& values, TerrainRange& range) {
     if (values.size() != 3) {
         return false;

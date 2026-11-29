@@ -4,7 +4,7 @@ A layer over the engine's modules in which a game says what there is (an entity 
 
 Headers: `poligon/scene/scene.h`, `poligon/scene/scene_level.h`, `poligon/scene/application.h`. Library: `poligon_scene` (area `scene`, above every other area of the game side). Example: `examples/scene/scene`. Tests: `tests/scene/scene_test.cpp` (without a window), `tests/scene/scene_model_test.cpp` (cooked model, clip, joint, sound; both backends).
 
-**State (2026-11-17): built** as step A of the author's plan "a layer over the API plus an editor" (the editor, the land in the scene, brushes and `poligon new` follow).
+**State (2026-11-17): built** as step A of the author's plan "a layer over the API plus an editor" (since then: the editor, step B, and the land, step C of 2026-11-29; brushes and `poligon new` follow).
 
 ## A layer, not a replacement
 
@@ -78,10 +78,11 @@ int main(int argc, char** argv) {
 }
 ```
 
-- Command line: the standard options ([game_loop.md](game_loop.md)) plus `--level PATH`, `--assets PATH;PATH` and the config's own (`ApplicationConfig::options`, read from `GetOptions().extra`). Paths of the config are relative to the program's folder, those on the command line to the current folder.
+- Command line: the standard options ([game_loop.md](game_loop.md)) plus `--level PATH`, `--assets PATH;PATH`, `--land PATH` and the config's own (`ApplicationConfig::options`, read from `GetOptions().extra`). Paths of the config are relative to the program's folder, those on the command line to the current folder.
 - At the end it prints `ticks=`, `frames=` (headless) and `state_hash=`, and writes `--dump-state`, `--dump-frame`, `--record` and `--hash-log`, as the toy game does.
 - The look: `ApplicationConfig::render_settings`, the level's `render_settings` file, `--render-settings`, then `--quality`. Keys with a window: Escape quits, Tab hides the windows (render settings, frame stats, world, the game's), F the free camera.
-- The level's things put by hand (`object` lines) are drawn and get a static body of their triangles, at height 0 while there is no land in the scene (step C).
+- The level's things put by hand (`object` lines) are drawn and get a static body of their triangles, on the land (the lowest ground under the footprint's middle and corners, so that no corner hangs in the air) or at height 0 without one.
+- A level that names a world has its land ([assets.md](assets.md), The level's land): `GetLand`. It is cooked into `ApplicationConfig::land_folder` (`--land PATH`) when out of date, drawn around the camera, with bodies around every dynamic body and character of the scene before each tick (by the game's state alone). Without a camera entity the view starts at the level's start. `Environment::wind_time` is game time.
 - Everything is reachable: `GetRenderer`, `GetPhysics`, `GetAudio`, `GetAssets`, `GetInput`, `GetWorld`, `GetScene`, `GetLevel`.
 
 ## Measured and checked
@@ -89,6 +90,7 @@ int main(int argc, char** argv) {
 - `scene_test`: a crate from a prefab falls 3 m onto a static ground box and rests at 0.48 m (Jolt's convex radius); a character walks 1 m/s for 2 s (5 m to 6.98 m) on the ground; a light under the character follows it to 1e-9 m; the level written back has the crate as its prefab plus one line, `Collider` alone, the light's changed range only; read back and written again the text is the same; two scenes from it are identical after 90 ticks; a double read back is the same to the bit; errors name the line (unknown component, enum value, block without end, missing prefab); destroying an entity removes its body.
 - `scene_model_test` (both backends): the cooked arm's clip named in the level plays; the rifle stand-in on `grip` is at (9.753, 1.460, 0) half way, where the clip puts the joint (to 2e-3 m), keeping its own scale; clip, joint and model are written back by name; the looping sound 5 m in front of the camera is heard equally on both sides; drawn once.
 - `example_scene`: the level of `examples/scene/scene` with a tower of two crates, a third dropped at tick 30 (rests at 2.49 m), a sign turned by the game's own `Spinner` component, a lamp and a camera.
+- `example_scene_land`: a 512 m land with a lake cooked on the first run; a crate dropped from the level rests 0.51 m above the ground under it, a walker made at the start stands on the ground (0.02 m); two runs give the same state hash.
 
 ## Simplifications (named)
 

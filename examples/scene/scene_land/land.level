@@ -1,0 +1,48 @@
+poligon-level 1
+
+# The example's level (examples/scene/scene_land/main.cpp): a small land with a lake, plants made
+# by the engine (so no assets are needed), and entities on it. World coordinates are the map's.
+terrain.seed 1
+terrain.size 512
+terrain.erosion_steps 40
+terrain.initial_hill_size 300
+terrain.initial_relief 20
+terrain.relief 30
+terrain.basin_count 1
+terrain.basin_radius 110
+terrain.basin_sinking 0.8
+terrain.thermal_iterations 6
+terrain.droplets_per_square_meter 0.05
+terrain.min_lake_area 100
+terrain.min_lake_depth 0.2
+
+world scene_land
+world.patch_size 128
+world.background_spacing 16
+
+water.wave_strength 0.15
+
+player_start 285 350 212
+
+plant procedural/reed
+spacing 1.6
+density 0.32
+water_depth 0 0.5 0.15
+water_distance 0 2.5 1.5
+
+cover procedural/short_grass
+density 6
+scale 0.8 1.3
+water_depth 0 0 0.01
+align 1
+
+cover procedural/flowers
+density 0.2
+water_depth 0 0 0.01
+
+entity crate
+    Transform.position 256 80 256
+    ShapeRenderer.color 0.6 0.4 0.2 1
+    RigidBody.kind Dynamic
+    Collider
+end

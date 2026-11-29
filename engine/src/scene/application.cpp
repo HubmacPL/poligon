@@ -1,5 +1,6 @@
 #include "poligon/scene/application.h"
 
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <optional>
@@ -16,6 +17,7 @@
 #include "poligon/render/graphics_quality.h"
 #include "poligon/render/renderer.h"
 #include "poligon/scene/scene_level.h"
+#include "poligon/world/level_land.h"
 
 namespace poligon {
 
@@ -45,6 +47,10 @@ struct Application::Context {
         std::uint32_t body = 0;
     };
     std::vector<PlacedObject> objects;
+    std::string land_folder;
+    std::unique_ptr<LevelLand> land;
+    // Seconds of game time, for the wind.
+    double time_seconds = 0.0;
     FreeCamera free_camera;
     bool free_camera_on = false;
     bool show_windows = true;
@@ -69,6 +75,39 @@ void RemovePlacedObjects(Application::Context& context) {
     context.objects.clear();
 }
 
+// The ground under a thing put by hand: the lowest place under its footprint's middle and
+// corners, so that none of them hangs in the air; 0 without a land.
+double FindObjectHeight(const Application::Context& context, const LevelObject& object, const LoadedModel* model) {
+    if (!context.land) {
+        return 0.0;
+    }
+    return FindFootprintHeight(*context.land, object, model != nullptr ? model->model.bounds_min : glm::vec3(0.0f),
+                               model != nullptr ? model->model.bounds_max : glm::vec3(0.0f));
+}
+
+// The level's land, when it names one.
+bool OpenLand(Application::Context& context, std::string& error) {
+    if (context.level.world.empty()) {
+        return true;
+    }
+    LevelLandServices services;
+    services.renderer = &*context.renderer;
+    services.assets = &context.assets;
+    services.physics = context.physics ? &*context.physics : nullptr;
+    LevelLandSettings settings;
+    settings.folder = context.land_folder;
+    settings.synchronous = context.options.headless;
+    context.land = std::make_unique<LevelLand>();
+    if (!context.land->Open(services, context.level, settings, error)) {
+        context.land.reset();
+        return false;
+    }
+    for (const std::string& warning : context.land->GetWarnings()) {
+        std::fprintf(stderr, "%s: %s\n", context.config.name.c_str(), warning.c_str());
+    }
+    return true;
+}
+
 // Loads the level's objects (models by name) and gives each a static body of its triangles.
 void PlaceObjects(Application::Context& context) {
     RemovePlacedObjects(context);
@@ -87,7 +126,7 @@ void PlaceObjects(Application::Context& context) {
     for (const LevelObject& object : context.level.objects) {
         Application::Context::PlacedObject placed;
         placed.model = context.assets.FindModel(object.asset);
-        placed.transform = Transform(glm::dvec3(object.position.x, 0.0, object.position.y),
+        placed.transform = Transform(glm::dvec3(object.position.x, FindObjectHeight(context, object, placed.model), object.position.y),
                                      glm::angleAxis(glm::radians(object.turn_degrees), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(object.scale));
         if (placed.model != nullptr && context.physics) {
             std::vector<glm::vec3> points;
@@ -127,8 +166,12 @@ bool LoadLevelInto(Application::Context& context, const std::string& path, std::
     for (flecs::entity entity : old) {
         entity.destruct();
     }
+    RemovePlacedObjects(context);
+    context.land.reset();
     context.level = Level();
-    if (!LoadSceneLevel(path.c_str(), *context.scene, context.level, error, context.config.level_words)) {
+    std::vector<std::string> words = context.config.level_words;
+    words.insert(words.end(), GetLevelLandWords().begin(), GetLevelLandWords().end());
+    if (!LoadSceneLevel(path.c_str(), *context.scene, context.level, error, words)) {
         return false;
     }
     context.level_path = path;
@@ -148,6 +191,10 @@ bool LoadLevelInto(Application::Context& context, const std::string& path, std::
             context.settings_path = settings_path;
         }
     }
+    if (!OpenLand(context, error)) {
+        error = path + ": " + error;
+        return false;
+    }
     PlaceObjects(context);
     return true;
 }
@@ -166,6 +213,8 @@ public:
 
     void FixedUpdate(GameLoop& /*loop*/, const TickInfo& tick) override {
         application_.OnTick(tick);
+        context_.time_seconds += tick.delta_seconds;
+        RequireLand();
         context_.world->progress(static_cast<float>(tick.delta_seconds));
         context_.hash_log.AfterTick(*context_.world, tick.tick_index + 1);
     }
@@ -173,7 +222,13 @@ public:
     void Render(GameLoop& /*loop*/, const FrameInfo& frame) override {
         Renderer& renderer = *context_.renderer;
         Camera camera;
-        context_.scene->GetCamera(camera);
+        if (!context_.scene->GetCamera(camera) && context_.land) {
+            const LevelStart start = context_.land->GetStart();
+            const double turn = glm::radians(static_cast<double>(start.turn_degrees));
+            camera.position = start.position + glm::dvec3(0.0, static_cast<double>(kLandViewpointEyeHeight), 0.0);
+            camera.target = camera.position + glm::dvec3(-std::sin(turn), 0.0, -std::cos(turn));
+            camera.far_plane = 12000.0f;
+        }
         application_.OnCamera(camera);
         if (renderer.IsDebugUiActive()) {
             if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
@@ -196,8 +251,16 @@ public:
         PostSettings post = context_.settings.post;
         ApplyGraphicsQuality(context_.settings.quality, environment, post);
         environment.frame_seconds = static_cast<float>(frame.delta_seconds);
+        // Game time, so that a replay moves the plants and the water as the recording did.
+        environment.wind_time = static_cast<float>(context_.time_seconds);
+        if (context_.land) {
+            context_.land->Update(camera.position, context_.settings.quality);
+        }
         renderer.SetPostSettings(post);
         renderer.BeginFrame(camera, context_.settings.sun, environment);
+        if (context_.land) {
+            context_.land->Draw(camera);
+        }
         context_.scene->Draw(renderer);
         for (const Application::Context::PlacedObject& object : context_.objects) {
             if (object.model != nullptr) {
@@ -215,6 +278,28 @@ public:
     }
 
 private:
+    // The land's bodies around everything that moves by physics, before the tick: by the game's
+    // state alone, never by what has been loaded for drawing.
+    void RequireLand() {
+        if (!context_.land || !context_.physics) {
+            return;
+        }
+        std::vector<glm::dvec3> moving;
+        // A child's place is its WorldTransform (of the last tick); a root's own Transform is right
+        // even before its first tick.
+        const auto add = [&moving](flecs::entity entity, const Transform& place) {
+            const WorldTransform* world = entity.parent() ? entity.try_get<WorldTransform>() : nullptr;
+            moving.push_back(world != nullptr ? world->position : place.position);
+        };
+        context_.world->each([&add](flecs::entity entity, const RigidBody& body, const Transform& place) {
+            if (body.kind == RigidBodyKind::Dynamic) {
+                add(entity, place);
+            }
+        });
+        context_.world->each([&add](flecs::entity entity, const CharacterController&, const Transform& place) { add(entity, place); });
+        context_.land->RequirePatches(moving);
+    }
+
     Application& application_;
     Application::Context& context_;
 };
@@ -260,6 +345,9 @@ Level& Application::GetLevel() {
 const std::string& Application::GetLevelPath() const {
     return context_->level_path;
 }
+LevelLand* Application::GetLand() {
+    return context_->land.get();
+}
 const std::string& Application::GetProgramFolder() const {
     return context_->program_folder;
 }
@@ -287,6 +375,7 @@ int RunApplication(Application& application, const ApplicationConfig& config, in
     std::vector<CommandLineOption> options = config.options;
     options.push_back({"level", true});
     options.push_back({"assets", true});
+    options.push_back({"land", true});
     std::string error;
     if (ParseCommandLine(argc, argv, context.options, error, options) && !context.options.positional.empty()) {
         error = "unexpected argument \"" + context.options.positional[0] + "\"";
@@ -294,7 +383,7 @@ int RunApplication(Application& application, const ApplicationConfig& config, in
     if (!error.empty()) {
         std::fprintf(stderr,
                      "%s: %s\n"
-                     "usage: %s [--headless --ticks N] [--level PATH] [--assets PATH;PATH] [--backend d3d12|vulkan]\n"
+                     "usage: %s [--headless --ticks N] [--level PATH] [--assets PATH;PATH] [--land PATH] [--backend d3d12|vulkan]\n"
                      "       [--gpu-validation] [--record PATH] [--replay PATH] [--dump-frame PATH.png] [--dump-state PATH.json]\n"
                      "       [--hash-log PATH] [--hash-interval N] [--render-settings PATH] [--quality low|medium|high|ultra]\n"
                      "       [--resolution WxH]\n",
@@ -394,6 +483,11 @@ int RunApplication(Application& application, const ApplicationConfig& config, in
         return 2;
     }
 
+    context.land_folder = Resolve(context.program_folder, config.land_folder);
+    const auto land_option = given.extra.find("land");
+    if (land_option != given.extra.end()) {
+        context.land_folder = std::filesystem::absolute(land_option->second, path_error).string();
+    }
     context.world.emplace();
     RegisterEngineTypes(*context.world);
     SceneServices services;
@@ -469,6 +563,7 @@ int RunApplication(Application& application, const ApplicationConfig& config, in
         }
     }
     RemovePlacedObjects(context);
+    context.land.reset();
     context.scene.reset();
     context.world.reset();
     application.context_ = nullptr;

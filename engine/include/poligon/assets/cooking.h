@@ -35,6 +35,12 @@ namespace poligon {
 //     impostor_size 128
 //     impostor_keep_origin 1
 //
+//     # How the model is used as a plant (PlantSettings, poligon/world/plants.h), read by the
+//     # level's land (poligon/world/level_land.h); kept in NAME.pplant beside the model.
+//     plant_distances 28 70 150 1700
+//     plant_collider trunk
+//     plant_trunk_radius 0.4
+//
 //     # A material shader built by poligon_shader_tool (docs/en/shaders.md).
 //     shader leaves
 //     source C:/game/build/bin/shaders/leaves.pshader
@@ -138,6 +144,10 @@ struct AssetEntry {
     // Materials the file marks as "blend" that are cooked as cut-outs at 0.5 instead (leaves:
     // blending thousands of leaf cards one by one would be enormously dear), by name; "*" = all.
     std::vector<std::string> blend_as_cutout;
+    // "plant_..." lines as written (docs/en/assets.md, Plants from models): how the model is
+    // used as a plant. CookAssets writes them to NAME.pplant beside the model file, which does
+    // not depend on them.
+    std::vector<std::string> plant_lines;
     // Material shaders for the model's materials (see MaterialSettings).
     std::vector<MaterialSettings> materials;
     // The line in the list file where the asset starts, for error messages.

@@ -154,6 +154,22 @@ shows the models that `assets.txt` next to it names.
 
 This moved the variant grouping, the search for simpler levels and impostors by folder, and the choice of collider out of `forest_scene`; the planting loop became the plant rules (`poligon/world/plant_rules.h`).
 
+What a model is like as a plant can stand with it in the asset list, for the level's land (below) to read by name (`LoadPlantSettings`); the cooker checks the lines and writes them into `NAME.pplant` beside the model, which is not cooked again for them when the list is otherwise unchanged (the cook version and the `.pmodel` format did not change):
+
+```
+model trees/pine
+source generated/pine/pine.gltf
+plant_keep_origin 1               # keep_origin; plant_split 1 = split_variants
+plant_distances 28 70 150 1700    # level_distances, each further than the one before
+plant_distance_without_impostor 450
+plant_shadow_distance 110
+plant_shadow_bias 1
+plant_wind 1 1                    # bend, flutter
+plant_collider trunk              # none, trunk, block
+plant_trunk_radius 0.4
+# also: plant_normal_up, plant_casts_ambient_occlusion, plant_occlusion_direct, plant_parameter NAME VALUES
+```
+
 ## The level file
 
 ```
@@ -167,6 +183,7 @@ object rocks/boulder 3538 5112 40 2.2    # asset, map x, z, turn, scale
 world worlds/forest          # optional: the land is streamed from this cooked world
 world.patch_size 512
 world.background_spacing 64
+water.wave_strength 0.15    # optional: the lakes' look, WaterMaterial by name
 
 ground ground/forest_floor   # a ground layer: its textures NAME_color and NAME_normal
 tile 3                       # meters after which they repeat
@@ -180,3 +197,27 @@ patch 45 0.45
 - `SetTerrainGeneratorSetting` / `GetTerrainGeneratorSettings` read and write generator settings by name; `terrain_tool generate` uses the same names.
 - Ground layers (`ParseGroundLayers`, `poligon/world/terrain.h`) are blocks like plant rules, at most eight, numbered in the order of the file; the two readers pass over each other's blocks. They choose where each ground texture covers the land (`TerrainLayerRule`); a streamed world bakes their weights into its patches.
 - `forest_scene` reads `tools/forest_scene/forest.level`: the default land, the start above the lake, three boulders put by hand, 7 ground layers, 18 plant rules, and the streamed world it is cooked into (`worlds/forest`).
+
+## The level's land
+
+`LevelLand` (`poligon/world/level_land.h`) puts together everything a level's lines say about its land and streams it: terrain with ground layers, lakes, plants, ground cover, what hills and crowns hide of the sky, bodies. It needs neither the scene nor flecs; `Application` ([scene.md](scene.md)) and the editor ([editor.md](editor.md)) use it. Example: `examples/scene/scene_land`. Test: `tests/world/level_land_test.cpp`.
+
+```cpp
+poligon::LevelLand land;
+poligon::LevelLandSettings settings;
+settings.folder = "data/land";             // cooked there when missing or out of date
+land.Open({&renderer, &assets, &physics}, level, settings, error);
+land.RequirePatches(positions);            // before every tick: bodies, by positions only
+land.Update(camera.position, quality);     // every frame before BeginFrame
+land.Draw(camera);                         // between BeginFrame and EndFrame
+```
+
+- A level has land when it names a world (`world NAME`). World coordinates are the map's: x and z in meters on the map, y the map's height.
+- `LevelLandSettings::folder`: the cooked world; the generated land is kept beside it in `FOLDER_cache`. Empty: the world is read from the assets as it is (a released game). `CookLevelLand`, `GenerateLevelTerrain` (the slow part) and `IsLevelLandCooked` do it apart; both run on any thread.
+- `CheckLevelLand` says what is wrong with settings no land can be made of (sizes and spacings that do not fit); `GenerateTerrain` and the patches themselves end the program for those, so everything here checks first.
+- Kinds of plants: a model with its `plant_` lines, or one made by the engine (`procedural/reed`, `cattail`, `water_lily`, `short_grass`, `meadow_grass`, `flowers`). A model or texture that is missing is left out and named in `GetWarnings`; without ground textures the land is plain earth.
+- `RebuildPlants(level, error)` takes new rules: plants, cover, crowns and plant bodies are made again (they have a streamer of their own), the land stays. `ReadLevelLand` and `WriteLevelLand` read and write the rules and layers among a level's lines; a rule keeps its seed, so taking one away moves no other rule's plants.
+- Two streamers mean two loading threads. Without a renderer there are heights and the land's bodies only.
+- Checked: `forest.level` opened in the editor has 54 patches, 10 lake surfaces and 73254 plants around the start; `forest_scene` has 54, 10 and 72932 (it keeps a clearing towards the lake free, in its own code).
+
+Not in it: the far forest (`FarForest`), the trample map, footprints and clearings (`forest_scene` has its own); a game adds them through `GetTerrain`, `GetLandSource` and the others.

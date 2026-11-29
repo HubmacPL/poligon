@@ -15,6 +15,7 @@ namespace poligon {
 class AssetLibrary;
 class AudioSystem;
 class Input;
+class LevelLand;
 class PhysicsWorld;
 class Renderer;
 
@@ -31,9 +32,13 @@ struct ApplicationConfig {
     std::string level;
     // The folder of the prefab files (NAME.prefab), likewise; empty = no prefabs.
     std::string prefab_folder;
+    // Where the land of a level that names one ("world NAME") is cooked when it is missing or out of
+    // date, likewise relative; --land PATH replaces it. Empty: the cooked land is read from the
+    // asset paths as it is (a released game).
+    std::string land_folder;
     // The look when the level names no render settings file; --render-settings replaces it.
     RenderSettings render_settings;
-    // The program's own command line options, on top of the standard ones and --level, --assets.
+    // The program's own command line options, on top of the standard ones and --level, --assets, --land.
     std::vector<CommandLineOption> options;
     // Words a level line may start with that the game reads itself (Level::other_lines).
     std::vector<std::string> level_words;
@@ -62,6 +67,10 @@ struct ApplicationConfig {
 //         Hunt hunt;
 //         return poligon::RunApplication(hunt, config, argc, argv);
 //     }
+//
+// A level that names a streamed world has its land too (poligon/world/level_land.h): drawn around
+// the camera, with its bodies around every moving body and character of the scene. World
+// coordinates are then the map's. Without a camera entity the view starts at the level's start.
 //
 // Keys with a window: Escape quits, Tab shows or hides the debug windows, F switches the free
 // camera (docs/en/debug_tools.md).
@@ -103,6 +112,8 @@ public:
     // The level loaded (its land, start, objects and the lines the game reads itself).
     Level& GetLevel();
     const std::string& GetLevelPath() const;
+    // The level's land; nullptr when the level has none. Another object after LoadLevel.
+    LevelLand* GetLand();
     // The program's folder; relative paths of the config are taken from it.
     const std::string& GetProgramFolder() const;
     bool IsHeadless() const;
@@ -121,7 +132,7 @@ private:
 
 // Runs the game; returns the program's exit code (0, 1 when writing a result failed, 2 for a
 // bad command line or a missing file). Command line: the standard options (docs/en/game_loop.md)
-// plus --level PATH and --assets PATH and the config's own.
+// plus --level PATH, --assets PATH, --land PATH and the config's own.
 int RunApplication(Application& application, const ApplicationConfig& config, int argc, char** argv);
 
 } // namespace poligon

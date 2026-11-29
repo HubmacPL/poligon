@@ -7,10 +7,13 @@
 
 #include "poligon/scene/scene.h"
 #include "poligon/world/level.h"
+#include "poligon/world/plant_rules.h"
+#include "poligon/world/terrain.h"
 
 namespace poligon {
 
 class AssetLibrary;
+class LevelLand;
 class Renderer;
 
 // The level editor (docs/en/editor.md): a level file with its entities and its things put by hand,
@@ -96,6 +99,17 @@ public:
     bool Reparent(flecs::entity entity, flecs::entity parent);
     int AddObject(const LevelObject& object);
     void SetObject(int index, const LevelObject& object);
+    // The level's land (poligon/world/level_land.h); each is refused (with nothing changed) when the
+    // value is wrong. The land itself is made again by whoever shows it.
+    bool SetTerrainSetting(const std::string& name, const std::string& value, std::string& error);
+    bool SetWaterSetting(const std::string& name, const std::string& values, std::string& error);
+    // The streamed world's name (empty: the level has no land), patch size and background spacing.
+    bool SetWorldSettings(const std::string& world, double patch_size, float background_spacing, std::string& error);
+    void SetPlayerStart(bool at_lake, const glm::dvec2& position, float turn_degrees);
+    std::vector<GroundLayer> GetGroundLayers() const;
+    bool SetGroundLayers(const std::vector<GroundLayer>& layers, std::string& error);
+    std::vector<PlantRule> GetPlantRules() const;
+    bool SetPlantRules(const std::vector<PlantRule>& rules, std::string& error);
     // Changes that the editor's windows make while a slider or a handle is dragged: BeginChange
     // remembers the document once, the changes in between are made directly (SetTransform,
     // SetObject, SetMember), EndChange makes them one step to undo.
@@ -116,7 +130,10 @@ public:
     // Sets every entity's WorldTransform from the Transforms (Scene::Draw reads them), without
     // running the scene's or the game's systems: the editor shows the level, it does not play it.
     void UpdateWorldTransforms();
-    // Where a level object stands (on the ground at height 0 while the scene has no land).
+    // The land shown, on which things put by hand stand; nullptr: at height 0. It must outlive its
+    // use here: call with nullptr before it goes.
+    void SetLand(const LevelLand* land);
+    // Where a level object stands.
     Transform GetObjectTransform(int index) const;
 
 private:
@@ -131,6 +148,9 @@ struct EditorConfig {
     std::vector<std::string> asset_paths;
     std::string asset_list;
     std::string prefab_folder;
+    // Where the level's land is cooked (poligon/world/level_land.h). Empty: the cooked land is only
+    // read, from the asset paths, and cannot be built again.
+    std::string land_folder;
     // The level opened at start; empty = a new one.
     std::string level;
     // The game started by "Play": the program and the arguments before "--level FILE" (the level
@@ -143,7 +163,7 @@ struct EditorConfig {
 };
 
 // Runs the editor with a window (or, with --headless --ticks N, without one, for tests). Command
-// line: the standard options plus --level, --assets, --asset-list, --prefabs, --game. Returns
+// line: the standard options plus --level, --assets, --asset-list, --prefabs, --land, --game. Returns
 // the program's exit code.
 int RunEditor(const EditorConfig& config, int argc, char** argv);
 

@@ -154,6 +154,22 @@ modele, które wymienia `assets.txt` obok niego.
 
 To przeniosło z `forest_scene` grupowanie odmian, szukanie prostszych poziomów i impostorów po folderach oraz wybór kolizji; pętla sadzenia stała się regułami sadzenia (`poligon/world/plant_rules.h`).
 
+To, jaki model jest jako roślina, może stać przy nim w liście assetów, skąd ląd poziomu (niżej) czyta to po nazwie (`LoadPlantSettings`); cooker sprawdza te wiersze i zapisuje je do `NAZWA.pplant` obok modelu, który nie jest z ich powodu wypiekany od nowa, jeśli lista poza tym się nie zmieniła (wersja cooka i format `.pmodel` się nie zmieniły):
+
+```
+model trees/pine
+source generated/pine/pine.gltf
+plant_keep_origin 1               # keep_origin; plant_split 1 = split_variants
+plant_distances 28 70 150 1700    # level_distances, każda dalsza od poprzedniej
+plant_distance_without_impostor 450
+plant_shadow_distance 110
+plant_shadow_bias 1
+plant_wind 1 1                    # zginanie, drżenie
+plant_collider trunk              # none, trunk, block
+plant_trunk_radius 0.4
+# też: plant_normal_up, plant_casts_ambient_occlusion, plant_occlusion_direct, plant_parameter NAZWA WARTOŚCI
+```
+
 ## Plik poziomu
 
 ```
@@ -167,6 +183,7 @@ object rocks/boulder 3538 5112 40 2.2    # asset, x i z na mapie, obrót, skala
 world worlds/forest          # opcjonalnie: ląd jest strumieniowany z tego wypieczonego świata
 world.patch_size 512
 world.background_spacing 64
+water.wave_strength 0.15    # opcjonalnie: wygląd jezior, WaterMaterial po nazwie
 
 ground ground/forest_floor   # warstwa podłoża: jej tekstury NAZWA_color i NAZWA_normal
 tile 3                       # co ile metrów się powtarzają
@@ -180,3 +197,27 @@ patch 45 0.45
 - `SetTerrainGeneratorSetting` / `GetTerrainGeneratorSettings` czytają i zapisują ustawienia generatora po nazwie; `terrain_tool generate` używa tych samych nazw.
 - Warstwy podłoża (`ParseGroundLayers`, `poligon/world/terrain.h`) to bloki jak reguły sadzenia, najwyżej osiem, numerowane w kolejności pliku; oba czytniki omijają swoje bloki nawzajem. Wybierają, gdzie każda tekstura podłoża pokrywa ląd (`TerrainLayerRule`); strumieniowany świat wypieka ich wagi w swoje łaty.
 - `forest_scene` czyta `tools/forest_scene/forest.level`: domyślny teren, start nad jeziorem, trzy głazy postawione ręcznie, 7 warstw podłoża, 18 reguł sadzenia i strumieniowany świat, w który jest wypiekany (`worlds/forest`).
+
+## Ląd poziomu
+
+`LevelLand` (`poligon/world/level_land.h`) składa wszystko, co wiersze poziomu mówią o jego lądzie, i to strumieniuje: teren z warstwami podłoża, jeziora, rośliny, pokrycie ziemi, zasłonięcie nieba przez wzgórza i korony, ciała. Nie potrzebuje sceny ani flecs; używają go `Application` ([scene.md](scene.md)) i edytor ([editor.md](editor.md)). Przykład: `examples/scene/scene_land`. Test: `tests/world/level_land_test.cpp`.
+
+```cpp
+poligon::LevelLand land;
+poligon::LevelLandSettings settings;
+settings.folder = "data/land";             // wypiekany tam, gdy go nie ma albo jest nieaktualny
+land.Open({&renderer, &assets, &physics}, level, settings, error);
+land.RequirePatches(positions);            // przed każdym tickiem: ciała, tylko według położeń
+land.Update(camera.position, quality);     // co klatkę przed BeginFrame
+land.Draw(camera);                         // między BeginFrame a EndFrame
+```
+
+- Poziom ma ląd, gdy podaje świat (`world NAZWA`). Współrzędne świata to współrzędne mapy: x i z w metrach na mapie, y to wysokość mapy.
+- `LevelLandSettings::folder`: wypieczony świat; wygenerowany ląd leży obok, w `FOLDER_cache`. Pusty: świat jest czytany z assetów tak, jak jest (wydana gra). `CookLevelLand`, `GenerateLevelTerrain` (część powolna) i `IsLevelLandCooked` robią to osobno; działają na dowolnym wątku.
+- `CheckLevelLand` mówi, co jest nie tak z ustawieniami, z których nie da się zrobić lądu (rozmiary i odstępy, które do siebie nie pasują); samo `GenerateTerrain` i łaty kończą wtedy program, więc wszystko tutaj najpierw to sprawdza.
+- Rodzaje roślin: model ze swoimi wierszami `plant_` albo zrobiony przez silnik (`procedural/reed`, `cattail`, `water_lily`, `short_grass`, `meadow_grass`, `flowers`). Brakujący model albo tekstura są pomijane i wymienione w `GetWarnings`; bez tekstur podłoża ląd jest gołą ziemią.
+- `RebuildPlants(level, error)` przyjmuje nowe reguły: rośliny, pokrycie, korony i ciała roślin powstają od nowa (mają własny streamer), ląd zostaje. `ReadLevelLand` i `WriteLevelLand` czytają i zapisują reguły i warstwy wśród wierszy poziomu; reguła zachowuje swoje ziarno, więc usunięcie jednej nie przesuwa roślin innych.
+- Dwa streamery to dwa wątki wczytujące. Bez renderera są tylko wysokości i ciała lądu.
+- Sprawdzone: `forest.level` otwarty w edytorze ma wokół startu 54 łaty, 10 powierzchni jezior i 73254 rośliny; `forest_scene` ma 54, 10 i 72932 (we własnym kodzie trzyma wolną polanę w stronę jeziora).
+
+Czego tu nie ma: dalekiego lasu (`FarForest`), mapy zdeptania, śladów i polan (`forest_scene` ma swoje); gra dodaje je przez `GetTerrain`, `GetLandSource` i pozostałe.

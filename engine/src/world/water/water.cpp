@@ -1,5 +1,7 @@
 #include "poligon/world/water.h"
 
+#include <cstdlib>
+#include <cstdio>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -189,6 +191,73 @@ int WaterPatchSource::GetSurfaceCount() const {
         count += static_cast<int>(surfaces.size());
     }
     return count;
+}
+
+namespace {
+
+// One named setting of the water's look: where its numbers are.
+struct WaterSetting {
+    const char* name;
+    int count;
+    float* values;
+};
+
+std::vector<WaterSetting> ListWaterSettings(WaterMaterial& material) {
+    return {{"absorption", 3, &material.absorption.x},    {"scattering", 1, &material.scattering},
+            {"color", 4, &material.color.r},              {"roughness", 1, &material.roughness},
+            {"wave_size", 1, &material.wave_size},        {"wave_strength", 1, &material.wave_strength},
+            {"refraction", 1, &material.refraction},      {"shore_fade", 1, &material.shore_fade},
+            {"reflection", 1, &material.reflection},      {"far_color", 4, &material.far_color.r},
+            {"far_distance", 1, &material.far_distance}};
+}
+
+} // namespace
+
+bool SetWaterMaterialSetting(WaterMaterial& material, const std::string& name, const std::vector<std::string>& values) {
+    if (name == "far_waves_as_roughness") {
+        if (values.size() != 1 || (values[0] != "0" && values[0] != "1")) {
+            return false;
+        }
+        material.far_waves_as_roughness = values[0] == "1";
+        return true;
+    }
+    for (const WaterSetting& setting : ListWaterSettings(material)) {
+        if (name != setting.name) {
+            continue;
+        }
+        if (values.size() != static_cast<size_t>(setting.count)) {
+            return false;
+        }
+        float numbers[4] = {};
+        for (size_t i = 0; i < values.size(); ++i) {
+            char* end = nullptr;
+            numbers[i] = std::strtof(values[i].c_str(), &end);
+            if (values[i].empty() || *end != '\0' || !std::isfinite(numbers[i])) {
+                return false;
+            }
+        }
+        for (size_t i = 0; i < values.size(); ++i) {
+            setting.values[i] = numbers[i];
+        }
+        return true;
+    }
+    return false;
+}
+
+std::vector<std::pair<std::string, std::string>> GetWaterMaterialSettings(const WaterMaterial& material) {
+    WaterMaterial copy = material;
+    std::vector<std::pair<std::string, std::string>> settings;
+    for (const WaterSetting& setting : ListWaterSettings(copy)) {
+        std::string text;
+        for (int i = 0; i < setting.count; ++i) {
+            char number[40];
+            std::snprintf(number, sizeof(number), "%s%.9g", i > 0 ? " " : "", static_cast<double>(setting.values[i]));
+            text += number;
+        }
+        settings.emplace_back(setting.name, text);
+    }
+    settings.emplace_back("far_waves_as_roughness", copy.far_waves_as_roughness ? "1" : "0");
+    return settings;
 }
 
 } // namespace poligon

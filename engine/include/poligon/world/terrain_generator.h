@@ -170,6 +170,10 @@ struct MapConditions {
 // (false for wrong numbers or low above high).
 TerrainRange* FindMapCondition(MapConditions& conditions, const std::string& word);
 bool ReadTerrainRange(const std::vector<std::string>& values, TerrainRange& range);
+// The words FindMapCondition knows, in order, and the conditions' lines ("slope 0 30 4"),
+// leaving out ranges that take everything.
+const std::vector<std::string>& GetMapConditionWords();
+std::vector<std::string> WriteMapConditions(const MapConditions& conditions);
 
 // Runs the whole simulation. Ends the process with FatalError on invalid settings.
 void GenerateTerrain(const TerrainGeneratorSettings& settings, TerrainMaps& maps);

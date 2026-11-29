@@ -110,6 +110,46 @@ int main() {
     document.DuplicateSelection();
     Expect(document.GetLevel().objects.size() == 2 && document.GetLevel().objects[1].position.x == 11.0, "an object is duplicated beside");
 
+    // The land's settings: each a step, wrong values refused, layers and rules as whole lists.
+    const std::string before_land = document.GetText();
+    Expect(document.SetTerrainSetting("size", "512", error) && document.GetLevel().terrain.size == 512.0f, "a terrain setting is set");
+    Expect(!document.SetTerrainSetting("size", "big", error) && !document.SetTerrainSetting("height", "1", error) &&
+               document.GetLevel().terrain.size == 512.0f,
+           "wrong terrain settings are refused");
+    Expect(document.SetWaterSetting("color", "0.1 0.2 0.3 1", error) && !document.SetWaterSetting("color", "0.1", error) &&
+               document.GetLevel().water.color.g == 0.2f,
+           "a water setting is set, a wrong one refused");
+    Expect(document.SetWorldSettings("worlds/test", 128.0, 16.0f, error) && !document.SetWorldSettings("../x", 128.0, 16.0f, error) &&
+               document.GetLevel().world == "worlds/test",
+           "the world is named, a path out of its folder refused");
+    document.SetPlayerStart(false, glm::dvec2(100.0, 200.0), 45.0f);
+    poligon::GroundLayer layer;
+    layer.texture = "ground/grass";
+    Expect(document.SetGroundLayers({layer, layer}, error) && document.GetGroundLayers().size() == 2, "ground layers are set");
+    Expect(!document.SetGroundLayers(std::vector<poligon::GroundLayer>(9, layer), error) && document.GetGroundLayers().size() == 2,
+           "more than eight are refused");
+    poligon::PlantRule rule;
+    rule.kind = "trees/pine";
+    rule.conditions.slope_degrees = {0.0f, 30.0f, 4.0f};
+    poligon::PlantRule cover;
+    cover.is_cover = true;
+    cover.kind = "procedural/short_grass";
+    cover.seed = 99;
+    Expect(document.SetPlantRules({rule, cover}, error), "plant rules are set");
+    Expect(document.GetPlantRules().size() == 2 && document.GetPlantRules()[1].seed == 99 && document.GetGroundLayers().size() == 2,
+           "and read back, the layers untouched");
+    rule.scale_max = 0.1f;  // below scale_min
+    Expect(!document.SetPlantRules({rule}, error) && document.GetPlantRules().size() == 2, "a wrong rule is refused");
+    const std::string with_land = document.GetText();
+    for (int step = 0; step < 6; ++step) {
+        Expect(document.Undo(), "each land change is a step");
+    }
+    Expect(document.GetText() == before_land, "undone, the level is as before");
+    for (int step = 0; step < 6; ++step) {
+        document.Redo();
+    }
+    Expect(document.GetText() == with_land && document.GetPlantRules().size() == 2, "redone, the land's settings are back");
+
     // Saved and read back the same, in a document of its own.
     const std::string saved = document.GetText();
     poligon::EditorDocument second(poligon::SceneServices{}, prefabs, register_marker);

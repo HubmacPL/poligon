@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "poligon/core/binary_io.h"
+#include "poligon/world/water.h"
 
 namespace poligon {
 
@@ -62,6 +63,10 @@ bool ParseLevel(const std::string& text, Level& level, std::string& error, const
         if (key.rfind("terrain.", 0) == 0) {
             if (values.size() != 1 || !SetTerrainGeneratorSetting(parsed.terrain, key.substr(8), values[0])) {
                 return fail("\"" + key + "\" is not a terrain setting with one number");
+            }
+        } else if (key.rfind("water.", 0) == 0) {
+            if (!SetWaterMaterialSetting(parsed.water, key.substr(6), values)) {
+                return fail("\"" + key + "\" is not a water setting with the right numbers");
             }
         } else if (key == "render_settings") {
             if (values.size() != 1) {
@@ -154,6 +159,15 @@ std::string WriteLevel(const Level& level) {
         std::snprintf(text, sizeof(text), "world.patch_size %.17g\nworld.background_spacing %.9g\n", level.world_patch_size,
                       static_cast<double>(level.world_background_spacing));
         file << "\n# The streamed world\nworld " << level.world << '\n' << text;
+    }
+    const std::vector<std::pair<std::string, std::string>> plain = GetWaterMaterialSettings(WaterMaterial{});
+    const std::vector<std::pair<std::string, std::string>> water = GetWaterMaterialSettings(level.water);
+    bool water_begun = false;
+    for (size_t i = 0; i < water.size(); ++i) {
+        if (water[i].second != plain[i].second) {
+            file << (water_begun ? "" : "\n# The water's look\n") << "water." << water[i].first << ' ' << water[i].second << '\n';
+            water_begun = true;
+        }
     }
     file << "\n# Where the player starts\n";
     if (level.start_at_lake) {

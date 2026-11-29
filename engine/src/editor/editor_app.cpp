@@ -20,6 +20,7 @@
 #include "poligon/editor/editor.h"
 #include "poligon/render/renderer.h"
 #include "poligon/scene/scene_level.h"
+#include "editor_land.h"
 
 namespace poligon {
 
@@ -45,25 +46,51 @@ std::string FormatNumbers(const double* values, int count) {
     return text;
 }
 
+constexpr float kFarPlane = 12000.0f;
+
 class EditorApp {
 public:
-    EditorApp(const EditorConfig& config, Renderer& renderer, AssetLibrary* assets)
+    EditorApp(const EditorConfig& config, Renderer& renderer, AssetLibrary* assets, bool headless)
         : config_(config),
           renderer_(renderer),
           assets_(assets),
           document_(SceneServices{&renderer, assets, nullptr, nullptr, false},
                     config.prefab_folder.empty() ? PrefabSource() : MakePrefabFolderSource(config.prefab_folder),
-                    config.register_components, config.level_words) {
+                    config.register_components, config.level_words),
+          land_(document_, renderer, assets, config.land_folder, headless) {
         marker_mesh_ = renderer.CreateCubeMesh();
         settings_.sun.direction = {-0.5f, -0.8f, -0.3f};
         settings_.sun.color = {2.4f, 2.3f, 2.1f, 1.0f};
         settings_.post.auto_exposure = true;
         camera_.SetFromCamera(Camera{});
         ReadAssetNames();
+        land_.SetAssetNames(models_, ground_textures_);
     }
 
     EditorDocument& GetDocument() { return document_; }
     std::string& GetMessage() { return message_; }
+
+    EditorLand& GetEditorLand() { return land_; }
+    RenderSettings& GetSettings() { return settings_; }
+
+    // For tests: the first entity (its inspector and handle) and then the first thing put by hand
+    // selected, every window's content shown.
+    void ShowAll() {
+        show_all_ = true;
+        land_.ShowAll();
+    }
+
+    // After a level was opened or made: its look, its land, and the view at its start.
+    void LevelChanged() {
+        LoadLookOfLevel();
+        land_.LevelChanged();
+        if (land_.GetLand() != nullptr) {
+            const LevelStart start = land_.GetLand()->GetStart();
+            camera_.position = start.position + glm::dvec3(0.0, 3.0, 0.0);
+            camera_.yaw_degrees = start.turn_degrees;
+            camera_.pitch_degrees = -5.0f;
+        }
+    }
 
     void LoadLookOfLevel() {
         const Level& level = document_.GetLevel();
@@ -81,21 +108,28 @@ public:
     void Frame() {
         document_.UpdateWorldTransforms();
         Camera camera = camera_.ToCamera(Camera{});
-        camera.far_plane = 5000.0f;
+        camera.far_plane = kFarPlane;
         if (renderer_.IsDebugUiActive()) {
-            ImGuizmo::BeginFrame();
             if (!ImGui::GetIO().WantCaptureKeyboard) {
                 FlyFreeCamera(renderer_, camera_, ImGui::GetIO().KeyShift ? 30.0f : 8.0f);
             }
             camera = camera_.ToCamera(Camera{});
-            camera.far_plane = 5000.0f;
+            camera.far_plane = kFarPlane;
         }
         Environment environment = settings_.environment;
         renderer_.SetPostSettings(settings_.post);
+        land_.Update(camera.position, settings_.quality, editing_);
+        const std::string land_message = land_.TakeMessage();
+        if (!land_message.empty()) {
+            message_ = land_message;
+            std::printf("editor: %s\n", message_.c_str());
+        }
         renderer_.BeginFrame(camera, settings_.sun, environment);
+        land_.Draw(camera);
         document_.GetScene().Draw(renderer_);
         DrawObjectsAndMarkers();
         if (renderer_.IsDebugUiActive()) {
+            ImGuizmo::BeginFrame();  // only inside the frame Renderer::BeginFrame began
             Windows(camera);
         }
         renderer_.EndFrame();
@@ -117,6 +151,9 @@ private:
                 models_.push_back(entry.name);
             } else if (entry.kind == AssetKind::Sound) {
                 sounds_.push_back(entry.name);
+            } else if (entry.kind == AssetKind::Texture && entry.name.size() > 6 &&
+                       entry.name.compare(entry.name.size() - 6, 6, "_color") == 0) {
+                ground_textures_.push_back(entry.name.substr(0, entry.name.size() - 6));
             }
         }
         if (!config_.prefab_folder.empty()) {
@@ -170,11 +207,20 @@ private:
     // --- Windows ---
 
     void Windows(const Camera& camera) {
+        if (show_all_) {
+            const std::vector<flecs::entity> all = document_.GetScene().ListEntities();
+            if (++shown_frames_ % 2 == 0 && !document_.GetLevel().objects.empty()) {
+                document_.SelectObject(0);
+            } else if (!all.empty()) {
+                document_.Select(all[static_cast<size_t>(shown_frames_) % all.size()]);
+            }
+        }
         Shortcuts();
         MenuBar(camera);
         EntitiesWindow();
         InspectorWindow();
         AssetsWindow(camera);
+        land_.Window([this] { StartEdit(); });
         Viewport(camera);
         StatusBar();
         FileDialog();
@@ -241,6 +287,7 @@ private:
         if (ImGui::BeginMenu("File")) {
             if (ImGui::MenuItem("New")) {
                 document_.New();
+                land_.LevelChanged();
             }
             if (ImGui::MenuItem("Open...")) {
                 dialog_ = Dialog::Open;
@@ -301,6 +348,9 @@ private:
             command += " \"" + argument + "\"";
         }
         command += " --level \"" + play_path + "\"";
+        if (!config_.land_folder.empty() && !document_.GetLevel().world.empty()) {
+            command += " --land \"" + config_.land_folder + "\"";
+        }
         message_ = std::system(command.c_str()) == 0 ? "started " + config_.game_program : "cannot start " + config_.game_program;
     }
 
@@ -582,9 +632,15 @@ private:
         }
     }
 
-    glm::dvec3 PlaceAhead(const Camera& camera) const {
+    glm::dvec3 PlaceAhead(const Camera& camera) {
         const glm::dvec3 forward = glm::normalize(camera.target - camera.position);
         glm::dvec3 place = camera.position + forward * 6.0;
+        if (LevelLand* land = land_.GetLand()) {
+            if (!land->FindGround(camera.position, glm::vec3(forward), 300.0, place)) {
+                place.y = land->GetHeight(place.x, place.z);
+            }
+            return place;
+        }
         if (forward.y < -0.05) {
             place = camera.position + forward * std::min(60.0, camera.position.y / -forward.y);  // where the view meets height 0
         }
@@ -748,7 +804,7 @@ private:
                 const bool done = dialog_ == Dialog::Open ? document_.Open(path_buffer_, error) : document_.SaveAs(path_buffer_, error);
                 message_ = done ? std::string(dialog_ == Dialog::Open ? "opened " : "saved ") + path_buffer_ : error;
                 if (done && dialog_ == Dialog::Open) {
-                    LoadLookOfLevel();
+                    LevelChanged();
                 }
                 dialog_ = Dialog::None;
                 ImGui::CloseCurrentPopup();
@@ -766,6 +822,8 @@ private:
     Renderer& renderer_;
     AssetLibrary* assets_;
     EditorDocument document_;
+    EditorLand land_;
+    std::vector<std::string> ground_textures_;
     RenderSettings settings_;
     FreeCamera camera_;
     MeshHandle marker_mesh_;
@@ -775,6 +833,8 @@ private:
     std::set<std::string> failed_;
     std::string message_;
     bool editing_ = false;
+    bool show_all_ = false;
+    int shown_frames_ = 0;
     ImGuizmo::OPERATION operation_ = ImGuizmo::TRANSLATE;
     ImGuizmo::MODE mode_ = ImGuizmo::WORLD;
     Dialog dialog_ = Dialog::None;
@@ -788,14 +848,15 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     EditorConfig config = given_config;
     CommandLineOptions options;
     std::string error;
-    const std::vector<CommandLineOption> own = {{"level", true}, {"assets", true}, {"asset-list", true}, {"prefabs", true}, {"game", true}};
+    const std::vector<CommandLineOption> own = {{"level", true}, {"assets", true}, {"asset-list", true}, {"prefabs", true}, {"land", true}, {"game", true}, {"show-all", false}};
     if (ParseCommandLine(argc, argv, options, error, own) && !options.positional.empty()) {
         error = "unexpected argument \"" + options.positional[0] + "\"";
     }
     if (!error.empty()) {
         std::fprintf(stderr,
                      "editor: %s\n"
-                     "usage: editor [--level PATH] [--assets PATH;PATH] [--asset-list PATH] [--prefabs FOLDER] [--game PROGRAM]\n"
+                     "usage: editor [--level PATH] [--assets PATH;PATH] [--asset-list PATH] [--prefabs FOLDER] [--land FOLDER]\n"
+                     "              [--game PROGRAM] [--render-settings PATH]\n"
                      "              [--headless --ticks N] [--dump-frame PATH.png] [--backend d3d12|vulkan] [--resolution WxH]\n",
                      error.c_str());
         return 2;
@@ -822,6 +883,9 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     if (options.extra.count("prefabs") != 0) {
         config.prefab_folder = absolute(options.extra["prefabs"]);
     }
+    if (options.extra.count("land") != 0) {
+        config.land_folder = absolute(options.extra["land"]);
+    }
     if (options.extra.count("game") != 0) {
         config.game_program = absolute(options.extra["game"]);
     }
@@ -846,13 +910,21 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     }
     int exit_code = 0;
     {
-        EditorApp app(config, renderer, config.asset_paths.empty() ? nullptr : &assets);
+        EditorApp app(config, renderer, config.asset_paths.empty() ? nullptr : &assets, options.headless);
+        if (options.extra.count("show-all") != 0) {
+            app.ShowAll();
+        }
+        if (!options.render_settings_path.empty() &&
+            !LoadRenderSettings(options.render_settings_path.c_str(), app.GetSettings(), error)) {
+            std::fprintf(stderr, "editor: %s\n", error.c_str());
+            return 2;
+        }
         if (!config.level.empty()) {
             if (!app.GetDocument().Open(config.level, error)) {
                 std::fprintf(stderr, "editor: %s\n", error.c_str());
                 return 2;
             }
-            app.LoadLookOfLevel();
+            app.LevelChanged();
         }
         for (std::int64_t frame = 0; options.ticks == 0 || frame < options.ticks; ++frame) {
             if (!ProcessPlatformEvents()) {  // Escape stays with the editor's windows
@@ -863,6 +935,10 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
         std::printf("editor: %d entities, %d objects in %s\n", static_cast<int>(app.GetDocument().GetScene().ListEntities().size()),
                     static_cast<int>(app.GetDocument().GetLevel().objects.size()),
                     app.GetDocument().GetPath().empty() ? "a new level" : app.GetDocument().GetPath().c_str());
+        if (LevelLand* land = app.GetEditorLand().GetLand()) {
+            std::printf("land: %d patches, %d plants, %d water surfaces\n", land->GetPatchCount(), land->GetPlantCount(),
+                        land->GetWaterSurfaceCount());
+        }
         if (!options.dump_frame_path.empty()) {
             if (renderer.SaveFrameToPng(options.dump_frame_path.c_str())) {
                 std::printf("frame saved to %s\n", options.dump_frame_path.c_str());

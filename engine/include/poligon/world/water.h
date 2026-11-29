@@ -1,6 +1,8 @@
 #pragma once
 
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "poligon/render/renderer.h"
@@ -33,6 +35,14 @@ struct WaterSurface {
 // how many map points along each side of a square (8 = 16 m with 2 m maps).
 std::vector<WaterSurface> CreateLakeSurfaces(Renderer& renderer, const TerrainMaps& maps, const glm::dvec3& terrain_origin,
                                              int square_points = 8);
+
+// The water's look by name, for text files (a level's "water.NAME" lines): absorption (3
+// numbers), scattering, color (4), roughness, wave_size, wave_strength, refraction, shore_fade,
+// far_waves_as_roughness (0 or 1), reflection, far_color (4), far_distance. False for an unknown
+// name or wrong values.
+bool SetWaterMaterialSetting(WaterMaterial& material, const std::string& name, const std::vector<std::string>& values);
+// Every setting as name and values, in a fixed order; numbers keep all their digits.
+std::vector<std::pair<std::string, std::string>> GetWaterMaterialSettings(const WaterMaterial& material);
 
 class LandSource;  // poligon/world/land.h
 

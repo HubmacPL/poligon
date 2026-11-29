@@ -1,0 +1,530 @@
+// The editor's land: shown, changed in a window, built again.
+#include "editor_land.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+
+#include <imgui.h>
+
+#include "poligon/render/renderer.h"
+#include "poligon/world/water.h"
+
+namespace poligon {
+
+namespace {
+
+const char* const kProceduralKinds[] = {"procedural/reed",        "procedural/cattail",      "procedural/water_lily",
+                                        "procedural/short_grass", "procedural/meadow_grass", "procedural/flowers"};
+
+bool IsSet(const TerrainRange& range) {
+    return range.low > -1.0e29f || range.high < 1.0e29f;
+}
+
+// A condition's first values when it is switched on.
+TerrainRange FirstRange(const std::string& word) {
+    if (word == "slope") {
+        return {0.0f, 30.0f, 4.0f};
+    }
+    if (word == "height") {
+        return {0.0f, 100.0f, 5.0f};
+    }
+    if (word == "flow") {
+        return {3.0f, 8.0f, 0.5f};
+    }
+    if (word == "water_distance") {
+        return {5.0f, 1000000.0f, 3.0f};
+    }
+    if (word == "water_depth") {
+        return {0.0f, 0.0f, 0.01f};
+    }
+    return {0.0f, 1.0f, 0.1f};
+}
+
+// Widgets that begin a step to undo when they are taken hold of, and say whether the value changed.
+struct Widgets {
+    const std::function<void()>& start_edit;
+
+    bool Done(bool changed) const {
+        if (ImGui::IsItemActivated() || changed) {
+            start_edit();
+        }
+        return changed;
+    }
+    bool Number(const char* label, float& value, float speed, float low, float high, const char* format = "%.4g") const {
+        return Done(ImGui::DragFloat(label, &value, speed, low, high, format, ImGuiSliderFlags_AlwaysClamp));
+    }
+    bool Tick(const char* label, bool& value) const { return Done(ImGui::Checkbox(label, &value)); }
+    bool Choice(const char* label, std::string& value, const std::vector<std::string>& choices) const {
+        bool changed = false;
+        if (ImGui::BeginCombo(label, value.c_str())) {
+            for (const std::string& choice : choices) {
+                if (ImGui::Selectable(choice.c_str(), choice == value) && choice != value) {
+                    value = choice;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (changed) {
+            start_edit();
+        }
+        return changed;
+    }
+    bool Conditions(MapConditions& conditions) const {
+        bool changed = false;
+        for (const std::string& word : GetMapConditionWords()) {
+            TerrainRange& range = *FindMapCondition(conditions, word);
+            bool set = IsSet(range);
+            ImGui::PushID(word.c_str());
+            if (Done(ImGui::Checkbox("##on", &set))) {
+                range = set ? FirstRange(word) : TerrainRange{};
+                changed = true;
+            }
+            ImGui::SameLine();
+            if (set) {
+                if (Done(ImGui::DragFloat3(word.c_str(), &range.low, 0.05f, 0.0f, 0.0f, "%.4g"))) {
+                    range.high = std::max(range.high, range.low);
+                    range.fade = std::max(range.fade, 0.0f);
+                    changed = true;
+                }
+            } else {
+                ImGui::TextDisabled("%s: any", word.c_str());
+            }
+            ImGui::PopID();
+        }
+        return changed;
+    }
+    bool Patches(float& size, float& cover) const {
+        bool changed = Number("patch size (0 = even)", size, 0.5f, 0.0f, 10000.0f);
+        changed |= size > 0.0f && Number("share covered", cover, 0.005f, 0.0f, 1.0f);
+        return changed;
+    }
+};
+
+// A seed no other rule has.
+int NextSeed(const std::vector<PlantRule>& rules) {
+    int seed = 1;
+    for (const PlantRule& rule : rules) {
+        seed = std::max(seed, rule.seed + 7);
+    }
+    return seed;
+}
+
+// Buttons that move, copy and remove one of a list; true when the list changed.
+template <typename T>
+bool ListButtons(std::vector<T>& list, size_t i) {
+    bool changed = false;
+    if (ImGui::SmallButton("up") && i > 0) {
+        std::swap(list[i], list[i - 1]);
+        changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("down") && i + 1 < list.size()) {
+        std::swap(list[i], list[i + 1]);
+        changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("copy")) {
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(i), T(list[i]));
+        changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("remove")) {
+        list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+        changed = true;
+    }
+    return changed;
+}
+
+// Everything the cooked land and what is opened with it depend on (not the plants, not the water).
+std::string MakeLandKey(const Level& level) {
+    std::vector<GroundLayer> layers;
+    std::vector<PlantRule> rules;
+    std::string error;
+    ReadLevelLand(level, layers, rules, error);
+    std::string key = level.world + " " + std::to_string(level.world_patch_size) + " " + std::to_string(level.world_background_spacing) + "\n";
+    for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
+        key += name + " " + value + "\n";
+    }
+    for (const std::string& line : WriteGroundLayers(layers)) {
+        key += line + "\n";
+    }
+    return key;
+}
+
+// What the plants depend on besides the land: the rules, and the start their areas lie around.
+std::string MakePlantKey(const Level& level) {
+    std::vector<GroundLayer> layers;
+    std::vector<PlantRule> rules;
+    std::string error;
+    ReadLevelLand(level, layers, rules, error);
+    std::string key = std::to_string(level.start_at_lake) + " " + std::to_string(level.start_position.x) + " " +
+                      std::to_string(level.start_position.y) + " " + std::to_string(level.start_turn_degrees) + "\n";
+    for (const std::string& line : WritePlantRules(rules)) {
+        key += line + "\n";
+    }
+    return key;
+}
+
+// A text field that gives its value when Enter is pressed or the field is left.
+bool TextField(const char* label, std::string& value) {
+    char buffer[128];
+    std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
+    ImGui::InputText(label, buffer, sizeof(buffer));
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        value = buffer;
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+EditorLand::EditorLand(EditorDocument& document, Renderer& renderer, AssetLibrary* assets, const std::string& folder, bool synchronous)
+    : document_(document), renderer_(renderer), assets_(assets), folder_(folder), synchronous_(synchronous) {}
+
+EditorLand::~EditorLand() {
+    if (worker_.joinable()) {
+        std::printf("editor: waiting for the land that is being built\n");
+        std::fflush(stdout);
+        worker_.join();
+    }
+    Close();
+}
+
+void EditorLand::SetAssetNames(const std::vector<std::string>& models, const std::vector<std::string>& ground_textures) {
+    models_ = models;
+    models_.insert(models_.end(), std::begin(kProceduralKinds), std::end(kProceduralKinds));
+    ground_textures_ = ground_textures;
+}
+
+std::string EditorLand::TakeMessage() {
+    std::string taken;
+    taken.swap(message_);
+    return taken;
+}
+
+void EditorLand::Close() {
+    document_.SetLand(nullptr);
+    land_.reset();
+    land_key_.clear();
+    plant_key_.clear();
+}
+
+// Opens the land of `level`, which is the document's as it was when asked.
+void EditorLand::Open(const Level& level, bool cook) {
+    Close();
+    LevelLandSettings settings;
+    settings.folder = folder_;
+    settings.cook = cook;
+    settings.synchronous = synchronous_;
+    auto land = std::make_unique<LevelLand>();
+    std::string error;
+    if (!land->Open({&renderer_, assets_, nullptr}, level, settings, error)) {
+        message_ = "land: " + error;
+        return;
+    }
+    land_ = std::move(land);
+    land_key_ = MakeLandKey(level);
+    plant_key_ = MakePlantKey(level);
+    document_.SetLand(land_.get());
+    message_ = "land: shown";
+    if (!land_->GetWarnings().empty()) {
+        message_ = "land: " + land_->GetWarnings()[0];
+        if (land_->GetWarnings().size() > 1) {
+            message_ += " (and " + std::to_string(land_->GetWarnings().size() - 1) + " more)";
+        }
+    }
+}
+
+void EditorLand::LevelChanged() {
+    if (build_ != Build::None) {
+        return;  // opened when the build ends
+    }
+    Close();
+    const Level& level = document_.GetLevel();
+    if (level.world.empty()) {
+        return;
+    }
+    if (!folder_.empty() && !synchronous_ && !IsLevelLandCooked(level, folder_)) {
+        message_ = "land: not built with these settings (Land window, Build)";
+        return;
+    }
+    Open(level, synchronous_);
+}
+
+void EditorLand::StartBuild() {
+    std::string error;
+    if (!CheckLevelLand(document_.GetLevel(), error)) {
+        message_ = "land: " + error;
+        return;
+    }
+    build_level_ = document_.GetLevel();
+    build_ = Build::Generating;
+    RunBuildStep();
+}
+
+// The slow part first, with the old land still shown; then the land goes, its files are cooked again.
+void EditorLand::RunBuildStep() {
+    worker_done_ = false;
+    worker_ = std::thread([this, step = build_] {
+        bool cooked = false;
+        worker_ok_ = step == Build::Generating ? GenerateLevelTerrain(build_level_, folder_, worker_error_)
+                                               : CookLevelLand(build_level_, folder_, cooked, worker_error_);
+        worker_done_ = true;
+    });
+}
+
+void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality& quality, bool editing) {
+    if (build_ != Build::None && worker_done_) {
+        worker_.join();
+        if (!worker_ok_) {
+            message_ = "land: " + worker_error_;
+            build_ = Build::None;
+            if (!land_) {
+                LevelChanged();
+            }
+        } else if (build_ == Build::Generating) {
+            Close();
+            build_ = Build::Cooking;
+            RunBuildStep();
+        } else {
+            build_ = Build::None;
+            Open(build_level_, false);  // the document may have gone on since
+        }
+    }
+    if (!land_) {
+        return;
+    }
+    if (document_.GetLevel().world.empty() && build_ == Build::None) {
+        Close();
+        return;
+    }
+    land_->SetWater(document_.GetLevel().water);
+    if (!editing) {
+        const std::string key = MakePlantKey(document_.GetLevel());
+        if (key != plant_key_) {
+            std::string error;
+            if (!land_->RebuildPlants(document_.GetLevel(), error)) {
+                message_ = "plants: " + error;
+            } else if (!land_->GetWarnings().empty()) {
+                message_ = land_->GetWarnings()[0];
+            }
+            plant_key_ = key;
+        }
+    }
+    land_->Update(camera_position, quality);
+    if (synchronous_) {
+        land_->FinishLoading();
+    }
+}
+
+void EditorLand::Draw(const Camera& camera) {
+    if (land_) {
+        land_->Draw(camera);
+    }
+}
+
+void EditorLand::Window(const std::function<void()>& start_edit) {
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x - 380.0f, 590.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(380.0f, 280.0f), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Land")) {
+        ImGui::End();
+        return;
+    }
+    const Level& level = document_.GetLevel();
+    if (build_ != Build::None) {
+        ImGui::Text("%s... (minutes for a large land)", build_ == Build::Generating ? "generating" : "cooking into patches");
+    } else if (folder_.empty()) {
+        ImGui::TextDisabled("no land folder (--land): the land cannot be built here");
+    } else {
+        ImGui::BeginDisabled(level.world.empty());
+        if (ImGui::Button("Build")) {
+            StartBuild();
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (level.world.empty()) {
+            ImGui::TextDisabled("name a world (Terrain) to give the level a land");
+        } else if (!land_) {
+            ImGui::TextUnformatted("no land shown");
+        } else if (MakeLandKey(level) == land_key_) {
+            ImGui::TextDisabled("up to date, %d plants around", land_->GetPlantCount());
+        } else {
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "changed: Build shows it");
+        }
+    }
+    if (++shown_frames_ == 1 && show_all_ && !folder_.empty() && !level.world.empty()) {
+        StartBuild();
+    }
+    const auto tab_flags = [this](int tab) {
+        return show_all_ && (shown_frames_ / 4) % 4 == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+    };
+    if (ImGui::BeginTabBar("land_tabs")) {
+        if (ImGui::BeginTabItem("Terrain", nullptr, tab_flags(0))) {
+            TerrainTab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Ground", nullptr, tab_flags(1))) {
+            GroundTab(start_edit);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Plants", nullptr, tab_flags(2))) {
+            PlantsTab(start_edit);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Water", nullptr, tab_flags(3))) {
+            WaterTab();
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+}
+
+void EditorLand::TerrainTab() {
+    const Level level = document_.GetLevel();
+    std::string error;
+    std::string world = level.world;
+    char number[40];
+    std::snprintf(number, sizeof(number), "%.17g", level.world_patch_size);
+    std::string patch = number;
+    std::snprintf(number, sizeof(number), "%.9g", static_cast<double>(level.world_background_spacing));
+    std::string background = number;
+    ImGui::PushItemWidth(150.0f);
+    bool changed = TextField("world (name of the cooked land)", world);
+    changed |= TextField("patch size", patch);
+    changed |= TextField("background spacing", background);
+    if (changed && !document_.SetWorldSettings(world, std::atof(patch.c_str()), static_cast<float>(std::atof(background.c_str())), error)) {
+        message_ = error;
+    }
+    bool at_lake = level.start_at_lake;
+    glm::dvec2 position = level.start_position;
+    float turn = level.start_turn_degrees;
+    bool start_changed = ImGui::Checkbox("the player starts above the largest lake", &at_lake);
+    if (!at_lake) {
+        ImGui::InputScalarN("start x, z", ImGuiDataType_Double, &position.x, 2);
+        start_changed |= ImGui::IsItemDeactivatedAfterEdit();
+        ImGui::InputFloat("start turn", &turn);
+        start_changed |= ImGui::IsItemDeactivatedAfterEdit();
+    }
+    if (start_changed) {
+        document_.SetPlayerStart(at_lake, position, turn);
+    }
+    ImGui::SeparatorText("Generator (docs: terrain_generator.h)");
+    for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
+        std::string text = value;
+        if (TextField(name.c_str(), text) && !document_.SetTerrainSetting(name, text, error)) {
+            message_ = error;
+        }
+    }
+    ImGui::PopItemWidth();
+}
+
+void EditorLand::GroundTab(const std::function<void()>& start_edit) {
+    const Widgets widgets{start_edit};
+    std::vector<GroundLayer> layers = document_.GetGroundLayers();
+    bool changed = false;
+    for (size_t i = 0; i < layers.size() && !changed; ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        GroundLayer& layer = layers[i];
+        if (show_all_) {
+            ImGui::SetNextItemOpen(true);
+        }
+        if (ImGui::CollapsingHeader((std::to_string(i + 1) + "  " + layer.texture + "###layer").c_str())) {
+            changed |= widgets.Choice("texture", layer.texture, ground_textures_);
+            changed |= widgets.Number("tile (meters)", layer.tile_size, 0.05f, 0.05f, 1000.0f);
+            changed |= widgets.Number("strength", layer.rule.strength, 0.01f, 0.001f, 100.0f);
+            changed |= widgets.Patches(layer.rule.patch_size, layer.rule.patch_cover);
+            changed |= widgets.Conditions(layer.rule.conditions);
+            changed |= ListButtons(layers, i);
+        }
+        ImGui::PopID();
+    }
+    if (layers.size() < static_cast<size_t>(kMaxTerrainWeightLayers) && ImGui::Button("+ layer")) {
+        GroundLayer layer;
+        layer.texture = ground_textures_.empty() ? std::string("ground/texture") : ground_textures_[0];
+        layers.push_back(layer);
+        changed = true;
+    }
+    std::string error;
+    if (changed && !document_.SetGroundLayers(layers, error)) {
+        message_ = error;
+    }
+}
+
+void EditorLand::PlantsTab(const std::function<void()>& start_edit) {
+    const Widgets widgets{start_edit};
+    std::vector<PlantRule> rules = document_.GetPlantRules();
+    bool changed = false;
+    for (size_t i = 0; i < rules.size() && !changed; ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        PlantRule& rule = rules[i];
+        const std::string title = (rule.is_cover ? "cover  " : "plant  ") + rule.kind + (rule.group.empty() ? "" : "  [" + rule.group + "]");
+        if (show_all_) {
+            ImGui::SetNextItemOpen(true);
+        }
+        if (ImGui::CollapsingHeader((title + "###rule").c_str())) {
+            changed |= widgets.Choice("kind", rule.kind, models_);
+            changed |= widgets.Tick("ground cover (grows around the camera)", rule.is_cover);
+            changed |= widgets.Number("density (per m2)", rule.density, 0.0005f, 0.0f, 100.0f);
+            if (rule.is_cover) {
+                float nth = static_cast<float>(rule.every_nth);
+                if (widgets.Number("every n-th variant", nth, 0.05f, 1.0f, 100.0f, "%.0f")) {
+                    rule.every_nth = static_cast<int>(nth);
+                    changed = true;
+                }
+            } else {
+                changed |= widgets.Number("spacing (meters)", rule.spacing, 0.02f, 0.05f, 1000.0f);
+                changed |= widgets.Number("area around the start (0 = all)", rule.area, 1.0f, 0.0f, 100000.0f);
+                changed |= widgets.Tick("floats on water", rule.on_water);
+                std::string group = rule.group;
+                if (TextField("group", group) && group.find(' ') == std::string::npos) {
+                    rule.group = group;
+                    changed = true;
+                }
+            }
+            changed |= widgets.Number("smallest", rule.scale_min, 0.005f, 0.01f, 100.0f);
+            changed |= widgets.Number("largest", rule.scale_max, 0.005f, 0.01f, 100.0f);
+            rule.scale_max = std::max(rule.scale_max, rule.scale_min);
+            changed |= widgets.Number("sunk (share of height)", rule.sink, 0.002f, 0.0f, 1.0f);
+            changed |= widgets.Tick("leans with the slope", rule.align_to_ground);
+            changed |= widgets.Patches(rule.patch_size, rule.patch_cover);
+            changed |= widgets.Conditions(rule.conditions);
+            const size_t count = rules.size();
+            changed |= ListButtons(rules, i);
+            if (rules.size() > count) {  // a copy grows in places of its own
+                rules[i + 1].seed = NextSeed(rules);
+            }
+        }
+        ImGui::PopID();
+    }
+    if (ImGui::Button("+ rule")) {
+        PlantRule rule;
+        rule.is_cover = true;
+        rule.kind = "procedural/short_grass";
+        rule.seed = NextSeed(rules);
+        rule.density = 1.0f;
+        rules.push_back(rule);
+        changed = true;
+    }
+    std::string error;
+    if (changed && !document_.SetPlantRules(rules, error)) {
+        message_ = error;
+    }
+}
+
+void EditorLand::WaterTab() {
+    std::string error;
+    ImGui::PushItemWidth(180.0f);
+    for (const auto& [name, value] : GetWaterMaterialSettings(document_.GetLevel().water)) {
+        std::string text = value;
+        if (TextField(name.c_str(), text) && !document_.SetWaterSetting(name, text, error)) {
+            message_ = error;
+        }
+    }
+    ImGui::PopItemWidth();
+}
+
+} // namespace poligon

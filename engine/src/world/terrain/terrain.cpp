@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <sstream>
@@ -647,6 +648,29 @@ bool ParseGroundLayers(const std::vector<std::pair<int, std::string>>& lines, st
     }
     layers = std::move(parsed);
     return true;
+}
+
+std::vector<std::string> WriteGroundLayers(const std::vector<GroundLayer>& layers) {
+    std::vector<std::string> lines;
+    char text[160];
+    for (const GroundLayer& layer : layers) {
+        lines.push_back("ground " + layer.texture);
+        std::snprintf(text, sizeof(text), "tile %.9g", static_cast<double>(layer.tile_size));
+        lines.push_back(text);
+        if (layer.rule.strength != 1.0f) {
+            std::snprintf(text, sizeof(text), "strength %.9g", static_cast<double>(layer.rule.strength));
+            lines.push_back(text);
+        }
+        for (const std::string& line : WriteMapConditions(layer.rule.conditions)) {
+            lines.push_back(line);
+        }
+        if (layer.rule.patch_size > 0.0f) {
+            std::snprintf(text, sizeof(text), "patch %.9g %.9g", static_cast<double>(layer.rule.patch_size),
+                          static_cast<double>(layer.rule.patch_cover));
+            lines.push_back(text);
+        }
+    }
+    return lines;
 }
 
 namespace {

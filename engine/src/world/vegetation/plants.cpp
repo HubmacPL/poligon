@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <numeric>
+#include <sstream>
 #include <string>
 
 #include "poligon/core/fatal_error.h"
@@ -291,6 +293,124 @@ int PlantColliderSource::GetBodyCount() const {
         count += static_cast<int>(bodies.size());
     }
     return count;
+}
+
+bool ParsePlantSettings(const std::string& text, PlantSettings& settings, std::string& error) {
+    PlantSettings parsed;
+    std::istringstream stream(text);
+    std::string line;
+    int line_number = 0;
+    const auto fail = [&](const std::string& message) {
+        error = "line " + std::to_string(line_number) + ": " + message;
+        return false;
+    };
+    bool header_seen = false;
+    while (std::getline(stream, line)) {
+        ++line_number;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        std::istringstream words(line);
+        std::string key;
+        if (!(words >> key) || key[0] == '#') {
+            continue;
+        }
+        std::vector<std::string> values;
+        for (std::string word; words >> word;) {
+            values.push_back(word);
+        }
+        if (!header_seen) {
+            if (key != "poligon-plant" || values.size() != 1 || values[0] != "1") {
+                return fail("the file must start with \"poligon-plant 1\"");
+            }
+            header_seen = true;
+            continue;
+        }
+        if (key == "plant_collider") {
+            if (values.size() != 1 || (values[0] != "none" && values[0] != "trunk" && values[0] != "block")) {
+                return fail("\"plant_collider\" takes none, trunk or block");
+            }
+            parsed.collider = values[0] == "none"    ? PlantCollider::None
+                              : values[0] == "trunk" ? PlantCollider::Trunk
+                                                     : PlantCollider::Block;
+            continue;
+        }
+        if (key == "plant_split" || key == "plant_keep_origin" || key == "plant_casts_ambient_occlusion") {
+            if (values.size() != 1 || (values[0] != "0" && values[0] != "1")) {
+                return fail("\"" + key + "\" takes 0 or 1");
+            }
+            (key == "plant_split"         ? parsed.split_variants
+             : key == "plant_keep_origin" ? parsed.keep_origin
+                                          : parsed.casts_ambient_occlusion) = values[0] == "1";
+            continue;
+        }
+        std::vector<float> numbers;
+        for (size_t i = key == "plant_parameter" ? 1 : 0; i < values.size(); ++i) {
+            char* end = nullptr;
+            numbers.push_back(std::strtof(values[i].c_str(), &end));
+            if (*end != '\0' || !std::isfinite(numbers.back())) {
+                return fail("\"" + values[i] + "\" is not a number");
+            }
+        }
+        if (key == "plant_parameter") {
+            if (numbers.empty()) {
+                return fail("\"plant_parameter\" takes a name and its values");
+            }
+            parsed.shader_parameters.push_back({values[0], numbers});
+        } else if (key == "plant_distances") {
+            float previous = 0.0f;
+            for (const float distance : numbers) {
+                if (!(distance > previous)) {
+                    return fail("\"plant_distances\" takes how far each level reaches, each further than the one before");
+                }
+                previous = distance;
+            }
+            if (numbers.empty()) {
+                return fail("\"plant_distances\" needs at least one distance");
+            }
+            parsed.level_distances = numbers;
+        } else if (key == "plant_wind") {
+            if (numbers.size() != 2) {
+                return fail("\"plant_wind\" takes bend and flutter");
+            }
+            parsed.wind_bend = numbers[0];
+            parsed.wind_flutter = numbers[1];
+        } else {
+            float* value = key == "plant_distance_without_impostor" ? &parsed.distance_without_impostor
+                           : key == "plant_shadow_distance"         ? &parsed.shadow_distance
+                           : key == "plant_normal_up"               ? &parsed.normal_up
+                           : key == "plant_occlusion_direct"        ? &parsed.occlusion_direct
+                           : key == "plant_trunk_radius"            ? &parsed.trunk_radius
+                                                                    : nullptr;
+            if (numbers.size() != 1 || (value == nullptr && key != "plant_shadow_bias")) {
+                return fail("\"" + key + "\" is not a plant setting with one number");
+            }
+            if (value != nullptr) {
+                *value = numbers[0];
+            } else {
+                parsed.shadow_level_bias = static_cast<int>(numbers[0]);
+            }
+        }
+    }
+    if (!header_seen) {
+        error = "the file is empty";
+        return false;
+    }
+    settings = std::move(parsed);
+    return true;
+}
+
+bool LoadPlantSettings(const AssetLibrary& library, const std::string& model, PlantSettings& settings, std::string& error) {
+    std::vector<std::uint8_t> bytes;
+    if (!library.ReadFile(model + ".pplant", bytes)) {
+        settings = PlantSettings();
+        return true;
+    }
+    if (!ParsePlantSettings(std::string(bytes.begin(), bytes.end()), settings, error)) {
+        error = model + ".pplant: " + error;
+        return false;
+    }
+    return true;
 }
 
 } // namespace poligon

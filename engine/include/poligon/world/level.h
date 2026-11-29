@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "poligon/core/math.h"
+#include "poligon/render/renderer.h"
 #include "poligon/world/terrain_generator.h"
 
 namespace poligon {
@@ -26,6 +27,9 @@ namespace poligon {
 //     world worlds/forest
 //     world.patch_size 512
 //     world.background_spacing 64
+//
+//     # The water's look: WaterMaterial by name (poligon/world/water.h).
+//     water.wave_strength 0.15
 //
 //     # Where the player starts: "lake" (on a slope above the largest lake, looking at it)
 //     # or map x, z in meters and the direction to look in degrees.
@@ -57,6 +61,8 @@ struct Level {
     glm::dvec2 start_position{0.0};
     float start_turn_degrees = 0.0f;
     std::vector<LevelObject> objects;
+    // The lakes' look; only what differs from the defaults is written to the file.
+    WaterMaterial water;
     // Lines this file did not understand by itself, for parts of the engine that read the
     // same file (plant rules): each with its line number.
     std::vector<std::pair<int, std::string>> other_lines;

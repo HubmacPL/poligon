@@ -66,3 +66,5 @@ poligon_add_render_test(impostor_light_test ${CMAKE_BINARY_DIR}/bin/shaders/test
 poligon_add_material_shader(impostor_light_test NAME test_leaf SOURCE shaders/test_leaf.material.hlsl)
 # The far forest: strips of painted trees beyond the plants' patches.
 poligon_add_render_test(far_forest_test ${CMAKE_BINARY_DIR}/test_output)
+# A level's whole land: its text, plant settings from the asset list, cooking, bodies, plants made again.
+poligon_add_render_test(level_land_test ${CMAKE_BINARY_DIR}/test_output)

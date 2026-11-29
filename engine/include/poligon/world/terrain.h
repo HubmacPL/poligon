@@ -185,5 +185,7 @@ struct GroundLayer {
 const std::vector<std::string>& GetGroundLayerWords();
 // Reads ground layers from Level::other_lines; errors name the line.
 bool ParseGroundLayers(const std::vector<std::pair<int, std::string>>& lines, std::vector<GroundLayer>& layers, std::string& error);
+// The lines of layers as ParseGroundLayers reads them.
+std::vector<std::string> WriteGroundLayers(const std::vector<GroundLayer>& layers);
 
 } // namespace poligon

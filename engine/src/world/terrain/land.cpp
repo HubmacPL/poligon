@@ -545,14 +545,10 @@ bool CookLand(const LandFromHeightMap& land, const std::string& name, std::uint6
     return CookPatches(land, name, settings_hash, cooked_folder, error);
 }
 
-bool CookLevelWorld(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder, const char* terrain_cache,
-                    bool& cooked, std::string& error) {
-    cooked = false;
-    if (level.world.empty()) {
-        error = "the level names no streamed world";
-        return false;
-    }
-    // Everything the cooked files depend on, in one number.
+namespace {
+
+// Everything a level's cooked world depends on, in one number.
+std::uint64_t HashLevelWorld(const Level& level, const std::vector<GroundLayer>& layers) {
     std::uint64_t hash = 1469598103934665603ull;
     const std::uint64_t generator = HashTerrainGeneratorSettings(level.terrain);
     const int format = 3;  // 2: the lake viewpoint, 3: the occlusion floor
@@ -563,14 +559,31 @@ bool CookLevelWorld(const Level& level, const std::vector<GroundLayer>& layers, 
     for (const GroundLayer& layer : layers) {
         hash = HashBytes(hash, &layer.rule, sizeof(layer.rule));
     }
+    return hash;
+}
+
+} // namespace
+
+bool IsLevelWorldCooked(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder) {
     const std::filesystem::path description = std::filesystem::path(cooked_folder) / (level.world + ".pworld");
     std::vector<std::uint8_t> bytes;
     ReadFileBytes(description, bytes);
     LandInfo existing;
     std::uint64_t existing_hash = 0;
-    if (!bytes.empty() && ReadInfo(bytes, existing, existing_hash) && existing_hash == hash) {
-        return true;  // up to date
+    return !bytes.empty() && ReadInfo(bytes, existing, existing_hash) && existing_hash == HashLevelWorld(level, layers);
+}
+
+bool CookLevelWorld(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder, const char* terrain_cache,
+                    bool& cooked, std::string& error) {
+    cooked = false;
+    if (level.world.empty()) {
+        error = "the level names no streamed world";
+        return false;
     }
+    if (IsLevelWorldCooked(level, layers, cooked_folder)) {
+        return true;
+    }
+    const std::uint64_t hash = HashLevelWorld(level, layers);
     TerrainMaps maps;
     bool generated = false;
     if (!LoadOrGenerateTerrain(level.terrain, terrain_cache, maps, generated, error)) {

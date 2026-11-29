@@ -7,6 +7,8 @@
 #include "poligon/assets/assets.h"
 #include "poligon/editor/editor.h"
 #include "poligon/scene/scene_level.h"
+#include "poligon/world/level_land.h"
+#include "poligon/world/water.h"
 
 namespace poligon {
 
@@ -73,6 +75,16 @@ struct EditorDocument::Impl {
     std::vector<Snapshot> undo;
     std::vector<Snapshot> redo;
     int change_depth = 0;
+    const LevelLand* land = nullptr;
+    // The heights of things put by hand, found again only when the thing changes: asking the land
+    // may read a patch from a file.
+    struct ObjectHeight {
+        LevelObject object;
+        const LoadedModel* model = nullptr;
+        double height = 0.0;
+        bool known = false;
+    };
+    std::vector<ObjectHeight> object_heights;
 
     std::string Text() const { return WriteSceneLevel(*scene, level); }
 
@@ -102,6 +114,23 @@ struct EditorDocument::Impl {
         if (change_depth == 0 && !undo.empty() && undo.back().text == Text()) {
             undo.pop_back();
         }
+    }
+
+    // Layers and rules as the level's lines, taken only when they read back.
+    bool SetLandLines(const std::vector<GroundLayer>& layers, const std::vector<PlantRule>& rules, std::string& error) {
+        Level changed = level;
+        WriteLevelLand(changed, layers, rules);
+        std::vector<GroundLayer> read_layers;
+        std::vector<PlantRule> read_rules;
+        // Lines have no numbers until the level is saved, so the message keeps only its reason.
+        if (!ReadLevelLand(changed, read_layers, read_rules, error)) {
+            error = error.substr(error.find(": ") == std::string::npos ? 0 : error.find(": ") + 2);
+            return false;
+        }
+        Remember();
+        level.other_lines = changed.other_lines;
+        ForgetIfSame();
+        return true;
     }
 
     void RemoveEntities() {
@@ -199,6 +228,7 @@ EditorDocument::EditorDocument(const SceneServices& services, PrefabSource prefa
     impl.prefabs = std::move(prefabs);
     impl.register_components = std::move(register_components);
     impl.level_words = std::move(level_words);
+    impl.level_words.insert(impl.level_words.end(), GetLevelLandWords().begin(), GetLevelLandWords().end());
     impl.world = std::make_unique<flecs::world>();
     RegisterEngineTypes(*impl.world);
     impl.scene = std::make_unique<Scene>(*impl.world, impl.services);
@@ -509,6 +539,95 @@ void EditorDocument::SetObject(int index, const LevelObject& object) {
     impl.ForgetIfSame();
 }
 
+bool EditorDocument::SetTerrainSetting(const std::string& name, const std::string& value, std::string& error) {
+    Impl& impl = *impl_;
+    TerrainGeneratorSettings settings = impl.level.terrain;
+    if (!SetTerrainGeneratorSetting(settings, name, value)) {
+        error = "\"" + value + "\" is not a value of terrain." + name;
+        return false;
+    }
+    impl.Remember();
+    impl.level.terrain = settings;
+    impl.ForgetIfSame();
+    return true;
+}
+
+bool EditorDocument::SetWaterSetting(const std::string& name, const std::string& values, std::string& error) {
+    Impl& impl = *impl_;
+    std::istringstream stream(values);
+    std::vector<std::string> words;
+    for (std::string word; stream >> word;) {
+        words.push_back(word);
+    }
+    WaterMaterial water = impl.level.water;
+    if (!SetWaterMaterialSetting(water, name, words)) {
+        error = "\"" + values + "\" is not a value of water." + name;
+        return false;
+    }
+    impl.Remember();
+    impl.level.water = water;
+    impl.ForgetIfSame();
+    return true;
+}
+
+bool EditorDocument::SetWorldSettings(const std::string& world, double patch_size, float background_spacing, std::string& error) {
+    Impl& impl = *impl_;
+    Level changed = impl.level;
+    changed.world = world;
+    changed.world_patch_size = patch_size;
+    changed.world_background_spacing = background_spacing;
+    const bool bad_name = world.find_first_of(" \t#\\:") != std::string::npos || world.find("..") != std::string::npos ||
+                          (!world.empty() && world.front() == '/');
+    if (bad_name || !(patch_size > 0.0) || !(background_spacing > 0.0f)) {
+        error = bad_name ? "a world's name has letters, digits, _ - . and / only" : "patch size and background spacing must be above zero";
+        return false;
+    }
+    impl.Remember();
+    impl.level = changed;
+    impl.ForgetIfSame();
+    return true;
+}
+
+void EditorDocument::SetPlayerStart(bool at_lake, const glm::dvec2& position, float turn_degrees) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    impl.level.start_at_lake = at_lake;
+    impl.level.start_position = position;
+    impl.level.start_turn_degrees = turn_degrees;
+    impl.ForgetIfSame();
+}
+
+std::vector<GroundLayer> EditorDocument::GetGroundLayers() const {
+    std::vector<GroundLayer> layers;
+    std::vector<PlantRule> rules;
+    std::string error;
+    ReadLevelLand(impl_->level, layers, rules, error);
+    return layers;
+}
+
+std::vector<PlantRule> EditorDocument::GetPlantRules() const {
+    std::vector<GroundLayer> layers;
+    std::vector<PlantRule> rules;
+    std::string error;
+    ReadLevelLand(impl_->level, layers, rules, error);
+    return rules;
+}
+
+bool EditorDocument::SetGroundLayers(const std::vector<GroundLayer>& layers, std::string& error) {
+    Impl& impl = *impl_;
+    return impl.SetLandLines(layers, GetPlantRules(), error);
+}
+
+bool EditorDocument::SetPlantRules(const std::vector<PlantRule>& rules, std::string& error) {
+    Impl& impl = *impl_;
+    return impl.SetLandLines(GetGroundLayers(), rules, error);
+}
+
+void EditorDocument::SetLand(const LevelLand* land) {
+    impl_->land = land;
+    impl_->object_heights.clear();
+}
+
 void EditorDocument::BeginChange() {
     Impl& impl = *impl_;
     if (impl.change_depth++ == 0) {
@@ -576,8 +695,22 @@ void EditorDocument::UpdateWorldTransforms() {
 }
 
 Transform EditorDocument::GetObjectTransform(int index) const {
-    const LevelObject& object = impl_->level.objects[static_cast<size_t>(index)];
-    return Transform(glm::dvec3(object.position.x, 0.0, object.position.y),
+    Impl& impl = *impl_;
+    const LevelObject& object = impl.level.objects[static_cast<size_t>(index)];
+    double height = 0.0;
+    if (impl.land != nullptr) {
+        impl.object_heights.resize(impl.level.objects.size());
+        Impl::ObjectHeight& kept = impl.object_heights[static_cast<size_t>(index)];
+        const LoadedModel* model = impl.services.assets != nullptr ? impl.services.assets->FindModel(object.asset) : nullptr;
+        if (!kept.known || kept.model != model || kept.object.asset != object.asset || kept.object.position != object.position ||
+            kept.object.turn_degrees != object.turn_degrees || kept.object.scale != object.scale) {
+            const glm::vec3 low = model != nullptr ? model->model.bounds_min : glm::vec3(0.0f);
+            const glm::vec3 high = model != nullptr ? model->model.bounds_max : glm::vec3(0.0f);
+            kept = {object, model, FindFootprintHeight(*impl.land, object, low, high), true};
+        }
+        height = kept.height;
+    }
+    return Transform(glm::dvec3(object.position.x, height, object.position.y),
                      glm::angleAxis(glm::radians(object.turn_degrees), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(object.scale));
 }
 
