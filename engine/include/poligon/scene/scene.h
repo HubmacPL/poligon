@@ -337,6 +337,10 @@ public:
     std::vector<flecs::entity> GetChildren(flecs::entity entity, bool with_prefab_children = false) const;
     // The prefab an entity was made from ("" for none).
     std::string GetPrefab(flecs::entity entity) const;
+    // Names from the top down joined by / ("tower/flag"); an entity without a name is #N, the N-th such among
+    // its siblings (those prefabs made too), from 0. 0 when there is none.
+    flecs::entity FindEntityByPath(const std::string& path) const;
+    std::string GetEntityPath(flecs::entity entity) const;
     // The entity a prefab made this one with: itself when it was made from a prefab at the top or by a
     // level, else the nearest above it; 0 when no prefab has to do with it.
     flecs::entity GetPrefabRoot(flecs::entity entity) const;

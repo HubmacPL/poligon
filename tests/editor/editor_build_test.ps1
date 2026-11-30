@@ -128,6 +128,55 @@ try {
     Expect ($built.ok -and $i -eq $count + 1 -and (Send 'level.text').data -ceq $text) 'exchanges in a row'
     Expect (@(Get-ChildItem "$Folder\.poligon_editor\modules" -Directory).Count -eq 1) 'one copy of the module is kept'
 
+    # Play in the editor: the same game as the program's, by the tick; input, values, pictures, kept values, and
+    # the code exchanged while it runs.
+    $level = "$Folder\levels\compare.level"
+    [IO.File]::WriteAllText($level, (Send 'level.text').data)
+    $host_out = & (Join-Path $Bin 'poligon_game_host.exe') "$Folder\build\bin\build_game_module.dll" --project "$Folder\build_game.poligon" --level $level --headless --ticks 120
+    $hash = (($host_out | Where-Object { $_ -match '^state_hash=' }) -replace 'state_hash=', '').Trim()
+    $before = (Send 'level.text').data
+    $start = Send 'play.start', 'paused=1', 'build=0'
+    Expect ($start.ok -and $start.data.tick -eq 0 -and $start.data.paused) "a game is started at tick 0: $($start.error.reason)"
+    $step = Send 'play.step', 'ticks=120'
+    Expect ($step.data.tick -eq 120 -and $step.data.state_hash -eq $hash) "after 120 ticks it is in the state of the program's ($($step.data.state_hash), $hash)"
+    Expect ((Send 'level.text').data -ceq $before) 'the level is not touched'
+    $null = Send 'window.show', 'name=Game'
+    Expect ((Send 'play.actions').data.name -contains 'forward') 'its actions are known'
+    $from = ((Send 'play.get', 'entity=player').data.'Transform.position' -split ' ')[2]
+    $null = Send 'play.input', 'action=forward', 'value=1'
+    $null = Send 'play.step', 'ticks=30'
+    $null = Send 'play.input'
+    $to = ((Send 'play.get', 'entity=player').data.'Transform.position' -split ' ')[2]
+    Expect ([math]::Abs([double]$to - [double]$from) -gt 0.3) 'the player walks when an action is held'
+    Expect ((Send 'play.input', 'action=fly').error.allowed -contains 'jump') 'an action it has not: those it has'
+    Expect ((Send 'play.picture', "path=$Folder\game.png", 'width=160', 'height=90').ok -and (Test-Path "$Folder\game.png")) 'a picture of it'
+    Expect ((Send 'play.state', "path=$Folder\state.json").ok -and (Get-Content "$Folder\state.json" -Raw).Contains('player')) 'its state as JSON'
+    Expect ((Send 'play.set', 'entity=crate_1', 'member=RigidBody.mass', 'value=77').ok -and (Send 'entity.get', 'entity=crate_1').data.components.RigidBody.mass -ne '77') 'a value is set in the game alone'
+    Expect ((Send 'play.keep', 'entity=crate_1', 'member=RigidBody.mass').ok -and (Send 'entity.get', 'entity=crate_1').data.components.RigidBody.mass -eq '77') 'and kept in the level'
+    Expect ((Send 'history.undo', 'steps=1').ok -and (Send 'level.text').data -ceq $before) 'as one step'
+    Edit-File 'scripts\black_bear.cpp' 'script.speed.z * it' '2.0f * script.speed.z * it'
+    Expect ((Send 'build.run').ok) 'new code is built while it runs'
+    $status = Send 'play.status'
+    Expect ($status.data.playing -and $status.data.tick -eq 150 -and (Send 'play.get', 'entity=crate_1').data.'RigidBody.mass' -eq '77') 'the game goes on with it from where it was'
+    Expect ((Send 'play.step', 'ticks=5').data.tick -eq 155) 'tick by tick'
+    Expect ((Send 'play.stop').ok -and -not (Send 'play.status').data.playing -and (Send 'level.text').data -ceq $before) 'it ends, and the level is as it was'
+    Expect ((Send 'play.start', 'paused=1', "record=$Folder\walk.rec").ok) 'it is built and started again, recording'
+    $null = Send 'play.input', 'action=forward', 'value=1'
+    $recorded = (Send 'play.step', 'ticks=40').data.state_hash
+    $null = Send 'play.stop'
+    $null = Send 'play.start', 'paused=1', 'build=0', "replay=$Folder\walk.rec"
+    Expect ((Send 'play.step', 'ticks=40').data.state_hash -eq $recorded) 'the recording played gives the same state'
+    if ($Window) {
+        $null = Send 'play.pause', 'on=0'
+        Start-Sleep -Milliseconds 600
+        Expect ((Send 'play.status').data.tick -gt 45) 'with a window time passes by itself'
+        $null = Send 'play.pause', 'on=1'
+    } else {
+        Expect (-not (Send 'play.pause', 'on=0').ok) 'without a window it does not'
+    }
+    $null = Send 'play.stop'
+    Expect (-not (Send 'play.step').ok) 'nothing to step then'
+
     # Play builds first, and starts the game with the level as it is here.
     $null = Send 'entity.add', 'name=only_here'
     Edit-File 'game.cpp' 'void OnCreateWorld() override {' "void OnStart() override {`n        if (GetScene().FindEntity(`"only_here`")) { std::ofstream(`"$($Folder.Replace('\', '/'))/played.txt`") << `"played`"; }`n    }`n    void OnCreateWorld() override {"

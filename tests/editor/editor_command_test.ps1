@@ -184,6 +184,8 @@ try {
     Expect ((Send 'entity.set_material', 'entity=crate_1', 'material=props/gold').ok -and (Send 'material.list').data[0].used -eq 1) 'it is given to an entity'
     Expect ((Send 'entity.set_material', 'entity=crate_1', 'material=nothing').error.allowed -contains 'props/gold') 'one that is not there: those there are'
     $shader = Send 'shader.new', 'name=paint', 'material=painted'
+    # A build folder with AddressSanitizer is no package: there is no shader tool beside its editor.
+    if ($shader.ok -or $shader.error.reason -notmatch 'no shader tool') {
     Expect ($shader.ok) "a shader is made and built: $($shader.error.reason)"
     $described = Send 'material.describe', 'name=painted'
     Expect (@($described.data.members | Where-Object { $_.name -eq 'parameter.tint' -and $_.type -eq 'float3' }).Count -eq 1) 'its parameters are known'
@@ -204,6 +206,38 @@ try {
     [IO.File]::WriteAllText("$Folder\materials\painted.material", "poligon-material 1`nshader nothing`n")
     Start-Sleep -Milliseconds 1500
     Expect (@((Send 'level.check').data | Where-Object { $_.where -eq 'crate_1' -and $_.kind -eq 'missing_asset' }).Count -eq 1) 'the level check knows a material whose shader is missing'
+    }
+    $null = Send 'level.open', 'path=start', 'discard=1'
+
+    # Models and textures changed beside are cooked and loaded again, also while a game runs.
+    function Write-Box([double]$half) {
+        $corners = foreach ($x in -1, 1) { foreach ($y in -1, 1) { foreach ($z in -1, 1) { "v $($x * $half) $($y * $half) $($z * $half)" } } }
+        $faces = 'f 1 2 4 3', 'f 5 7 8 6', 'f 1 5 6 2', 'f 3 4 8 7', 'f 1 3 7 5', 'f 2 6 8 4'
+        [IO.File]::WriteAllText("$Folder\assets\box.obj", ((@($corners) + $faces) -join "`n") + "`n")
+    }
+    Write-Box 0.3
+    Copy-Item "$Folder\a.png" "$Folder\assets\paint.png"
+    [IO.File]::AppendAllText("$Folder\assets\assets.txt", "`nmodel box`nsource box.obj`n`ntexture paint_color`nsource paint.png`nformat rgba8`n")
+    for ($i = 0; $i -lt 80 -and (Send 'files.list').data.models -notcontains 'box'; $i++) { Start-Sleep -Milliseconds 100 }
+    Expect ((Send 'files.list').data.models -contains 'box') 'a model added to the list is cooked by itself'
+    $null = Send 'entity.add', 'name=box', 'model=box', 'position=0 1 -3'
+    $null = Send 'material.new', 'name=textured'
+    Expect ((Send 'material.set', 'name=textured', 'member=texture.base_color', 'value=paint_color').ok) 'a material takes a texture of the list'
+    $null = Send 'entity.set_material', 'entity=box', 'material=textured'
+    $null = Send 'view.picture', "path=$Folder\small.png", 'width=160', 'height=90', 'position=0 1 0', 'turn=0', 'tilt=0'
+    Expect ((Send 'play.start', 'paused=1').ok -and (Send 'play.step', 'ticks=10').data.tick -eq 10) 'a game is started'
+    Write-Box 0.8
+    for ($i = 0; $i -lt 100 -and (Get-Content (Join-Path $Folder 'editor.log') -Raw) -notmatch 'loaded again:.* box'; $i++) { Start-Sleep -Milliseconds 100 }
+    Expect ((Get-Content (Join-Path $Folder 'editor.log') -Raw) -match 'loaded again:.* box') 'a changed model is loaded again'
+    Expect ((Send 'play.status').data.tick -eq 10 -and (Send 'play.step').data.tick -eq 11) 'the game goes on from its tick'
+    $null = Send 'play.stop'
+    $null = Send 'view.picture', "path=$Folder\large.png", 'width=160', 'height=90', 'position=0 1 0', 'turn=0', 'tilt=0'
+    Expect ((Send 'picture.compare', "a=$Folder\small.png", "b=$Folder\large.png").data.different_pixels -gt 300) 'and shown'
+    Copy-Item "$Folder\gold.png" "$Folder\assets\paint.png" -Force
+    (Get-Item "$Folder\assets\paint.png").LastWriteTime = Get-Date
+    for ($i = 0; $i -lt 100 -and (Get-Content (Join-Path $Folder 'editor.log') -Raw) -notmatch 'loaded again:.* paint_color'; $i++) { Start-Sleep -Milliseconds 100 }
+    $null = Send 'view.picture', "path=$Folder\painted.png", 'width=160', 'height=90', 'position=0 1 0', 'turn=0', 'tilt=0'
+    Expect ((Send 'picture.compare', "a=$Folder\large.png", "b=$Folder\painted.png").data.different_pixels -gt 100) 'so is a texture'
     $null = Send 'level.open', 'path=start', 'discard=1'
 
     # The editor killed with unsaved changes: the next one finds the copy.

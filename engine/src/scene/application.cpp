@@ -3,7 +3,9 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <optional>
+#include <sstream>
 
 #include "poligon/assets/assets.h"
 #include "poligon/assets/material_asset.h"
@@ -17,6 +19,7 @@
 #include "poligon/physics/physics.h"
 #include "poligon/render/graphics_quality.h"
 #include "poligon/render/renderer.h"
+#include "poligon/scene/game_session.h"
 #include "poligon/scene/project.h"
 #include "poligon/scene/scene_level.h"
 #include "poligon/world/level_land.h"
@@ -29,11 +32,14 @@ struct Application::Context {
     ApplicationConfig config;
     CommandLineOptions options;
     std::string program_folder;
-    std::optional<Renderer> renderer;
+    // Of RunApplication; a GameSession uses the host's.
+    std::optional<Renderer> own_renderer;
+    Renderer* renderer = nullptr;
     Input input;
     std::optional<PhysicsWorld> physics;
     std::optional<AudioSystem> audio;
-    AssetLibrary assets;
+    AssetLibrary own_assets;
+    AssetLibrary* assets = &own_assets;
     std::optional<flecs::world> world;
     std::optional<Scene> scene;
     RenderSettings settings;
@@ -42,6 +48,7 @@ struct Application::Context {
     std::string level_path;
     StateHashLog hash_log;
     GameLoop* loop = nullptr;
+    bool quit = false;  // a session's
     // Things put by hand in the level (Level::objects): static, not entities.
     struct PlacedObject {
         const LoadedModel* model = nullptr;
@@ -94,7 +101,7 @@ bool OpenLand(Application::Context& context, std::string& error) {
     }
     LevelLandServices services;
     services.renderer = &*context.renderer;
-    services.assets = &context.assets;
+    services.assets = context.assets;
     services.physics = context.physics ? &*context.physics : nullptr;
     LevelLandSettings settings;
     settings.folder = context.land_folder;
@@ -118,16 +125,16 @@ void PlaceObjects(Application::Context& context) {
         names.push_back(object.asset);
     }
     if (!names.empty()) {
-        context.assets.RequestModels(names);
-        if (!context.assets.FinishLoading(*context.renderer)) {
-            for (const std::string& error : context.assets.GetLoadErrors()) {
+        context.assets->RequestModels(names);
+        if (!context.assets->FinishLoading(*context.renderer)) {
+            for (const std::string& error : context.assets->GetLoadErrors()) {
                 std::fprintf(stderr, "%s: %s\n", context.config.name.c_str(), error.c_str());
             }
         }
     }
     for (const LevelObject& object : context.level.objects) {
         Application::Context::PlacedObject placed;
-        placed.model = context.assets.FindModel(object.asset);
+        placed.model = context.assets->FindModel(object.asset);
         placed.transform = Transform(glm::dvec3(object.position.x, FindObjectHeight(context, object, placed.model), object.position.y),
                                      glm::angleAxis(glm::radians(object.turn_degrees), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(object.scale));
         if (placed.model != nullptr && context.physics) {
@@ -157,7 +164,8 @@ void PlaceObjects(Application::Context& context) {
     }
 }
 
-bool LoadLevelInto(Application::Context& context, const std::string& path, std::string& error) {
+// `path`: the level's file, for what it names beside it; its text is `text`.
+bool LoadLevelText(Application::Context& context, const std::string& text, const std::string& path, std::string& error) {
     // Away with the old level's entities (deleting them also removes their bodies and players).
     std::vector<flecs::entity> old;
     context.world->each([&old](flecs::entity entity, const SceneEntity&) {
@@ -173,7 +181,8 @@ bool LoadLevelInto(Application::Context& context, const std::string& path, std::
     context.level = Level();
     std::vector<std::string> words = context.config.level_words;
     words.insert(words.end(), GetLevelLandWords().begin(), GetLevelLandWords().end());
-    if (!LoadSceneLevel(path.c_str(), *context.scene, context.level, error, words)) {
+    if (!ParseSceneLevel(text, *context.scene, context.level, error, words)) {
+        error = path + ": " + error;
         return false;
     }
     context.level_path = path;
@@ -201,6 +210,88 @@ bool LoadLevelInto(Application::Context& context, const std::string& path, std::
     return true;
 }
 
+bool LoadLevelInto(Application::Context& context, const std::string& path, std::string& error) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        error = "cannot open " + path;
+        return false;
+    }
+    std::ostringstream stream;
+    stream << file.rdbuf();
+    return LoadLevelText(context, stream.str(), path, error);
+}
+
+// The land's bodies around everything that moves by physics, before the tick: by the game's
+// state alone, never by what has been loaded for drawing.
+void RequireLand(Application::Context& context) {
+    if (!context.land || !context.physics) {
+        return;
+    }
+    std::vector<glm::dvec3> moving;
+    // A child's place is its WorldTransform (of the last tick); a root's own Transform is right
+    // even before its first tick.
+    const auto add = [&moving](flecs::entity entity, const Transform& place) {
+        const WorldTransform* world = entity.parent() ? entity.try_get<WorldTransform>() : nullptr;
+        moving.push_back(world != nullptr ? world->position : place.position);
+    };
+    context.world->each([&add](flecs::entity entity, const RigidBody& body, const Transform& place) {
+        if (body.kind == RigidBodyKind::Dynamic) {
+            add(entity, place);
+        }
+    });
+    context.world->each([&add](flecs::entity entity, const CharacterController&, const Transform& place) { add(entity, place); });
+    context.land->RequirePatches(moving);
+}
+
+void TickGame(Application& application, Application::Context& context, const TickInfo& tick) {
+    application.OnTick(tick);
+    context.time_seconds += tick.delta_seconds;
+    RequireLand(context);
+    context.world->progress(static_cast<float>(tick.delta_seconds));
+    context.hash_log.AfterTick(*context.world, tick.tick_index + 1);
+}
+
+// The scene's camera; on a land without one the view at the level's start.
+Camera GetGameCamera(Application& application, Application::Context& context) {
+    Camera camera;
+    if (!context.scene->GetCamera(camera) && context.land) {
+        const LevelStart start = context.land->GetStart();
+        const double turn = glm::radians(static_cast<double>(start.turn_degrees));
+        camera.position = start.position + glm::dvec3(0.0, static_cast<double>(kLandViewpointEyeHeight), 0.0);
+        camera.target = camera.position + glm::dvec3(-std::sin(turn), 0.0, -std::cos(turn));
+        camera.far_plane = 12000.0f;
+    }
+    application.OnCamera(camera);
+    return camera;
+}
+
+// From BeginFrame to before EndFrame.
+void DrawGame(Application& application, Application::Context& context, const Camera& camera, double frame_seconds, RenderTargetHandle target) {
+    Renderer& renderer = *context.renderer;
+    Environment environment = context.settings.environment;
+    PostSettings post = context.settings.post;
+    ApplyGraphicsQuality(context.settings.quality, environment, post);
+    environment.frame_seconds = static_cast<float>(frame_seconds);
+    // Game time, so that a replay moves the plants and the water as the recording did.
+    environment.wind_time = static_cast<float>(context.time_seconds);
+    if (context.land) {
+        context.land->Update(camera.position, context.settings.quality);
+    }
+    renderer.SetPostSettings(post);
+    context.scene->LoadMaterials();
+    renderer.BeginFrame(camera, context.settings.sun, environment, target);
+    if (context.land) {
+        context.land->Draw(camera);
+    }
+    context.scene->Draw(renderer);
+    for (const Application::Context::PlacedObject& object : context.objects) {
+        if (object.model != nullptr) {
+            DrawModel(renderer, object.model->render, object.transform);
+        }
+    }
+    application.OnDraw();
+}
+
 class LoopGame : public Game {
 public:
     LoopGame(Application& application, Application::Context& context) : application_(application), context_(context) {}
@@ -213,25 +304,11 @@ public:
         }
     }
 
-    void FixedUpdate(GameLoop& /*loop*/, const TickInfo& tick) override {
-        application_.OnTick(tick);
-        context_.time_seconds += tick.delta_seconds;
-        RequireLand();
-        context_.world->progress(static_cast<float>(tick.delta_seconds));
-        context_.hash_log.AfterTick(*context_.world, tick.tick_index + 1);
-    }
+    void FixedUpdate(GameLoop& /*loop*/, const TickInfo& tick) override { TickGame(application_, context_, tick); }
 
     void Render(GameLoop& /*loop*/, const FrameInfo& frame) override {
         Renderer& renderer = *context_.renderer;
-        Camera camera;
-        if (!context_.scene->GetCamera(camera) && context_.land) {
-            const LevelStart start = context_.land->GetStart();
-            const double turn = glm::radians(static_cast<double>(start.turn_degrees));
-            camera.position = start.position + glm::dvec3(0.0, static_cast<double>(kLandViewpointEyeHeight), 0.0);
-            camera.target = camera.position + glm::dvec3(-std::sin(turn), 0.0, -std::cos(turn));
-            camera.far_plane = 12000.0f;
-        }
-        application_.OnCamera(camera);
+        Camera camera = GetGameCamera(application_, context_);
         if (renderer.IsDebugUiActive()) {
             if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
                 context_.show_windows = !context_.show_windows;
@@ -249,28 +326,7 @@ public:
         if (context_.free_camera_on) {
             camera = context_.free_camera.ToCamera(camera);
         }
-        Environment environment = context_.settings.environment;
-        PostSettings post = context_.settings.post;
-        ApplyGraphicsQuality(context_.settings.quality, environment, post);
-        environment.frame_seconds = static_cast<float>(frame.delta_seconds);
-        // Game time, so that a replay moves the plants and the water as the recording did.
-        environment.wind_time = static_cast<float>(context_.time_seconds);
-        if (context_.land) {
-            context_.land->Update(camera.position, context_.settings.quality);
-        }
-        renderer.SetPostSettings(post);
-        context_.scene->LoadMaterials();
-        renderer.BeginFrame(camera, context_.settings.sun, environment);
-        if (context_.land) {
-            context_.land->Draw(camera);
-        }
-        context_.scene->Draw(renderer);
-        for (const Application::Context::PlacedObject& object : context_.objects) {
-            if (object.model != nullptr) {
-                DrawModel(renderer, object.model->render, object.transform);
-            }
-        }
-        application_.OnDraw();
+        DrawGame(application_, context_, camera, frame.delta_seconds, RenderTargetHandle{});
         if (renderer.IsDebugUiActive() && context_.show_windows) {
             ShowRenderSettingsWindow(renderer, context_.settings, context_.settings_path.c_str());
             ShowFrameStatsWindow(renderer);
@@ -281,28 +337,6 @@ public:
     }
 
 private:
-    // The land's bodies around everything that moves by physics, before the tick: by the game's
-    // state alone, never by what has been loaded for drawing.
-    void RequireLand() {
-        if (!context_.land || !context_.physics) {
-            return;
-        }
-        std::vector<glm::dvec3> moving;
-        // A child's place is its WorldTransform (of the last tick); a root's own Transform is right
-        // even before its first tick.
-        const auto add = [&moving](flecs::entity entity, const Transform& place) {
-            const WorldTransform* world = entity.parent() ? entity.try_get<WorldTransform>() : nullptr;
-            moving.push_back(world != nullptr ? world->position : place.position);
-        };
-        context_.world->each([&add](flecs::entity entity, const RigidBody& body, const Transform& place) {
-            if (body.kind == RigidBodyKind::Dynamic) {
-                add(entity, place);
-            }
-        });
-        context_.world->each([&add](flecs::entity entity, const CharacterController&, const Transform& place) { add(entity, place); });
-        context_.land->RequirePatches(moving);
-    }
-
     Application& application_;
     Application::Context& context_;
 };
@@ -331,7 +365,7 @@ AudioSystem& Application::GetAudio() {
     return *context_->audio;
 }
 AssetLibrary& Application::GetAssets() {
-    return context_->assets;
+    return *context_->assets;
 }
 RenderSettings& Application::GetRenderSettings() {
     return context_->settings;
@@ -358,6 +392,7 @@ bool Application::IsHeadless() const {
     return context_->options.headless;
 }
 void Application::Quit() {
+    context_->quit = true;
     if (context_->loop != nullptr) {
         context_->loop->RequestQuit();
     }
@@ -401,7 +436,166 @@ bool UseProject(ApplicationConfig& config, const std::string& program_folder, co
     return true;
 }
 
+// The world and the scene, with what the modules above give it; then the game's own part.
+void MakeWorld(Application& application, Application::Context& context, bool with_assets) {
+    const ApplicationConfig& config = context.config;
+    context.world.emplace();
+    RegisterEngineTypes(*context.world);
+    SceneServices services;
+    services.renderer = context.renderer;
+    services.assets = with_assets ? context.assets : nullptr;
+    services.physics = context.physics ? &*context.physics : nullptr;
+    services.audio = context.audio ? &*context.audio : nullptr;
+    context.scene.emplace(*context.world, services);
+    if (!config.prefab_folder.empty()) {
+        context.scene->SetPrefabSource(MakePrefabFolderSource(Resolve(context.program_folder, config.prefab_folder)));
+    }
+    if (!config.material_folder.empty()) {
+        context.scene->SetMaterialSource(MakeMaterialFolderSource(Resolve(context.program_folder, config.material_folder)));
+    }
+    application.OnCreateWorld();
+}
+
 } // namespace
+
+// --- A game inside another program ---
+
+struct GameSession::Impl {
+    Application::Context context;
+    Application* application = nullptr;
+    bool started = false;
+    std::int64_t ticks = 0;
+    std::int64_t first_tick = 0;
+};
+
+GameSession::GameSession() : impl_(std::make_unique<Impl>()) {}
+
+GameSession::~GameSession() {
+    if (impl_->application != nullptr) {
+        if (impl_->started) {
+            impl_->application->OnShutdown();
+        }
+        // In the order of RunApplication's end: what a game holds goes while its world is there.
+        impl_->context.objects.clear();
+        impl_->context.land.reset();
+        impl_->context.scene.reset();
+        impl_->context.world.reset();
+        impl_->application->context_ = nullptr;
+    }
+}
+
+bool GameSession::Start(Application& application, const ApplicationConfig& given_config, const GameSessionSetup& setup, std::string& error) {
+    Application::Context& context = impl_->context;
+    context.config = given_config;
+    context.program_folder = setup.program_folder;
+    context.options.headless = setup.headless;
+    if (!setup.project.empty() && !UseProject(context.config, context.program_folder, setup.project, error)) {
+        return false;
+    }
+    if (!setup.prefab_folder.empty()) {
+        context.config.prefab_folder = setup.prefab_folder;
+    }
+    if (!setup.material_folder.empty()) {
+        context.config.material_folder = setup.material_folder;
+    }
+    context.renderer = setup.renderer;
+    if (setup.assets != nullptr) {
+        context.assets = setup.assets;
+    }
+    context.settings = setup.render_settings;
+    context.land_folder = setup.land_folder.empty() ? Resolve(context.program_folder, context.config.land_folder) : setup.land_folder;
+    application.context_ = &context;
+    impl_->application = &application;
+    impl_->first_tick = setup.first_tick;
+    context.time_seconds = static_cast<double>(setup.first_tick) / context.config.ticks_per_second;
+    application.OnSetUpInput(context.input);
+    if (!setup.replay_path.empty()) {
+        if (!context.input.StartReplay(setup.replay_path.c_str(), context.config.ticks_per_second, error)) {
+            return false;
+        }
+    } else {
+        context.input.UseManualDevices();
+    }
+    if (!setup.record_path.empty() && !context.input.StartRecording(setup.record_path.c_str(), context.config.ticks_per_second, error)) {
+        return false;
+    }
+    if (context.config.physics) {
+        context.physics.emplace();
+    }
+    if (context.config.audio) {
+        AudioConfig audio_config;
+        audio_config.use_device = !setup.headless;
+        context.audio.emplace(audio_config);
+    }
+    MakeWorld(application, context, setup.assets != nullptr);
+    if (!LoadLevelText(context, setup.level_text, setup.level_path, error)) {
+        return false;
+    }
+    application.OnStart();
+    impl_->started = true;
+    return true;
+}
+
+void GameSession::Tick() {
+    Application::Context& context = impl_->context;
+    context.input.AdvanceTick(impl_->ticks);
+    TickInfo tick{};
+    tick.tick_index = impl_->first_tick + impl_->ticks;
+    tick.delta_seconds = 1.0 / static_cast<double>(context.config.ticks_per_second);
+    tick.time_seconds = static_cast<double>(tick.tick_index) * tick.delta_seconds;
+    TickGame(*impl_->application, context, tick);
+    ++impl_->ticks;
+}
+
+void GameSession::Draw(RenderTargetHandle target, const Camera* camera, double frame_seconds) {
+    BeginDraw(target, camera, frame_seconds);
+    impl_->context.renderer->EndFrame();
+}
+
+void GameSession::BeginDraw(RenderTargetHandle target, const Camera* camera, double frame_seconds) {
+    const Camera own = GetGameCamera(*impl_->application, impl_->context);
+    DrawGame(*impl_->application, impl_->context, camera != nullptr ? *camera : own, frame_seconds, target);
+}
+
+void GameSession::DrawDebugWindows() {
+    impl_->application->OnDebugWindows();
+}
+
+std::int64_t GameSession::GetTickCount() const {
+    return impl_->first_tick + impl_->ticks;
+}
+
+int GameSession::GetTicksPerSecond() const {
+    return impl_->context.config.ticks_per_second;
+}
+
+bool GameSession::WantsToQuit() const {
+    return impl_->context.quit;
+}
+
+Scene& GameSession::GetScene() {
+    return *impl_->context.scene;
+}
+
+flecs::world& GameSession::GetWorld() {
+    return *impl_->context.world;
+}
+
+Input& GameSession::GetInput() {
+    return impl_->context.input;
+}
+
+LevelLand* GameSession::GetLand() {
+    return impl_->context.land.get();
+}
+
+Camera GameSession::GetCamera() {
+    return GetGameCamera(*impl_->application, impl_->context);
+}
+
+std::string GameSession::GetLevelText() const {
+    return WriteSceneLevel(*impl_->context.scene, impl_->context.level);
+}
 
 int RunApplication(Application& application, const ApplicationConfig& given_config, int argc, char** argv) {
     InstallCrashHandler();
@@ -501,7 +695,8 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     renderer_config.post = context.settings.post;
     renderer_config.debug_ui = true;
     ApplyGraphicsQuality(context.settings.quality, renderer_config);
-    context.renderer.emplace(renderer_config);
+    context.own_renderer.emplace(renderer_config);
+    context.renderer = &*context.own_renderer;
 
     if (config.physics) {
         context.physics.emplace();
@@ -528,7 +723,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     for (std::string& path : asset_paths) {
         path = Resolve(context.program_folder, path);
     }
-    if (!asset_paths.empty() && !context.assets.Open(asset_paths, error)) {
+    if (!asset_paths.empty() && !context.assets->Open(asset_paths, error)) {
         std::fprintf(stderr, "%s: %s\n", name, error.c_str());
         return 2;
     }
@@ -538,21 +733,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     if (land_option != given.extra.end()) {
         context.land_folder = std::filesystem::absolute(land_option->second, path_error).string();
     }
-    context.world.emplace();
-    RegisterEngineTypes(*context.world);
-    SceneServices services;
-    services.renderer = &*context.renderer;
-    services.assets = asset_paths.empty() ? nullptr : &context.assets;
-    services.physics = context.physics ? &*context.physics : nullptr;
-    services.audio = context.audio ? &*context.audio : nullptr;
-    context.scene.emplace(*context.world, services);
-    if (!config.prefab_folder.empty()) {
-        context.scene->SetPrefabSource(MakePrefabFolderSource(Resolve(context.program_folder, config.prefab_folder)));
-    }
-    if (!config.material_folder.empty()) {
-        context.scene->SetMaterialSource(MakeMaterialFolderSource(Resolve(context.program_folder, config.material_folder)));
-    }
-    application.OnCreateWorld();
+    MakeWorld(application, context, !asset_paths.empty());
 
     std::string level = config.level;
     const auto level_option = given.extra.find("level");

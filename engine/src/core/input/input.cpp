@@ -38,7 +38,7 @@ const SDL_Scancode kKeyToScancode[static_cast<int>(Key::Count)] = {
     SDL_SCANCODE_F11,   SDL_SCANCODE_F12,   SDL_SCANCODE_ESCAPE,
 };
 
-void ReadLiveDeviceState(InputDeviceState& state) {
+void ReadRawDeviceState(InputDeviceState& state) {
     state = InputDeviceState{};
     if (!SDL_WasInit(SDL_INIT_VIDEO)) {
         return;
@@ -56,7 +56,10 @@ void ReadLiveDeviceState(InputDeviceState& state) {
     state.mouse_buttons[static_cast<int>(MouseButton::Left)] = (buttons & SDL_BUTTON_LMASK) != 0;
     state.mouse_buttons[static_cast<int>(MouseButton::Right)] = (buttons & SDL_BUTTON_RMASK) != 0;
     state.mouse_buttons[static_cast<int>(MouseButton::Middle)] = (buttons & SDL_BUTTON_MMASK) != 0;
+}
 
+void ReadLiveDeviceState(InputDeviceState& state) {
+    ReadRawDeviceState(state);
     // While a debug window (poligon/debug/debug_ui.h) is using the mouse or the keyboard, the
     // game sees them as untouched: dragging a slider must not also turn the camera.
     if (ImGui::GetCurrentContext() != nullptr) {
@@ -172,6 +175,22 @@ void Input::BindMouseMotion(InputAction action, MouseAxis axis, float scale) {
     const int index = CheckAction(action, "Input::BindMouseMotion");
     const BindingKind kind = axis == MouseAxis::X ? BindingKind::MouseMotionX : BindingKind::MouseMotionY;
     bindings_.push_back(Binding{index, kind, 0, scale});
+}
+
+InputDeviceState ReadInputDevices() {
+    InputDeviceState state;
+    ReadRawDeviceState(state);
+    return state;
+}
+
+void Input::HoldAction(InputAction action, float value) {
+    const int index = CheckAction(action, "HoldAction");
+    held_values_.resize(action_names_.size(), 0.0f);
+    held_values_[static_cast<size_t>(index)] = value;
+}
+
+void Input::ReleaseActions() {
+    held_values_.clear();
 }
 
 void Input::UseLiveDevices() {
@@ -422,6 +441,9 @@ void Input::AdvanceTick(std::int64_t tick_index) {
     }
     case Source::Manual:
         ComputeFromDevices(manual_state_);
+        for (size_t i = 0; i < held_values_.size(); ++i) {
+            values_[i] += held_values_[i];
+        }
         break;
     case Source::Replay:
         // Recorded values stay until the recording changes them. After its end everything is 0.

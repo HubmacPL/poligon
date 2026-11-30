@@ -189,6 +189,7 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
 }
 
 EditorApp::~EditorApp() {
+    StopSession();
     server_.Answer(false, "the editor ends");
     if (renderer_.IsDebugUiActive()) {
         ImGui::SaveIniSettingsToDisk(layout_file_.c_str());
@@ -282,7 +283,15 @@ Camera EditorApp::GetViewCamera() const {
 void EditorApp::Tick() {
     WatchPrefabs();
     WatchMaterials();
+    WatchAssetList();
     FinishShaders();
+    // What may not be done while a frame is drawn.
+    std::vector<std::function<void()>> later;
+    later.swap(later_);
+    for (const std::function<void()>& what : later) {
+        what();
+    }
+    AdvancePlay();
     if (builder_.TakeFinished()) {
         FinishBuild();
     }
@@ -317,7 +326,6 @@ void EditorApp::Tick() {
 
 void EditorApp::Frame() {
     Tick();
-    WatchAssetList();
     WatchLevelFile();
     if (land_.TakeAdded()) {
         // The entities on the land that has come: one undo with what added it.
@@ -338,14 +346,18 @@ void EditorApp::Frame() {
         Say(land_message);
     }
     if (!renderer_.IsDebugUiActive()) {
-        DrawScene(camera, RenderTargetHandle{}, false);
+        if (!DrawPlay(camera, RenderTargetHandle{})) {
+            DrawScene(camera, RenderTargetHandle{}, false);
+        }
         return;
     }
     thumbnails_.Update();
     const int width = std::clamp(static_cast<int>(scene_size_.x), 16, 8192);
     const int height = std::clamp(static_cast<int>(scene_size_.y), 16, 8192);
     renderer_.ResizeRenderTarget(scene_target_, width, height);
-    DrawScene(camera, scene_target_, true);
+    if (!DrawPlay(camera, scene_target_)) {
+        DrawScene(camera, scene_target_, true);
+    }
     // The window holds nothing but the editor's windows.
     Environment nothing;
     nothing.shadows = false;
@@ -488,12 +500,36 @@ fs::file_time_type EditorApp::AssetListTime() const {
     return ec ? fs::file_time_type::min() : time;
 }
 
-// Once a second: an asset list that was changed beside is cooked.
+bool EditorApp::Cook(std::string& text) {
+    bool good = true;
+    const auto before = LookAtCooked();
+    text = CookProject(project_, renderer_, good);
+    failed_.clear();
+    ReadAssetNames();
+    Later([this, before] { ReloadCooked(before); });
+    return good;
+}
+
+// Every second or so: an asset list or a source that was changed beside is cooked, and what was loaded of it
+// is loaded again. A large folder of sources is looked at less often.
 void EditorApp::WatchAssetList() {
-    if (!project_.path.empty() && ++frames_ % 60 == 0 && AssetListTime() != list_time_) {
+    const auto now = std::chrono::steady_clock::now();
+    if (project_.path.empty() || commands_.IsLive() || now - source_time_ < source_wait_) {
+        return;
+    }
+    const std::string look = std::to_string(AssetListTime().time_since_epoch().count()) + "\n" + LookAtFiles(project_.GetPath(project_.asset_sources), "");
+    source_time_ = std::chrono::steady_clock::now();
+    source_wait_ = std::max<std::chrono::steady_clock::duration>(std::chrono::milliseconds(500), (source_time_ - now) * 50);
+    if (seen_sources_.empty()) {
+        seen_sources_ = new_sources_ = look;
+        return;
+    }
+    if (look != seen_sources_ && look == new_sources_) {
+        seen_sources_ = look;
         list_time_ = AssetListTime();
         commands_.Run("project.cook", "editor");
     }
+    new_sources_ = look;
 }
 
 std::string EditorApp::LookAtFiles(const std::string& folder, const std::string& ending) const {

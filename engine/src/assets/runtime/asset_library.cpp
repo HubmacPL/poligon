@@ -1097,6 +1097,17 @@ bool AssetLibrary::UnloadModel(Renderer& renderer, const std::string& name) {
     return true;
 }
 
+bool AssetLibrary::UnloadTexture(Renderer& renderer, const std::string& name) {
+    const bool had_image = impl_->images.erase(name) > 0;
+    const auto found = impl_->textures.find(name);
+    if (found == impl_->textures.end()) {
+        return had_image;
+    }
+    renderer.DestroyTexture(found->second);
+    impl_->textures.erase(found);
+    return true;
+}
+
 ModelTextureStats AssetLibrary::GetModelTextureStats() const {
     ModelTextureStats stats;
     MutexLock lock(impl_->requests_mutex);

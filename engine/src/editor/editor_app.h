@@ -26,7 +26,9 @@
 #include "poligon/render/shader_package.h"
 #include "poligon/render/render_settings.h"
 #include "poligon/render/renderer.h"
+#include "poligon/core/fixed_step_clock.h"
 #include "poligon/scene/game_module.h"
+#include "poligon/scene/game_session.h"
 #include "poligon/scene/project.h"
 #include "poligon/assets/material_asset.h"
 #include "scene_marks.h"
@@ -140,6 +142,32 @@ private:
     void AddBuildCommands();
     void ProblemsWindow();
 
+    // --- editor_play.cpp ---
+    // What a game in the editor starts from: a level's text, and where it goes on.
+    struct PlayStart {
+        std::string text;
+        std::int64_t first_tick = 0;
+        bool paused = false;
+        std::string record_path;
+        std::string replay_path;
+    };
+    void Later(std::function<void()> what);
+    bool StartPlay(const PlayStart& start, std::string& error);
+    void StopSession();
+    void StopPlay();
+    bool KeepPlay(PlayStart& kept);
+    void GoOnPlaying(const PlayStart& kept);
+    void CapturePlay();
+    void ReleasePlay();
+    void AdvancePlay();
+    void StepPlay(int ticks);
+    bool DrawPlay(const Camera& editor_camera, RenderTargetHandle target);
+    std::map<std::string, std::filesystem::file_time_type> LookAtCooked() const;
+    void ReloadCooked(const std::map<std::string, std::filesystem::file_time_type>& before);
+    bool Cook(std::string& text);
+    void AddPlayCommands();
+    void GameWindow();
+
     // --- editor_materials.cpp ---
     std::string MaterialPath(const std::string& name) const;
     bool ReadMaterialText(const std::string& name, std::string& text) const;
@@ -198,6 +226,19 @@ private:
     // Before everything that may use its code.
     std::unique_ptr<LoadedGameModule> module_;
     std::filesystem::file_time_type module_time_ = std::filesystem::file_time_type::min();
+    // A game running in the editor; after the module, whose code it is.
+    Application* game_ = nullptr;
+    void (*destroy_game_)(Application*) = nullptr;
+    std::unique_ptr<GameSession> session_;
+    std::unique_ptr<FixedStepClock> play_clock_;
+    std::chrono::steady_clock::time_point play_time_ = std::chrono::steady_clock::now();
+    double play_frame_seconds_ = 0.0;
+    bool paused_ = false;
+    bool play_captured_ = false;
+    bool play_own_camera_ = false;
+    std::string play_selected_;
+    char play_filter_[64] = {};
+    std::vector<std::function<void()>> later_;
     EditorDocument document_;
     EditorCommands commands_;
     CommandUi ui_;
@@ -264,6 +305,10 @@ private:
     std::vector<MaterialStep> material_redo_;
     std::string seen_materials_;
     std::string new_materials_;
+    std::string seen_sources_;
+    std::string new_sources_;
+    std::chrono::steady_clock::time_point source_time_ = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration source_wait_ = std::chrono::seconds(1);
     std::string seen_shaders_;
     std::string new_shaders_;
     std::chrono::steady_clock::time_point material_time_ = std::chrono::steady_clock::now();

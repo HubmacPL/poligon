@@ -156,6 +156,10 @@ public:
     // Models cooked before textures were shared (.pmodel versions 2 to 5) have textures of their
     // own, freed with them.
     bool UnloadModel(Renderer& renderer, const std::string& name);
+    // Frees a texture loaded by LoadTexture (and an image by LoadImage), so that it is read again when it is
+    // next asked for: its file was cooked anew. Nothing may be drawn with it afterwards. Outside BeginFrame
+    // and EndFrame. False when it is not loaded.
+    bool UnloadTexture(Renderer& renderer, const std::string& name);
     ModelTextureStats GetModelTextureStats() const;
 
 private:

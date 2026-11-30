@@ -248,7 +248,27 @@ void EditorLand::Open(const Level& level, bool cook) {
     }
 }
 
+bool EditorLand::Suspend() {
+    if (build_ != Build::None) {
+        return false;
+    }
+    Close();
+    suspended_ = true;
+    return true;
+}
+
+void EditorLand::Resume() {
+    if (suspended_) {
+        suspended_ = false;
+        LevelChanged();
+        message_.clear();  // it is as it was
+    }
+}
+
 void EditorLand::LevelChanged() {
+    if (suspended_) {
+        return;  // Resume does it
+    }
     if (build_ != Build::None) {
         return;  // opened when the build ends
     }
@@ -266,7 +286,7 @@ void EditorLand::LevelChanged() {
 
 void EditorLand::LevelReloaded() {
     const Level& level = document_.GetLevel();
-    if (build_ != Build::None || level.world.empty() || (land_ && MakeLandKey(level) == land_key_)) {
+    if (suspended_ || build_ != Build::None || level.world.empty() || (land_ && MakeLandKey(level) == land_key_)) {
         return;  // the same land, or none: Update sees to it
     }
     if (folder_.empty() || IsLevelLandCooked(level, folder_)) {
@@ -285,6 +305,10 @@ bool EditorLand::TakeAdded() {
 // A first land for a level without one: 1 x 1 km of hills with a hollow, grass and flowers, built at
 // once. One step to undo; everything can be changed afterwards.
 void EditorLand::AddLand(CommandResult& result) {
+    if (suspended_) {
+        result.Fail("a game runs in the editor: stop it first", {"play.stop"});
+        return;
+    }
     if (folder_.empty()) {
         result.Fail("there is nowhere to put the land: open a project, or start the editor with --land FOLDER");
         return;
@@ -351,6 +375,10 @@ void EditorLand::AddLand(CommandResult& result) {
 }
 
 void EditorLand::StartBuild(CommandResult& result) {
+    if (suspended_) {
+        result.Fail("a game runs in the editor: stop it first", {"play.stop"});
+        return;
+    }
     std::string error;
     if (folder_.empty()) {
         result.Fail("there is nowhere to put the land: open a project, or start the editor with --land FOLDER");

@@ -118,50 +118,8 @@ struct EditorDocument::Impl {
         return false;
     }
 
-    flecs::entity Find(const std::string& entity_path) const {
-        std::vector<flecs::entity> siblings = scene->GetRoots();
-        flecs::entity found;
-        size_t start = 0;
-        while (start <= entity_path.size()) {
-            const size_t slash = std::min(entity_path.find('/', start), entity_path.size());
-            const std::string part = entity_path.substr(start, slash - start);
-            found = flecs::entity();
-            int unnamed = 0;
-            for (const flecs::entity entity : siblings) {
-                const std::string name = entity.name().c_str();
-                if (name.empty() ? part == "#" + std::to_string(unnamed++) : part == name) {
-                    found = entity;
-                    break;
-                }
-            }
-            if (!found || slash == entity_path.size()) {
-                return found;
-            }
-            siblings = scene->GetChildren(found, true);
-            start = slash + 1;
-        }
-        return flecs::entity();
-    }
-
-    std::string PathOf(flecs::entity entity) const {
-        if (!entity || !entity.is_alive()) {
-            return std::string();
-        }
-        const flecs::entity parent = entity.parent();
-        const bool has_parent = parent && parent.has<SceneEntity>();
-        std::string name = entity.name().c_str();
-        if (name.empty()) {
-            int unnamed = 0;
-            for (const flecs::entity sibling : has_parent ? scene->GetChildren(parent, true) : scene->GetRoots()) {
-                if (sibling == entity) {
-                    break;
-                }
-                unnamed += sibling.name().length() == 0 ? 1 : 0;
-            }
-            name = "#" + std::to_string(unnamed);
-        }
-        return has_parent ? PathOf(parent) + "/" + name : name;
-    }
+    flecs::entity Find(const std::string& entity_path) const { return scene->FindEntityByPath(entity_path); }
+    std::string PathOf(flecs::entity entity) const { return scene->GetEntityPath(entity); }
 
     // What is made at the top goes under the entity of a prefab that is edited: it has only one.
     flecs::entity TopParent() const {

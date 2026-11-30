@@ -17,7 +17,7 @@ namespace poligon {
 
 namespace {
 
-const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Land", "Files", "Console", "History", "Problems"};
+const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Game", "Land", "Files", "Console", "History", "Problems"};
 
 std::string FormatNumbers(const float* values, int count) {
     std::string text;
@@ -99,6 +99,10 @@ void EditorApp::Windows(const Camera& camera) {
         HistoryWindow();
     }
     ImGui::End();
+    if (BeginWindow("Game")) {
+        GameWindow();
+    }
+    ImGui::End();
     if (BeginWindow("Material")) {
         MaterialWindow();
     }
@@ -133,6 +137,11 @@ bool EditorApp::BeginWindow(const char* name) {
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing);
         return false;
+    }
+    // A window that a layout kept from before does not know goes beside the inspector.
+    const ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
+    if (inspector != nullptr && inspector->DockId != 0 && std::strcmp(name, "Inspector") != 0) {
+        ImGui::SetNextWindowDockID(inspector->DockId, ImGuiCond_FirstUseEver);
     }
     bool open = true;
     const bool is_scene = std::strcmp(name, "Scene") == 0;
@@ -171,6 +180,7 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("Level", left);
         ImGui::DockBuilderDockWindow("Inspector", right);
         ImGui::DockBuilderDockWindow("Material", right);
+        ImGui::DockBuilderDockWindow("Game", right);
         ImGui::DockBuilderDockWindow("Land", right);
         ImGui::DockBuilderDockWindow("Files", bottom);
         ImGui::DockBuilderDockWindow("Console", bottom);
@@ -259,8 +269,14 @@ void EditorApp::MenuBar() {
         ui_.MenuItem("shader.build", {}, nullptr, false, !project_.path.empty());
         ImGui::EndMenu();
     }
-    if (!config_.game_program.empty() || !project_.module.empty()) {
-        ui_.MenuItem("play.run", {}, builder_.IsRunning() ? "Play (building...)" : "Play", false, !builder_.IsRunning());
+    if (ImGui::BeginMenu(session_ != nullptr ? "Play (running)" : "Play")) {
+        ui_.MenuItem("play.toggle", {}, session_ != nullptr ? "Stop" : builder_.IsRunning() ? "Play (building...)" : "Play here", false, !builder_.IsRunning());
+        ui_.MenuItem("play.pause", {}, nullptr, session_ != nullptr && paused_, session_ != nullptr);
+        ui_.MenuItem("play.step", {}, "Step of one tick", false, session_ != nullptr);
+        ui_.MenuItem("play.camera", {}, "By the editor's camera", play_own_camera_);
+        ImGui::Separator();
+        ui_.MenuItem("play.run", {}, "Play in a window of its own", false, !builder_.IsRunning() && (!config_.game_program.empty() || !project_.module.empty()));
+        ImGui::EndMenu();
     }
     ImGui::EndMainMenuBar();
 }
@@ -289,6 +305,23 @@ void EditorApp::SceneWindow(const Camera& camera) {
     ImGui::SetNextItemAllowOverlap();
     ImGui::Image(static_cast<ImTextureID>(renderer_.GetDebugUiTexture(renderer_.GetRenderTargetTexture(scene_target_))), size);
     scene_hovered_ = ImGui::IsItemHovered();
+    if (session_ != nullptr) {
+        // The game: a click gives it the mouse and the keyboard.
+        ImDrawList* over = ImGui::GetWindowDrawList();
+        const std::string text = (paused_ ? "paused, tick " : "playing, tick ") + std::to_string(session_->GetTickCount()) +
+                                 (play_captured_ ? "   Escape: the mouse back" : play_own_camera_ ? "   F8: the game's camera" : paused_ ? "   F6 goes on, F7 steps" : "   click: play   F5: stop");
+        const ImVec2 room = ImGui::CalcTextSize(text.c_str());
+        over->AddRectFilled(ImVec2(corner.x + 6.0f, corner.y + 6.0f), ImVec2(corner.x + room.x + 14.0f, corner.y + room.y + 12.0f), IM_COL32(0, 0, 0, 170), 3.0f);
+        over->AddText(ImVec2(corner.x + 10.0f, corner.y + 9.0f), IM_COL32(120, 220, 120, 255), text.c_str());
+        over->AddRect(corner, ImVec2(corner.x + size.x, corner.y + size.y), IM_COL32(90, 200, 90, 255), 0.0f, 0, 2.0f);
+        if (scene_hovered_ && !paused_ && !play_own_camera_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            CapturePlay();
+        }
+        if (!play_own_camera_) {
+            scene_hovered_ = false;  // the editor's camera stays
+        }
+        return;
+    }
     const float aspect = size.x / size.y;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const EditorRay ray = GetRay(camera, (mouse.x - corner.x) / size.x, (mouse.y - corner.y) / size.y, aspect);

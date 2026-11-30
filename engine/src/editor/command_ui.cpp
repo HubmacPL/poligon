@@ -39,8 +39,8 @@ ImGuiKeyChord ParseShortcut(const std::string& text) {
             chord |= ImGuiKey_End;
         } else if (part == "Escape") {
             chord |= ImGuiKey_Escape;
-        } else if (part == "F5") {
-            chord |= ImGuiKey_F5;
+        } else if (part.size() == 2 && part[0] == 'F' && part[1] >= '1' && part[1] <= '9') {
+            chord |= ImGuiKey_F1 + (part[1] - '1');
         } else {
             return 0;
         }

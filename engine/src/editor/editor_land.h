@@ -32,6 +32,9 @@ public:
     // Every frame before the picture begins.
     void Update(const glm::dvec3& camera_position, const GraphicsQuality& quality, bool editing);
     void Draw(const Camera& camera);
+    // Not shown while a game in the editor has the land itself; false (and nothing done) while it is built.
+    bool Suspend();
+    void Resume();
     // The window's inside. Everything in it runs a command.
     void Window();
 
@@ -71,6 +74,7 @@ private:
     AssetLibrary* assets_;
     std::string folder_;
     bool synchronous_;
+    bool suspended_ = false;
     bool show_all_ = false;
     int shown_frames_ = 0;
     std::vector<std::string> models_;

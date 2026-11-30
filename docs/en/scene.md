@@ -106,6 +106,10 @@ int main(int argc, char** argv) {
 - A level that names a world has its land ([assets.md](assets.md), The level's land): `GetLand`. It is cooked into `ApplicationConfig::land_folder` (`--land PATH`) when out of date, drawn around the camera, with bodies around every dynamic body and character of the scene before each tick (by the game's state alone). Without a camera entity the view starts at the level's start. `Environment::wind_time` is game time.
 - Everything is reachable: `GetRenderer`, `GetPhysics`, `GetAudio`, `GetAssets`, `GetInput`, `GetWorld`, `GetScene`, `GetLevel`.
 
+## A game inside another program
+
+`GameSession` (`poligon/scene/game_session.h`) runs an `Application` tick by tick with the host's renderer and assets: what the editor's Play does. `Start` takes the game, its config and a level as text; `Tick` is one tick, `Draw` a picture by the game's camera or another, `GetInput().HoldAction` gives input, `GetLevelText` is everything as a level, to go on from. It has its own flecs world, physics and sound. After the same ticks from the same level its state hash is that of the game's program (`editor_build_test`: 120 ticks, the template's game with a walker, physics and scripts).
+
 ## Measured and checked
 
 - `scene_test`: a crate from a prefab falls 3 m onto a static ground box and rests at 0.48 m (Jolt's convex radius); a character walks 1 m/s for 2 s (5 m to 6.98 m) on the ground; a light under the character follows it to 1e-9 m; the level written back has the crate as its prefab plus one line, `Collider` alone, the light's changed range only; read back and written again the text is the same; two scenes from it are identical after 90 ticks; a double read back is the same to the bit; errors name the line (unknown component, enum value, block without end, missing prefab); destroying an entity removes its body.

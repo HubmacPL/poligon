@@ -134,6 +134,7 @@ public:
 
 private:
     friend int RunApplication(Application& application, const ApplicationConfig& config, int argc, char** argv);
+    friend class GameSession;
     Context* context_ = nullptr;
 };
 

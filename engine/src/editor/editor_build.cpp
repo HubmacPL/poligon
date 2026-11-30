@@ -79,6 +79,10 @@ bool EditorApp::LoadModule(std::string& error) {
         return false;
     }
     commands_.EndLive();
+    // A running game is of the old code: it goes on from its text with the new one.
+    PlayStart kept;
+    const bool playing = KeepPlay(kept);
+    StopSession();
     thumbnails_.SetComponents(nullptr);
     left_out_.clear();
     const auto register_components = loaded->Get().register_components;
@@ -92,6 +96,9 @@ bool EditorApp::LoadModule(std::string& error) {
     thumbnails_.Clear();
     for (const std::string& line : left_out_) {
         Say("left out of the level, the code does not know it: " + line, true);
+    }
+    if (playing) {
+        GoOnPlaying(kept);
     }
     return true;
 }
@@ -420,7 +427,7 @@ void EditorApp::AddBuildCommands() {
                        CloseHandle(process.hThread);
                        CloseHandle(process.hProcess);
                    }});
-    commands_.Add({"play.run", "Play", "Builds the game's code and starts the game with the level as it is here (saved beside it as NAME.play.level).", CommandKind::File, {wait}, "F5",
+    commands_.Add({"play.run", "Play in a window of its own", "Builds the game's code and starts the game as a program of its own with the level as it is here (saved beside it as NAME.play.level).", CommandKind::File, {wait}, "Ctrl+F5",
                    [this, finish](CommandCall& call, R& result) {
                        std::string error;
                        if (project_.module.empty()) {

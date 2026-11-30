@@ -938,6 +938,51 @@ std::vector<flecs::entity> Scene::ListEntities(bool with_prefab_children) const 
     return list;
 }
 
+flecs::entity Scene::FindEntityByPath(const std::string& path) const {
+    std::vector<flecs::entity> siblings = GetRoots();
+    flecs::entity found;
+    size_t start = 0;
+    while (start <= path.size()) {
+        const size_t slash = std::min(path.find('/', start), path.size());
+        const std::string part = path.substr(start, slash - start);
+        found = flecs::entity();
+        int unnamed = 0;
+        for (const flecs::entity entity : siblings) {
+            const std::string name = entity.name().c_str();
+            if (name.empty() ? part == "#" + std::to_string(unnamed++) : part == name) {
+                found = entity;
+                break;
+            }
+        }
+        if (!found || slash == path.size()) {
+            return found;
+        }
+        siblings = GetChildren(found, true);
+        start = slash + 1;
+    }
+    return flecs::entity();
+}
+
+std::string Scene::GetEntityPath(flecs::entity entity) const {
+    if (!entity || !entity.is_alive()) {
+        return std::string();
+    }
+    const flecs::entity parent = entity.parent();
+    const bool has_parent = parent && parent.has<SceneEntity>();
+    std::string name = entity.name().c_str();
+    if (name.empty()) {
+        int unnamed = 0;
+        for (const flecs::entity sibling : has_parent ? GetChildren(parent, true) : GetRoots()) {
+            if (sibling == entity) {
+                break;
+            }
+            unnamed += sibling.name().length() == 0 ? 1 : 0;
+        }
+        name = "#" + std::to_string(unnamed);
+    }
+    return has_parent ? GetEntityPath(parent) + "/" + name : name;
+}
+
 std::string Scene::SaveEntities() const {
     std::string out;
     for (const flecs::entity entity : GetRoots()) {

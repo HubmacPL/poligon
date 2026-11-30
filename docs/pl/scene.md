@@ -106,6 +106,10 @@ int main(int argc, char** argv) {
 - Poziom, który podaje świat, ma swój ląd ([assets.md](assets.md), Ląd poziomu): `GetLand`. Jest wypiekany do `ApplicationConfig::land_folder` (`--land PATH`), gdy jest nieaktualny, rysowany wokół kamery, z ciałami wokół każdego ruchomego ciała i postaci sceny przed każdym tickiem (tylko według stanu gry). Bez encji kamery widok zaczyna się w miejscu startu poziomu. `Environment::wind_time` to czas gry.
 - Wszystko jest pod ręką: `GetRenderer`, `GetPhysics`, `GetAudio`, `GetAssets`, `GetInput`, `GetWorld`, `GetScene`, `GetLevel`.
 
+## Gra wewnątrz innego programu
+
+`GameSession` (`poligon/scene/game_session.h`) uruchamia `Application` tick po ticku z rendererem i assetami gospodarza: to robi Play w edytorze. `Start` bierze grę, jej konfigurację i poziom jako tekst; `Tick` to jeden tick, `Draw` obraz z kamery gry albo innej, `GetInput().HoldAction` daje wejście, `GetLevelText` to wszystko jako poziom, z którego można iść dalej. Ma własny świat flecs, fizykę i dźwięk. Po tych samych tickach z tego samego poziomu skrót stanu jest taki jak w programie gry (`editor_build_test`: 120 ticków, gra z szablonu z postacią, fizyką i skryptami).
+
 ## Zmierzone i sprawdzone
 
 - `scene_test`: skrzynia z prefabu spada 3 m na statyczny prostopadłościan gruntu i leży na 0,48 m (promień wypukłości Jolta); postać idzie 1 m/s przez 2 s (z 5 m na 6,98 m) po ziemi; światło pod postacią idzie za nią z dokładnością 1e-9 m; zapisany poziom ma skrzynię jako jej prefab plus jeden wiersz, sam `Collider`, tylko zmieniony zasięg światła; odczytany i zapisany znów daje ten sam tekst; dwie sceny z niego są identyczne po 90 tickach; liczba double po odczycie jest ta sama co do bitu; błędy podają wiersz (nieznany komponent, wartość wyliczenia, blok bez end, brak prefabu); usunięcie encji usuwa jej ciało.

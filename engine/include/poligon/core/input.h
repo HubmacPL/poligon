@@ -39,6 +39,10 @@ struct InputDeviceState {
     float mouse_motion_y = 0.0f;
 };
 
+// The keyboard and the mouse as they are now, also while debug windows use them; mouse motion since the
+// last call. For a program that gives a game its input itself (SetDeviceState).
+InputDeviceState ReadInputDevices();
+
 // Identifies an action created by Input::AddAction.
 struct InputAction {
     int index = -1;
@@ -68,6 +72,10 @@ public:
     // Use the state given to SetDeviceState instead of real devices.
     void UseManualDevices();
     void SetDeviceState(const InputDeviceState& state);
+    // With manual devices: adds a value to an action on every tick until it is released, as if what it is
+    // bound to were held (a tool or a test that knows actions, not keys).
+    void HoldAction(InputAction action, float value);
+    void ReleaseActions();
 
     // Take action values from a recording instead of devices. Fails (returns false, fills
     // `error`) if the file is malformed, was recorded at another tick rate, or names an
@@ -126,6 +134,7 @@ private:
     std::vector<float> previous_values_;
     Source source_ = Source::None;
     InputDeviceState manual_state_;
+    std::vector<float> held_values_;
     std::int64_t next_tick_ = 0;
 
     std::vector<ReplayEvent> replay_events_;
