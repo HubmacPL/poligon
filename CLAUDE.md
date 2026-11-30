@@ -12,8 +12,8 @@ This file is the table of contents and the rule book. Details live in topic file
 - Rendering work agreed but not done yet (FSR 2, stopped: how much it would cost): [docs/en/rendering_roadmap.md](docs/en/rendering_roadmap.md)
 - ECS (flecs): rules, changes during a system, JSON state dump, state hash, repeatability test: [docs/en/ecs.md](docs/en/ecs.md)
 - Level editor: one command layer for windows, scripts and agents (`poligon editor-command`, `describe`, results that say what changed, history with authors), `EditorDocument`, the `editor` program with docked ImGui windows and ImGuizmo handles, Play, recovery after a crash, a game's own editor: [docs/en/editor.md](docs/en/editor.md)
-- The full editor: the author's plan in stages, still to be done (one command layer for windows and AI, scripts, hot reload, brushes, release): [docs/en/editor_roadmap.md](docs/en/editor_roadmap.md)
-- Game projects: the project file the editor opens and the game reads, `poligon new`, scripts, the game's code as a DLL the editor builds and exchanges (`poligon_dev.dll`, `poligon_add_game`), Build and Play, a build folder as a package: [docs/en/project.md](docs/en/project.md)
+- The full editor: the author's plan in stages, all done 2026-11-30, with its decisions and rules: [docs/en/editor_roadmap.md](docs/en/editor_roadmap.md)
+- Game projects: the project file the editor opens and the game reads, `poligon new`, scripts, the game's code as a DLL the editor builds and exchanges (`poligon_dev.dll`, `poligon_add_game`), Build and Play, a build folder as a package, releases (`poligon release`, version, icon): [docs/en/project.md](docs/en/project.md)
 - Scene and Application: entities with models, bodies, lights, sounds and cameras run by the scene's systems, levels and prefabs as text, `RunApplication` (a layer over the engine, not in `poligon_runtime`): [docs/en/scene.md](docs/en/scene.md)
 - Input as actions, bindings, recording and replay, recording file format: [docs/en/input.md](docs/en/input.md)
 - Determinism: what is guaranteed, how to compare two runs and find the tick where they diverge, what breaks it: [docs/en/determinism.md](docs/en/determinism.md)
@@ -48,9 +48,9 @@ Details, measurements and limits of every feature are in the topic files; histor
 
 Goal scene: about 1 km² of terrain with forest and a lake, one animal species, a player walking in first person. It should look impressive. The milestones that lead there (2 to 8) are behind us; what remains is the port's gap list and the open points below.
 
-Since 2026-11-17 the author's plan "a layer over the API plus an editor": A the scene and `Application` (done, [docs/en/scene.md](docs/en/scene.md)), B an editor of entities and level objects (done, [docs/en/editor.md](docs/en/editor.md)), C the land, plants and water of a level (`LevelLand`) in `Application` and the editor with their settings (done 2026-11-29, [docs/en/assets.md](docs/en/assets.md), The level's land), D brushes for terrain and plants, E game projects: a project file the editor and the game read, and `poligon new` (done 2026-11-29, before D by the author's decision, [docs/en/project.md](docs/en/project.md)). The port must not be affected: it does not link `poligon_scene`.
+Since 2026-11-17 the author's plan "a layer over the API plus an editor": A the scene and `Application` (done, [docs/en/scene.md](docs/en/scene.md)), B an editor of entities and level objects (done, [docs/en/editor.md](docs/en/editor.md)), C the land, plants and water of a level (`LevelLand`) in `Application` and the editor with their settings (done 2026-11-29, [docs/en/assets.md](docs/en/assets.md), The level's land), D brushes for terrain and plants (done 2026-11-30 as stage 7 of the editor), E game projects: a project file the editor and the game read, and `poligon new` (done 2026-11-29, before D by the author's decision, [docs/en/project.md](docs/en/project.md)). The full editor (stages 0 to 9 of [docs/en/editor_roadmap.md](docs/en/editor_roadmap.md): prefabs, materials and shaders, Play in the window with hot reload, brushes, navigation, animation and other windows, releases) is done 2026-11-30; the author has yet to try it by hand. The port must not be affected: it does not link `poligon_scene`.
 
-Sound is in (gap 50, 2026-11-16). Networking, scripting, hot reload and gamepad come after milestone 8.
+Sound is in (gap 50, 2026-11-16). Networking, Lua scripting and gamepad come after milestone 8.
 
 ## What this is
 
@@ -120,7 +120,7 @@ None at the moment.
 
 ## Open
 
-- Brushes for terrain and plants in the editor (step D); clearings in the plant rules; moving `forest_scene` onto `LevelLand` (it stays as the reference for now).
+- Clearings in the plant rules; moving `forest_scene` onto `LevelLand` (it stays as the reference for now).
 - Loading a state dump back (save games; replaying a bug from the tick before it): not done; comes with the first save-game feature.
 - Waiting for the author's decision: the text for SDL issue 16369 (not sent); what to do about 16 point and spot lights costing 0.7 to 2.1 ms (0.5 ms was asked for); a shared or background-built shape for convex hulls (`docs/en/physics.md`); shadows, the sky light map, fog and exposure for a game's own render passes; moon, stars and the night sky.
 - A game without physics not linking Jolt would need `poligon_world` split further (plants make colliders). A 32 km land would need a tiled terrain generator.

@@ -2,9 +2,9 @@
 
 Projekt gry to jeden plik tekstowy, `NAZWA.poligon`, który mówi, gdzie leży wszystko, co należy do gry. Edytor go otwiera, a gra czyta, więc żadne nie potrzebuje ścieżek w wierszu poleceń. `poligon new` (albo File, New project w edytorze) robi całą grę; buduje ją edytor.
 
-Nagłówki: `poligon/scene/project.h` (plik), `poligon/scene/game_module.h` (kod gry jako moduł), `poligon/editor/project_template.h` (nowe projekty, strona narzędzi). Programy: `tools/project_tool` (`poligon.exe`), `tools/game_host` (`poligon_game_host.exe`). CMake: `poligon_add_game` (`cmake/PoligonGame.cmake`). Przykład: `examples/scene/game_module`. Testy: `project_test`, `new_project_builds`, `editor_build_headless`, `editor_build_window`, `build_output_test`.
+Nagłówki: `poligon/scene/project.h` (plik), `poligon/scene/game_module.h` (kod gry jako moduł), `poligon/editor/project_template.h` (nowe projekty, strona narzędzi), `poligon/editor/release.h` (wydania, strona narzędzi). Programy: `tools/project_tool` (`poligon.exe`), `tools/game_host` (`poligon_game_host.exe`). CMake: `poligon_add_game` (`cmake/PoligonGame.cmake`). Przykłady: `examples/scene/game_module`, `examples/editor/project`. Testy: `project_test`, `new_project_builds`, `project_release`, `editor_build_headless`, `editor_build_window`, `build_output_test`.
 
-**Stan (2026-11-30): zrobione**, krok E planu autora (2026-11-29) i etap 2 z [editor_roadmap.md](editor_roadmap.md): kod gry jako DLL, który edytor buduje, wczytuje i wymienia podczas działania, skrypty, Play, który buduje.
+**Stan (2026-11-30): zrobione**, krok E planu autora (2026-11-29) i etap 2 z [editor_roadmap.md](editor_roadmap.md): kod gry jako DLL, który edytor buduje, wczytuje i wymienia podczas działania, skrypty, Play, który buduje; etap 9: wydania.
 
 ## Nowa gra
 
@@ -69,12 +69,38 @@ land land
 game build/bin/hunt.exe
 module build/bin/hunt_module.dll
 build build
+title The Hunt                    # to, co czytają gracze; bez tego nazwa
+version 1.0.0                     # od jednej do czterech liczb
+company Example
+icon icon.ico
+release_files release_files       # trafia do wydania bez zmian (autorzy, własny README.txt)
 ```
 
 Ścieżki są względem pliku (albo bezwzględne) i mogą mieć spacje; pominięty wiersz zachowuje domyślną wartość (te powyżej; game, editor i module: brak). Nieznane słowo albo brak wartości to błąd z numerem wiersza. Nazwa pliku `module` bez końcówki to cel CMake. Projekty sprzed 2026-11-30 mają zamiast tego `editor build/bin/hunt_editor.exe`: własny edytor z wlinkowanymi komponentami, który nadal działa; ich kodu edytor nie buduje ani nie wymienia.
 
 - `ApplicationConfig::project` i `EditorConfig::project` podają plik; szukany jest w folderze programu i do siedmiu folderów wyżej (`FindProject`), więc znajdzie się z `build/bin` i obok wydanej gry. `--project ŚCIEŻKA` go zastępuje. Uzupełnia tylko to, co config zostawia puste.
 - Gra bierze folder cooked albo leżące obok `cooked.pak`, to, co jest.
+
+## Wydanie
+
+```
+poligon release hunt.poligon [--folder FOLDER] [--preset NAZWA] [--ticks N] [--no-test] [--zip] [--json]
+```
+
+albo `release.build` w edytorze (Build, Make a release; okno Release), które uruchamia ten program w tle i wymaga zapisanego poziomu. Do `release/hunt-1.0.0-windows-x64`:
+
+1. budowane są shadery, które się zmieniły, pieczona jest lista assetów;
+2. program gry jest budowany we własnym folderze (`build/release_PRESET`) presetem CMake `release`, a gdy go nie ma, `dev` (z paczką poligon-dev `dev` jest już zoptymalizowany);
+3. każdy poziom jest rozgrywany bez okna tam, gdzie program powstał (120 ticków); przy tym powstaje ląd, którego brakuje albo który jest nieaktualny;
+4. składanie: program i DLL-e, które wymienia, `cooked.pak` (to, co wymieniają lista assetów i folder shaderów, nic więcej), poziomy, prefaby i materiały jako jawny tekst (decyzja autora z 2026-11-30), przypisania klawiszy, pliki, które poziomy wymieniają obok siebie, upieczone lądy poziomów, `licenses/`, `README.txt`, plik projektu z wierszami potrzebnymi grze i `release_files`;
+5. każdy poziom jest rozgrywany w wydaniu. Inny hash stanu niż w kroku 3, skarga gry, której wcześniej nie było, albo plik, który wydanie samo zrobiło (ląd, który musiało upiec), to błąd.
+
+Dopiero wtedy zastępowane jest poprzednie wydanie: nieudane zostawia je, jakie było, także gdy ktoś właśnie w nie gra. Folder, który istnieje i nie jest wydaniem tej gry, jest odrzucany. `NAZWA-WERSJA-windows-x64.pdb` obok służy do czytania raportów z awarii. `--json` wypisuje wiersz `RELEASE {...}` ze wszystkim (w `release.status` jest to `report`); błędy kompilatorów mają plik i wiersz, jak w buildzie.
+
+- **Wersja, tytuł, firma, ikona** to to, co Windows pokazuje o programie: `poligon_add_game` zapisuje je w pliku zasobów z pliku projektu. Ustawia się je przez `project.set`, w oknie Release albo ręcznie. `project.icon picture=PLIK` robi `icon.ico` (256, 64, 48, 32, 16 pikseli) z kwadratowego obrazka. Tytuł jest też tytułem okna.
+- Wydany program nie otwiera konsoli. To, dlaczego nie startuje (poziom, który się nie czyta), mówi wtedy w okienku, nigdy w uruchomieniu bez okna ani gdy ktoś czyta jego wyjście.
+- Projekt, którego jedynym Poligonem jest `build/dev`, dostaje wydanie Debug, z ostrzeżeniem: taki program jest wolny i działa tylko tam, gdzie jest Visual Studio. Najpierw `cmake --build --preset release` w repozytorium, i tak samo po każdej zmianie silnika (nagłówki są czytane z repozytorium, więc starszy `build/release` do nich nie pasuje).
+- W wydaniu nie ma Microsoft Visual C++ Redistributable; `README.txt` mówi, skąd go wziąć.
 
 ## W edytorze
 
@@ -91,11 +117,14 @@ build build
 - `project_test`: plik czytany, zapisany tak samo, złe odrzucane z numerem wiersza; nowy projekt się wczytuje, a jego pliki są tam, gdzie mówi, w folderze ze spacją; zła nazwa albo plik, który już jest, nie robią niczego; znaleziony dwa foldery wyżej.
 - `new_project_builds` (preset dev): `poligon new`, konfiguracja i budowanie na `build/dev`, jego własny CTest przechodzi, dwa uruchomienia gry i jedno jej modułu dają ten sam hash stanu, edytor otwiera poziom (6 encji). 14 s.
 - `editor_build_headless`, `editor_build_window` (preset dev, 36 i 26 s, tyle trwa 30 i 13 buildów): samymi poleceniami kod zbudowany przy starcie edytora, skrypt zrobiony i dany encji, składowa dodana z zachowaniem wartości pozostałych, kod, który się nie kompiluje, nie linkuje, i plik CMake nie do odczytania (z plikiem, wierszem i kodem; nic się nie zmienia), plik otwarty na wierszu, składowa o zmienionym typie z wartością pominiętą i nazwaną, cofanie przez wymianę, zatrzymany build, dwadzieścia wymian z rzędu (trzy z oknem), Play z poziomem takim, jaki jest, żadnej kopii na koniec.
+- `project_release` (preset dev, około 55 s): poleceniami edytora tytuł, wersja, ikona, shader, potem wydanie z poziomem z lądem; co w nim jest i czego nie ma; wersja i ikona czytane przez Windows; gra z archiwum w innym miejscu, bez projektu, do tego samego stanu; jeszcze raz z wiersza poleceń; błędy kompilatora, kompilatora shaderów, assetów i poziomu, po których poprzednie wydanie nadal jest; folder niebędący wydaniem i wydanie, w które ktoś gra, zostają nietknięte.
 - `build_output_test`: to, co wypisują narzędzia, odczytane jako dane.
 
 ## Uproszczenia (nazwane)
 
-- Projekt nie pakuje jeszcze wydanej gry (wypieczone assety i ląd leżą w jego folderach).
+- Wydanie rozgrywa poziomy bez okna i bez sterowania: dowodzi, że wszystko jest na miejscu i że stan jest ten sam, a nie że obraz jest ten sam.
+- Nie ma instalatora ani podpisu programu. Gracze mogą czytać i zmieniać poziomy i prefaby.
+- Wydawane są całe foldery `levels`, `prefabs` i `materials`, także to, czego nie używa żaden poziom.
 - Build nowego projektu z AddressSanitizerem wymaga paczki poligon-dev i nie ma modułu: edytor paczki to build zoptymalizowany.
 - Wartość składowej, która po zmianie nazywa się inaczej, jest pomijana; zmiana nazwy nie jest śledzona.
 - Play nie czeka na wcześniejszą grę: za każdym razem uruchamia kolejny program.

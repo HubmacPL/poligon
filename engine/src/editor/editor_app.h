@@ -47,7 +47,7 @@ class Input;
 
 class EditorApp {
 public:
-    EditorApp(const EditorConfig& config, const Project& project, const std::string& program, Renderer& renderer, AssetLibrary* assets, bool headless);
+    EditorApp(const EditorConfig& config, Project& project, const std::string& program, Renderer& renderer, AssetLibrary* assets, bool headless);
     ~EditorApp();
 
     EditorDocument& GetDocument() { return document_; }
@@ -144,6 +144,14 @@ private:
     void FillBuildResult(CommandResult& result) const;
     bool StartGame(std::string& error);
     void AddBuildCommands();
+
+    // --- editor_release.cpp ---
+    std::string GetReleaseStep() const;
+    void FinishRelease();
+    void FillReleaseResult(CommandResult& result) const;
+    void AddReleaseCommands();
+    void ReleaseWindow();
+
     void ProblemsWindow();
 
     // --- editor_play.cpp ---
@@ -246,7 +254,7 @@ private:
     void Dialogs();
 
     const EditorConfig& config_;
-    const Project& project_;
+    Project& project_;
     std::string program_;
     std::string data_folder_;
     std::string layout_file_;
@@ -282,6 +290,11 @@ private:
     bool waiting_json_ = false;
     CommandCall waiting_call_;
     BuildRunner builder_;
+    BuildRunner releaser_;  // "poligon release"
+    bool answer_after_release_ = false;
+    bool waiting_for_release_ = false;
+    std::string release_edit_;  // the field being written in
+    std::string release_text_;
     std::vector<BuildMessage> build_messages_;
     std::string build_error_;
     std::vector<std::string> left_out_;

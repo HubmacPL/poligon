@@ -21,6 +21,10 @@ bool WasEscapePressed();
 // be there to click.
 void ShowMessageBox(const char* title, const char* message);
 
+// Whether what the program writes to its error stream goes anywhere: not in a program of windows started by a
+// double click.
+bool HasErrorStream();
+
 // Memory the program has asked the system for and holds (Windows: the private bytes of the
 // process, from GetProcessMemoryInfo), in bytes. 0 where it cannot be found out.
 std::uint64_t GetProcessMemoryBytes();

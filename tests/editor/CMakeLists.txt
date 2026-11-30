@@ -74,6 +74,11 @@ if(TARGET editor AND TARGET poligon_game_host AND NOT POLIGON_ASAN AND NOT POLIG
     set_tests_properties(editor_build_${kind} PROPERTIES RESOURCE_LOCK editor_build)
   endforeach()
 endif()
+# A game's release, made by the tool and by the editor. Likewise in the plain presets only.
+if(TARGET editor AND TARGET poligon_tool AND TARGET poligon_game_host AND NOT POLIGON_ASAN AND NOT POLIGON_ANALYZE)
+  add_test(NAME project_release COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/release_test.ps1
+           -Bin ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} -Folder ${CMAKE_BINARY_DIR}/test_output/project_release -LandLevel ${CMAKE_CURRENT_SOURCE_DIR}/land.level)
+endif()
 # A new project builds against this build folder and runs (docs/en/project.md). The build folder is a
 # package in the plain presets only.
 if(TARGET poligon_tool AND NOT POLIGON_ASAN AND NOT POLIGON_ANALYZE)

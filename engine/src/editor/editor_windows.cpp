@@ -17,7 +17,7 @@ namespace poligon {
 
 namespace {
 
-const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Files", "Console", "History", "Problems"};
+const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Release", "Files", "Console", "History", "Problems"};
 
 std::string FormatNumbers(const float* values, int count) {
     std::string text;
@@ -115,6 +115,10 @@ void EditorApp::Windows(const Camera& camera) {
         ProfilerWindow();
     }
     ImGui::End();
+    if (BeginWindow("Release")) {
+        ReleaseWindow();
+    }
+    ImGui::End();
     if (BeginWindow("Look")) {
         LookWindow();
     }
@@ -202,7 +206,7 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("Material", right);
         ImGui::DockBuilderDockWindow("Game", right);
         ImGui::DockBuilderDockWindow("Look", right);
-        for (const char* name : {"Assets", "Animation", "Keys"}) {
+        for (const char* name : {"Assets", "Animation", "Keys", "Release"}) {
             ImGui::DockBuilderDockWindow(name, right);
         }
         ImGui::DockBuilderDockWindow("Profiler", bottom);
@@ -212,7 +216,7 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("History", bottom);
         ImGui::DockBuilderDockWindow("Problems", bottom);
         ImGui::DockBuilderFinish(root);
-        closed_windows_ = {"Assets", "Animation", "Keys", "Profiler"};  // shown from the Windows menu
+        closed_windows_ = {"Assets", "Animation", "Keys", "Profiler", "Release"};  // shown from the Windows menu
         focus_files_ = 3;  // once the windows are docked
     }
     layout_made_ = true;
@@ -291,6 +295,9 @@ void EditorApp::MenuBar() {
     if (ImGui::BeginMenu("Build")) {
         ui_.MenuItem("build.run", {}, nullptr, false, !project_.module.empty() && !builder_.IsRunning());
         ui_.MenuItem("build.stop", {}, nullptr, false, builder_.IsRunning());
+        ImGui::Separator();
+        ui_.MenuItem("release.build", {}, nullptr, false, !project_.path.empty() && !releaser_.IsRunning());
+        ui_.MenuItem("release.stop", {}, nullptr, false, releaser_.IsRunning());
         ImGui::Separator();
         ui_.MenuItem("script.new", {}, "New script...", false, !project_.module.empty());
         ui_.MenuItem("shader.new", {}, "New shader...", false, !project_.path.empty());

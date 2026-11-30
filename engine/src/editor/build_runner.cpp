@@ -133,7 +133,7 @@ BuildRunner::~BuildRunner() {
     }
 }
 
-bool BuildRunner::Start(const std::string& source_folder, const std::string& build_folder, const std::string& preset, const std::string& target) {
+bool BuildRunner::Prepare(const std::string& folder) {
     if (state_ == State::Running) {
         return false;
     }
@@ -143,13 +143,36 @@ bool BuildRunner::Start(const std::string& source_folder, const std::string& bui
     {
         std::lock_guard<std::mutex> lock(mutex_);
         output_.clear();
-        folder_ = source_folder;  // CMake names files relative to it, the compiler names them whole
+        folder_ = folder;  // CMake names files relative to it, the compiler names them whole
         seconds_ = 0.0;
     }
     stop_ = false;
     finished_ = false;
     state_ = State::Running;
+    return true;
+}
+
+bool BuildRunner::Start(const std::string& source_folder, const std::string& build_folder, const std::string& preset, const std::string& target) {
+    if (!Prepare(source_folder)) {
+        return false;
+    }
     thread_ = std::thread([this, source_folder, build_folder, preset, target] { Run(source_folder, build_folder, preset, target); });
+    return true;
+}
+
+bool BuildRunner::StartProgram(const std::string& folder, const std::string& command_line) {
+    if (!Prepare(folder)) {
+        return false;
+    }
+    thread_ = std::thread([this, folder, command_line] {
+        const auto start = std::chrono::steady_clock::now();
+        int code = PrepareEnvironment() ? 0 : 1;
+        if (code == 0 && !stop_) {
+            // The engine's paths are in the system's code page.
+            code = RunProgram(Widen(command_line, CP_ACP), fs::path(folder).wstring());
+        }
+        Finish(start, code);
+    });
     return true;
 }
 
@@ -324,7 +347,7 @@ void BuildRunner::Run(std::string source_folder, std::string build_folder, std::
     if (code == 0 && !fs::exists(fs::path(build_folder) / "build.ninja", ec)) {
         std::wstring command = L"cmd.exe /d /s /c \"cmake ";
         if (fs::exists(fs::path(source_folder) / "CMakeUserPresets.json", ec)) {
-            command += L"--preset " + Widen(preset, CP_UTF8);
+            command += L"--preset " + Widen(preset, CP_UTF8) + L" -B " + Quote(build_folder);
         } else {
             command += L"-S . -B " + Quote(build_folder) + L" -G Ninja";
         }
@@ -333,6 +356,10 @@ void BuildRunner::Run(std::string source_folder, std::string build_folder, std::
     if (code == 0 && !stop_) {
         code = RunProgram(L"cmd.exe /d /s /c \"cmake --build " + Quote(build_folder) + L" --target " + Widen(target, CP_UTF8) + L"\"", folder);
     }
+    Finish(start, code);
+}
+
+void BuildRunner::Finish(std::chrono::steady_clock::time_point start, int code) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         seconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

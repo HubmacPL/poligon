@@ -23,6 +23,11 @@ namespace poligon {
 //     editor build/bin/hunt_editor.exe  # the game's own editor, which knows its components (older projects)
 //     module build/bin/hunt_module.dll  # the game's code, built and loaded by the editor
 //     build build                       # CMake's build folder
+//     title The Hunt                    # what players read; the name when left out
+//     version 1.0.0                     # one to four numbers; of the program and the release
+//     company Example                   # who made it
+//     icon icon.ico                     # the program's
+//     release_files release_files       # put into the release as it is (credits)
 //
 // The file is named NAME.poligon. Paths are relative to its folder (or absolute) and may hold
 // spaces; a line left out keeps its default (as above; game and editor: none). docs/en/project.md.
@@ -44,6 +49,12 @@ struct Project {
     // builds in; the module's target is its file's name.
     std::string module;
     std::string build = "build";
+    // The release (poligon/editor/release.h).
+    std::string title;
+    std::string version = "0.1.0";
+    std::string company;
+    std::string icon;
+    std::string release_files = "release_files";
 
     // The file's own path and folder, absolute (set by LoadProject).
     std::string path;
@@ -51,12 +62,15 @@ struct Project {
 
     // One of the paths above as an absolute one; empty for an empty one.
     std::string GetPath(const std::string& relative) const;
+    const std::string& GetTitle() const { return title.empty() ? name : title; }
 };
 
 // An unknown word, a missing name or a missing value is an error that names the line.
 bool ParseProject(const std::string& text, Project& project, std::string& error);
 bool LoadProject(const std::string& path, Project& project, std::string& error);
 std::string WriteProject(const Project& project);
+// One to four numbers up to 65535 with dots between them: what Windows takes for a program's version.
+bool IsProjectVersion(const std::string& version);
 
 // The project file `file_name` in `folder` or the nearest folder above it that has one (a program
 // in build/bin finds its project two folders up; a released game has it beside itself); empty when

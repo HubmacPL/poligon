@@ -66,6 +66,7 @@ struct Application::Context {
     FreeCamera free_camera;
     bool free_camera_on = false;
     bool show_windows = true;
+    std::string title;  // the window's
 };
 
 namespace {
@@ -422,7 +423,7 @@ bool Application::LoadLevel(const std::string& path, std::string& error) {
 namespace {
 
 // What the project says for everything the config leaves empty.
-bool UseProject(ApplicationConfig& config, const std::string& program_folder, const std::string& given, std::string& error) {
+bool UseProject(ApplicationConfig& config, std::string& title, const std::string& program_folder, const std::string& given, std::string& error) {
     const std::string path = given.empty() ? FindProject(program_folder, config.project) : given;
     if (path.empty()) {
         error = "no " + config.project + " in " + program_folder + " or the folders above it";
@@ -432,6 +433,7 @@ bool UseProject(ApplicationConfig& config, const std::string& program_folder, co
     if (!LoadProject(path, project, error)) {
         return false;
     }
+    title = project.title;
     std::error_code ec;
     if (config.asset_paths.empty()) {
         const std::string cooked = project.GetPath(project.cooked);
@@ -523,7 +525,7 @@ bool GameSession::Start(Application& application, const ApplicationConfig& given
     context.config = given_config;
     context.program_folder = setup.program_folder;
     context.options.headless = setup.headless;
-    if (!setup.project.empty() && !UseProject(context.config, context.program_folder, setup.project, error)) {
+    if (!setup.project.empty() && !UseProject(context.config, context.title, context.program_folder, setup.project, error)) {
         return false;
     }
     if (!setup.prefab_folder.empty()) {
@@ -636,6 +638,15 @@ std::string GameSession::GetLevelText() const {
     return WriteSceneLevel(*impl_->context.scene, impl_->context.level);
 }
 
+// Why the game does not start. A released one, started by a double click, has nowhere to write it: it says
+// so in a window then. Never when somebody reads what it writes, nor without a window of its own.
+static void SayError(const CommandLineOptions& options, const char* name, const std::string& error) {
+    std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+    if (!options.headless && !HasErrorStream()) {
+        ShowMessageBox(name, error.c_str());
+    }
+}
+
 int RunApplication(Application& application, const ApplicationConfig& given_config, int argc, char** argv) {
     InstallCrashHandler();
     ApplicationConfig config = given_config;
@@ -668,8 +679,8 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     if (!config.project.empty() || project_option != given.extra.end()) {
         const std::string path =
             project_option != given.extra.end() ? std::filesystem::absolute(project_option->second, path_error).string() : std::string();
-        if (!UseProject(config, context.program_folder, path, error)) {
-            std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+        if (!UseProject(config, context.title, context.program_folder, path, error)) {
+            SayError(context.options, name, error);
             return 2;
         }
     }
@@ -679,7 +690,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     // Input first: a replay needs the game's actions.
     application.OnSetUpInput(context.input);
     if (!ReadBindings(context, error)) {
-        std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+        SayError(context.options, name, error);
         return 2;
     }
     GameLoopConfig loop_config;
@@ -689,7 +700,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     loop_config.render_every_iteration = !given.headless;
     if (!given.replay_path.empty()) {
         if (!context.input.StartReplay(given.replay_path.c_str(), config.ticks_per_second, error)) {
-            std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+            SayError(context.options, name, error);
             return 2;
         }
         if (loop_config.max_ticks == 0) {
@@ -699,7 +710,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
         context.input.UseLiveDevices();
     }
     if (!given.record_path.empty() && !context.input.StartRecording(given.record_path.c_str(), config.ticks_per_second, error)) {
-        std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+        SayError(context.options, name, error);
         return 2;
     }
     loop_config.input = &context.input;
@@ -713,7 +724,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     if (!given.render_settings_path.empty()) {
         context.settings_path = given.render_settings_path;
         if (!LoadRenderSettings(given.render_settings_path.c_str(), context.settings, error)) {
-            std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+            SayError(context.options, name, error);
             return 2;
         }
     } else {
@@ -729,7 +740,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     renderer_config.headless = given.headless;
     renderer_config.backend = given.backend;
     renderer_config.enable_validation = given.gpu_validation;
-    renderer_config.window_title = context.config.name.c_str();
+    renderer_config.window_title = context.title.empty() ? context.config.name.c_str() : context.title.c_str();
     renderer_config.clear_color = config.clear_color;
     if (given.width > 0) {
         renderer_config.width = given.width;
@@ -767,7 +778,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
         path = Resolve(context.program_folder, path);
     }
     if (!asset_paths.empty() && !context.assets->Open(asset_paths, error)) {
-        std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+        SayError(context.options, name, error);
         return 2;
     }
 
@@ -784,7 +795,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
         level = std::filesystem::absolute(level_option->second, path_error).string();
     }
     if (!level.empty() && !LoadLevelInto(context, Resolve(context.program_folder, level), error)) {
-        std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+        SayError(context.options, name, error);
         return 2;
     }
 

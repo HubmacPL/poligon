@@ -78,6 +78,14 @@ if(PROJECT_IS_TOP_LEVEL AND POLIGON_BUILD_TOOLS AND NOT POLIGON_INSTALL AND NOT 
                  poligon_editor poligon_runtime poligon_engine poligon_dev asset_cooker image_compare state_compare poligon_shader_tool
          FILE ${CMAKE_BINARY_DIR}/cmake/poligonTargets.cmake)
   configure_file(cmake/poligonBuildTreeConfig.cmake.in ${CMAKE_BINARY_DIR}/cmake/poligonConfig.cmake @ONLY)
+  # The license texts a game's release carries, as in the poligon-dev package.
+  file(COPY LICENSE THIRD_PARTY_LICENSES.md DESTINATION ${CMAKE_BINARY_DIR})
+  if(NOT EXISTS ${CMAKE_BINARY_DIR}/licenses OR vcpkg.json IS_NEWER_THAN ${CMAKE_BINARY_DIR}/licenses)
+    execute_process(COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                            -Command ". tools/package_licenses.ps1; Copy-LicenseTexts '${CMAKE_BINARY_DIR}/licenses'"
+                    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR} COMMAND_ERROR_IS_FATAL ANY)
+    file(TOUCH ${CMAKE_BINARY_DIR}/licenses)
+  endif()
   include(CMakePackageConfigHelpers)
   write_basic_package_version_file(${CMAKE_BINARY_DIR}/cmake/poligonConfigVersion.cmake COMPATIBILITY SameMinorVersion)
 endif()

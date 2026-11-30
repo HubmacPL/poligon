@@ -108,7 +108,7 @@ std::string CookProject(const Project& project, Renderer& renderer, bool& good) 
     return text;
 }
 
-EditorApp::EditorApp(const EditorConfig& config, const Project& project, const std::string& program, Renderer& renderer, AssetLibrary* assets,
+EditorApp::EditorApp(const EditorConfig& config, Project& project, const std::string& program, Renderer& renderer, AssetLibrary* assets,
                      bool headless)
     : config_(config),
       project_(project),
@@ -297,9 +297,16 @@ void EditorApp::Tick() {
     if (builder_.TakeFinished()) {
         FinishBuild();
     }
-    if (waiting_ && !builder_.IsRunning()) {
+    if (releaser_.TakeFinished()) {
+        FinishRelease();
+    }
+    if (waiting_ && !(waiting_for_release_ ? releaser_ : builder_).IsRunning()) {
         CommandResult result;
-        FillBuildResult(result);
+        if (waiting_for_release_) {
+            FillReleaseResult(result);
+        } else {
+            FillBuildResult(result);
+        }
         waiting_ = false;
         server_.Answer(result.ok, waiting_json_ ? CommandResultToJson(waiting_call_, result) : FormatCommandResult(result));
     }
@@ -683,8 +690,15 @@ bool EditorApp::PollServer() {
     std::string answer;
     answering_ = true;
     answer_after_build_ = false;
+    answer_after_release_ = false;
     const bool ok = HandleRequest(command, as_json, answer);
     answering_ = false;
+    if (ok && answer_after_release_) {
+        waiting_ = true;
+        waiting_for_release_ = true;
+        return false;
+    }
+    waiting_for_release_ = false;
     if (ok && answer_after_build_ && builder_.IsRunning()) {
         waiting_ = true;  // Tick answers when the build has ended
         return false;

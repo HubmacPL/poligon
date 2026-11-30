@@ -1,5 +1,6 @@
 #include "poligon/scene/project.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <sstream>
 #include <utility>
@@ -27,7 +28,12 @@ std::vector<std::pair<const char*, std::string*>> ListWords(Project& project) {
             {"game", &project.game},
             {"editor", &project.editor},
             {"module", &project.module},
-            {"build", &project.build}};
+            {"build", &project.build},
+            {"title", &project.title},
+            {"version", &project.version},
+            {"company", &project.company},
+            {"icon", &project.icon},
+            {"release_files", &project.release_files}};
 }
 
 } // namespace
@@ -42,6 +48,18 @@ bool IsProjectName(const std::string& name) {
         }
     }
     return true;
+}
+
+bool IsProjectVersion(const std::string& version) {
+    int numbers = 0;
+    for (size_t start = 0; start <= version.size(); ++numbers) {
+        const size_t end = std::min(version.find('.', start), version.size());
+        if (end == start || end - start > 5 || version.find_first_not_of("0123456789", start) < end || std::stoi(version.substr(start, end - start)) > 65535) {
+            return false;
+        }
+        start = end + 1;
+    }
+    return numbers <= 4;
 }
 
 std::string Project::GetPath(const std::string& relative) const {
@@ -100,6 +118,10 @@ bool ParseProject(const std::string& text, Project& project, std::string& error)
     }
     if (!IsProjectName(parsed.name)) {
         error = parsed.name.empty() ? "the project has no \"name\"" : "\"name\" takes letters, digits and _, not starting with a digit";
+        return false;
+    }
+    if (!IsProjectVersion(parsed.version)) {
+        error = "\"version\" takes one to four numbers up to 65535 with dots between them, not \"" + parsed.version + "\"";
         return false;
     }
     project = std::move(parsed);

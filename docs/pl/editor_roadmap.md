@@ -41,9 +41,7 @@ Przeczytane w kodzie 2026-11-30, poza dwoma oznaczonymi jako historia.
 
 ## Etapy (godziny sesji)
 
-Etapy 0 (próba hot reloadu), 1 (powłoka, [editor.md](editor.md)), 2 (skrypty i Build, z grą jako DLL i wymianą jej kodu w edytorze, [project.md](project.md)), 3 (wygoda, [editor.md](editor.md)), 4 (prefaby), 5 (materiały i shadery), 6 (hot reload i Play w oknie; te trzy w [scene.md](scene.md) i [editor.md](editor.md)), 7 (ląd i wygląd, [assets.md](assets.md) i [editor.md](editor.md)) i 8 (brakujące okna i komponenty, [scene.md](scene.md) i [editor.md](editor.md)) są zrobione.
-
-9. Wydanie z edytora (8-12): gotowanie i paczka gry jednym poleceniem, ikona, wersja, test paczki. Poziomy i prefaby zostają jawnym tekstem (decyzja autora z 2026-11-30).
+Etapy 0 (próba hot reloadu), 1 (powłoka, [editor.md](editor.md)), 2 (skrypty i Build, z grą jako DLL i wymianą jej kodu w edytorze, [project.md](project.md)), 3 (wygoda, [editor.md](editor.md)), 4 (prefaby), 5 (materiały i shadery), 6 (hot reload i Play w oknie; te trzy w [scene.md](scene.md) i [editor.md](editor.md)), 7 (ląd i wygląd, [assets.md](assets.md) i [editor.md](editor.md)), 8 (brakujące okna i komponenty, [scene.md](scene.md) i [editor.md](editor.md)) i 9 (wydanie, [project.md](project.md)) są zrobione. Wszystko jest sprawdzone bez myszy; wygoda w oknie czeka na autora.
 
 ## Hot reload: zasady
 

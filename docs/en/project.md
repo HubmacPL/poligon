@@ -2,9 +2,9 @@
 
 A game's project is one text file, `NAME.poligon`, that says where everything of the game lies. The editor opens it and the game reads it, so neither needs paths on its command line. `poligon new` (or File, New project in the editor) makes a whole game; the editor builds it.
 
-Headers: `poligon/scene/project.h` (the file), `poligon/scene/game_module.h` (the game's code as a module), `poligon/editor/project_template.h` (new projects, tool side). Programs: `tools/project_tool` (`poligon.exe`), `tools/game_host` (`poligon_game_host.exe`). CMake: `poligon_add_game` (`cmake/PoligonGame.cmake`). Example: `examples/scene/game_module`. Tests: `project_test`, `new_project_builds`, `editor_build_headless`, `editor_build_window`, `build_output_test`.
+Headers: `poligon/scene/project.h` (the file), `poligon/scene/game_module.h` (the game's code as a module), `poligon/editor/project_template.h` (new projects, tool side), `poligon/editor/release.h` (releases, tool side). Programs: `tools/project_tool` (`poligon.exe`), `tools/game_host` (`poligon_game_host.exe`). CMake: `poligon_add_game` (`cmake/PoligonGame.cmake`). Examples: `examples/scene/game_module`, `examples/editor/project`. Tests: `project_test`, `new_project_builds`, `project_release`, `editor_build_headless`, `editor_build_window`, `build_output_test`.
 
-**State (2026-11-30): built**, step E of the author's plan (2026-11-29) and stage 2 of [editor_roadmap.md](editor_roadmap.md): the game's code as a DLL the editor builds, loads and exchanges while it runs, scripts, Play that builds.
+**State (2026-11-30): built**, step E of the author's plan (2026-11-29) and stage 2 of [editor_roadmap.md](editor_roadmap.md): the game's code as a DLL the editor builds, loads and exchanges while it runs, scripts, Play that builds; stage 9: releases.
 
 ## A new game
 
@@ -69,12 +69,38 @@ land land
 game build/bin/hunt.exe
 module build/bin/hunt_module.dll
 build build
+title The Hunt                    # what players read; the name when left out
+version 1.0.0                     # one to four numbers
+company Example
+icon icon.ico
+release_files release_files       # put into the release as it is (credits, a README.txt of your own)
 ```
 
 Paths are relative to the file (or absolute) and may hold spaces; a line left out keeps its default (those above; game, editor and module: none). An unknown word or a missing value is an error naming the line. `module`'s file name without its ending is the CMake target. Projects made before 2026-11-30 have `editor build/bin/hunt_editor.exe` instead: an editor of their own with their components linked in, which still works; their code is not built or exchanged by the editor.
 
 - `ApplicationConfig::project` and `EditorConfig::project` name the file; it is looked for in the program's folder and up to seven folders above it (`FindProject`), so it is found from `build/bin` and beside a released game. `--project PATH` replaces it. It fills in only what the config leaves empty.
 - The game takes the cooked folder, or `cooked.pak` beside it, whichever is there.
+
+## Release
+
+```
+poligon release hunt.poligon [--folder FOLDER] [--preset NAME] [--ticks N] [--no-test] [--zip] [--json]
+```
+
+or `release.build` in the editor (Build, Make a release; the Release window), which runs that program in the background and needs the level saved. Into `release/hunt-1.0.0-windows-x64`:
+
+1. the shaders that changed are built, the asset list is cooked;
+2. the game's program is built in a folder of its own (`build/release_PRESET`) by the CMake preset `release`, or `dev` when there is none (with a poligon-dev package `dev` is optimized already);
+3. every level is played without a window where the program was built (120 ticks); a land that is missing or out of date is made by that;
+4. put together: the program and the DLLs it names, `cooked.pak` (what the asset list and the shaders folder name, nothing else), levels, prefabs and materials as plain text (the author's decision of 2026-11-30), the bindings, what levels name beside themselves, the levels' cooked lands, `licenses/`, `README.txt`, the project file with the lines a game needs, and `release_files`;
+5. every level is played in the release. A state hash that differs from step 3, a complaint of the game that was not there before, or a file the release made itself (a land it had to cook) is a failure.
+
+The release of before is replaced only then: a failure leaves it as it was, also when somebody is playing it. A folder that is there and is not a release of the game is refused. `NAME-VERSION-windows-x64.pdb` beside it is for reading crash reports. `--json` prints a line `RELEASE {...}` with everything (`release.status` has it as `report`); errors of the compilers have their file and line, as in a build.
+
+- **Version, title, company, icon** are what Windows shows of the program: `poligon_add_game` writes them into a resource file from the project file. Set by `project.set`, in the Release window or by hand. `project.icon picture=FILE` makes `icon.ico` (256, 64, 48, 32, 16 pixels) of a square picture. The title is also the window's.
+- The released program opens no console. Why it does not start (a level that does not read) it then says in a message box, never in a headless run or when its output is read.
+- A project whose only Poligon is `build/dev` gets a Debug release, with a warning: such a program is slow and runs only where Visual Studio is. `cmake --build --preset release` in the repository first, and after every change to the engine (headers are read from the repository, so an older `build/release` does not match them).
+- The Microsoft Visual C++ Redistributable is not in the release; `README.txt` says where it is.
 
 ## In the editor
 
@@ -91,11 +117,14 @@ Paths are relative to the file (or absolute) and may hold spaces; a line left ou
 - `project_test`: the file read, written back the same, wrong ones refused with their line; a new project loads and its files are where it says, in a folder with a space; a bad name or a file already there makes nothing; found from two folders down.
 - `new_project_builds` (dev preset): `poligon new`, configured and built against `build/dev`, its own CTest passes, two runs of the game and one of its module give the same state hash, the editor opens the level (6 entities). 14 s.
 - `editor_build_headless`, `editor_build_window` (dev preset, 36 and 26 s, the time of 30 and 13 builds): by commands alone, the code built at the editor's start, a script made and given to an entity, a member added with the others' values kept, code that does not compile, does not link and a CMake file that does not read (with file, line and code; nothing changes), the file opened at the line, a member retyped with its value left out and named, undo over the exchange, a build stopped, twenty exchanges in a row (three with the window), Play with the level as it is, no copy left.
+- `project_release` (dev preset, about 55 s): by the editor's commands a title, a version, an icon, a shader, then the release with a level with land; what is in it and what is not; the version and icon Windows reads; played from its archive elsewhere with the project gone, to the same state; by the command line again; errors of the compiler, the shader compiler, the assets and a level, after which the release of before is there; a folder that is no release and a release being played are left alone.
 - `build_output_test`: what the tools write, read as data.
 
 ## Simplifications (named)
 
-- A released game is not packed by the project yet (cooked assets and land are in its folders).
+- A release plays its levels without a window and without input: it proves that everything is there and the state is the same, not that the pictures are.
+- No installer and no signed program. Levels and prefabs can be read and changed by players.
+- The whole `levels`, `prefabs` and `materials` folders are shipped, also what no level uses.
 - AddressSanitizer builds of a new project need the poligon-dev package, and have no module: the editor of the package is the optimized build.
 - A value whose member has another name after a change is left out; renaming is not followed.
 - Play waits for no earlier game: each starts another program.

@@ -53,6 +53,15 @@ void ShowMessageBox(const char* title, const char* message) {
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, title, message, nullptr);
 }
 
+bool HasErrorStream() {
+#ifdef _WIN32
+    const HANDLE stream = GetStdHandle(STD_ERROR_HANDLE);
+    return stream != nullptr && stream != INVALID_HANDLE_VALUE;
+#else
+    return true;
+#endif
+}
+
 std::uint64_t GetProcessMemoryBytes() {
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS_EX counters{};

@@ -8,9 +8,7 @@
 
 #include "poligon/editor/project_template.h"
 
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <windows.h>
+#include "run_program.h"
 
 namespace poligon {
 
@@ -40,53 +38,6 @@ std::string ReadSet(const std::string& cmake, const std::string& variable, const
         value = package + value.substr(mark.size());
     }
     return value;
-}
-
-std::wstring Widen(const std::string& text) {
-    const int size = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
-    std::wstring wide(static_cast<size_t>(std::max(size, 1)), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide.data(), size);
-    wide.resize(wide.size() - 1);
-    return wide;
-}
-
-// Runs a program without a window; its exit code, or -1, and what it wrote.
-int RunProgram(const std::string& command_line, std::string& output) {
-    SECURITY_ATTRIBUTES inherit{};
-    inherit.nLength = sizeof(inherit);
-    inherit.bInheritHandle = TRUE;
-    HANDLE read = nullptr;
-    HANDLE write = nullptr;
-    if (!CreatePipe(&read, &write, &inherit, 0)) {
-        return -1;
-    }
-    SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
-    STARTUPINFOW start{};
-    start.cb = sizeof(start);
-    start.dwFlags = STARTF_USESTDHANDLES;
-    start.hStdOutput = write;
-    start.hStdError = write;
-    PROCESS_INFORMATION process{};
-    std::wstring line = Widen(command_line);
-    const BOOL started = CreateProcessW(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process);
-    CloseHandle(write);
-    if (!started) {
-        output += "cannot start " + command_line + "\n";
-        CloseHandle(read);
-        return -1;
-    }
-    char buffer[4096];
-    DWORD bytes = 0;
-    while (ReadFile(read, buffer, sizeof(buffer), &bytes, nullptr) && bytes > 0) {
-        output.append(buffer, bytes);
-    }
-    WaitForSingleObject(process.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(process.hProcess, &code);
-    CloseHandle(process.hThread);
-    CloseHandle(process.hProcess);
-    CloseHandle(read);
-    return static_cast<int>(code);
 }
 
 } // namespace
@@ -219,7 +170,7 @@ void ShaderBuilder::Run(std::vector<ShaderFile> shaders) {
                                  quoted(fs::path(shader.name).filename().string()) + " --library " + quoted(library_) + " --internal " + quoted(internal_) + " --work " +
                                  quoted(work.string()) + " --depfile " + quoted(GetDepfile(shader.name));
         std::string said;
-        const int code = RunProgram(line, said);
+        const int code = RunProgram(line, "", said);
         std::vector<BuildMessage> messages = ParseBuildOutput(said, fs::path(shader.path).parent_path().string());
         if (code == 0) {
             fs::rename(part, output, ec);

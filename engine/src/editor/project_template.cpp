@@ -207,6 +207,15 @@ poligon editor-command level.save
 
 A result says what changed; an error says what would have been right. Everything the agent does in a row is one step to undo.
 
+## A release
+
+```
+poligon editor-command project.set setting=version value=1.0.0    also title, company, icon (project.icon makes one of a picture)
+poligon editor-command release.build zip=1                        or, without the editor: poligon release @NAME@.poligon --zip
+```
+
+It goes into `release/`, and has played every level before it is called made.
+
 ## Without the editor
 
 ```
@@ -275,6 +284,7 @@ const char* const kGitIgnore = R"(/build/
 /cooked.pak
 /land/
 /land_cache/
+/release/
 *.play.level
 /.poligon_editor/
 CMakeUserPresets.json
@@ -295,6 +305,8 @@ Build, from a Visual Studio 2022 x64 command line (Poligon's `tools\dev_env.ps1`
 `CMakeUserPresets.json` says where Poligon is on this machine and is not for version control. Without it:
 
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=<poligon-dev package or Poligon's build\dev>
+
+A release for players: `poligon release @NAME@.poligon --zip` makes `release\@NAME@-VERSION-windows-x64` and its archive.
 
 - `build\bin\@NAME@.exe`: the game. `--headless --ticks N --dump-state FILE --dump-frame FILE` runs it without a window.
 - `build\bin\@NAME@_module.dll`: the game's code for Poligon's editor: `editor @NAME@.poligon` builds, loads and reloads it.

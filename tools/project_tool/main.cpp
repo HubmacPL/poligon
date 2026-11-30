@@ -3,6 +3,9 @@
 //       makes a new game project (docs/en/project.md): its project file, a first level and prefab, the
 //       game's and its editor's C++ sources and CMake files, ready to build. NAME is FOLDER's last part
 //       when left out.
+//   poligon release [PROJECT] [--folder FOLDER] [--preset NAME] [--ticks N] [--no-test] [--zip] [--json]
+//       makes the game's release (docs/en/project.md, Release): cooks, builds, puts everything a player needs
+//       into one folder and plays it. PROJECT is NAME.poligon or its folder; this folder when left out.
 //   poligon editor-command [--pid N] [--project FILE] [--author NAME] [--series NAME] [--json] COMMAND [NAME=VALUE ...]
 //       runs a command in an editor that is running on this machine (docs/en/editor.md, Commands) and
 //       prints what it answers. --pid and --project choose among several. The author is "ai" when left
@@ -19,7 +22,12 @@
 #include "poligon/editor/commands.h"
 #include "poligon/editor/connection.h"
 #include "poligon/editor/project_template.h"
+#include "poligon/editor/release.h"
 #include "poligon/scene/project.h"
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 
 namespace {
 
@@ -35,6 +43,89 @@ int NewProject(int argc, char** argv) {
     }
     std::printf("made %s\nbuild it: see README.md there\n", project.c_str());
     return 0;
+}
+
+int Release(int argc, char** argv) {
+    namespace fs = std::filesystem;
+    poligon::ReleaseSettings settings;
+    char program[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, program, MAX_PATH);  // also when it was found on the PATH
+    settings.program = program;
+    bool json = false;
+    std::string project;
+    for (int i = 2; i < argc; ++i) {
+        const std::string option = argv[i];
+        const bool has_value = i + 1 < argc;
+        if (option == "--folder" && has_value) {
+            settings.folder = argv[++i];
+        } else if (option == "--preset" && has_value) {
+            settings.preset = argv[++i];
+        } else if (option == "--ticks" && has_value) {
+            settings.test_ticks = std::atoi(argv[++i]);
+        } else if (option == "--no-test") {
+            settings.test = false;
+        } else if (option == "--zip") {
+            settings.zip = true;
+        } else if (option == "--json") {
+            json = true;
+        } else if (option.compare(0, 2, "--") != 0 && project.empty()) {
+            project = option;
+        } else {
+            std::fprintf(stderr, "poligon: unknown option or missing value: %s\n", option.c_str());
+            return 2;
+        }
+    }
+    std::error_code ec;
+    fs::path path = fs::absolute(project.empty() ? "." : project, ec).lexically_normal();
+    if (fs::is_directory(path, ec)) {
+        std::vector<fs::path> found;
+        for (const auto& file : fs::directory_iterator(path, ec)) {
+            if (file.is_regular_file() && file.path().extension() == ".poligon") {
+                found.push_back(file.path());
+            }
+        }
+        if (found.size() != 1) {
+            std::fprintf(stderr, "poligon: %d project files in %s\n", static_cast<int>(found.size()), path.string().c_str());
+            return 2;
+        }
+        path = found[0];
+    }
+    settings.project = path.string();
+    poligon::ReleaseReport report;
+    poligon::MakeRelease(settings, [](const std::string& text) {
+        std::printf("release: %s\n", text.c_str());
+        std::fflush(stdout);
+    }, report);
+    // In the words of those they come from, as a build's output is read.
+    for (const poligon::ReleaseMessage& message : report.messages) {
+        const char* kind = message.is_error ? "error" : "warning";
+        const char* file = message.file.c_str();
+        if (message.code == "CMake" && message.file.empty()) {
+            std::printf("CMake Error: %s\n", message.text.c_str());
+        } else if (message.code == "CMake") {
+            std::printf("CMake %s at %s:%d:\n  %s\n\n", message.is_error ? "Error" : "Warning", file, message.line, message.text.c_str());
+        } else if (message.code == "shader") {
+            std::printf("%s:%d:%d: %s: %s\n", file, message.line, message.column, kind, message.text.c_str());
+        } else if (message.file.empty()) {
+            std::printf("LINK : %s %s: %s\n", kind, message.code.c_str(), message.text.c_str());
+        } else {
+            std::printf("%s(%d,%d): %s %s: %s\n", file, message.line, message.column, kind, message.code.c_str(), message.text.c_str());
+        }
+    }
+    if (json) {
+        if (report.ok) {
+            std::printf("release folder: %s\n", report.folder.c_str());
+        }
+        std::printf("RELEASE %s\n", poligon::ReleaseReportToJson(report).c_str());
+    } else if (report.ok) {
+        std::printf("release: %s, %d files, %.1f MB%s\n", report.folder.c_str(), report.files, static_cast<double>(report.bytes) / 1.0e6,
+                    report.levels.empty() ? ", not played" : "");
+    }
+    std::fflush(stdout);
+    if (!report.ok) {
+        std::fprintf(stderr, "poligon: no release: %s\n", report.error.c_str());
+    }
+    return report.ok ? 0 : 1;
 }
 
 // The value of a text member of a JSON object's text, which is all that is read of it here.
@@ -145,11 +236,15 @@ int main(int argc, char** argv) {
     if (argc >= 3 && argc <= 4 && std::strcmp(argv[1], "new") == 0) {
         return NewProject(argc, argv);
     }
+    if (argc >= 2 && std::strcmp(argv[1], "release") == 0) {
+        return Release(argc, argv);
+    }
     if (argc >= 2 && std::strcmp(argv[1], "editor-command") == 0) {
         return EditorCommand(argc, argv);
     }
     std::fprintf(stderr,
                  "usage: poligon new FOLDER [NAME]\n"
+                 "       poligon release [PROJECT] [--folder FOLDER] [--preset NAME] [--ticks N] [--no-test] [--zip] [--json]\n"
                  "       poligon editor-command [--pid N] [--project FILE] [--author NAME] [--series NAME] [--json] COMMAND [NAME=VALUE ...]\n"
                  "       poligon editor-command --list\n");
     return 2;

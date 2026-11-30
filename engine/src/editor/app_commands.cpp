@@ -56,6 +56,7 @@ void EditorApp::AddCommands() {
     AddViewCommands();
     AddProgramCommands();
     AddBuildCommands();
+    AddReleaseCommands();
     AddSceneCommands();
     AddMaterialCommands();
     AddPlayCommands();
@@ -735,7 +736,7 @@ void EditorApp::AddSceneCommands() {
 
 void EditorApp::AddProgramCommands() {
     CommandParameter window = Argument("name", "text", "the window", true);
-    window.choices = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Files", "Console", "History", "Problems"};
+    window.choices = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Release", "Files", "Console", "History", "Problems"};
     commands_.Add({"window.show", "Show window", "Shows a window and puts it in front.", CommandKind::View, {window}, "", [this](CommandCall& call, R&) {
                        closed_windows_.erase(call.Get("name"));
                        focus_window_ = call.Get("name");

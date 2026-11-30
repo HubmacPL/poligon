@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -31,6 +32,8 @@ public:
     ~BuildRunner();
     // False when a build is running. `preset` is used to configure when `build_folder` has no build yet.
     bool Start(const std::string& source_folder, const std::string& build_folder, const std::string& preset, const std::string& target);
+    // A program of ours instead (a release), run in the compiler's environment; `folder` as source_folder.
+    bool StartProgram(const std::string& folder, const std::string& command_line);
     // Ends the compiler and everything it started.
     void Stop();
     State GetState() const { return state_; }
@@ -42,6 +45,8 @@ public:
     std::vector<BuildMessage> GetMessages() const;
 
 private:
+    bool Prepare(const std::string& folder);
+    void Finish(std::chrono::steady_clock::time_point start, int code);
     void Run(std::string source_folder, std::string build_folder, std::string preset, std::string target);
     int RunProgram(const std::wstring& command_line, const std::wstring& folder);
     bool PrepareEnvironment();
