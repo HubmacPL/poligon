@@ -25,6 +25,7 @@ hunt/
   CLAUDE.md                 co o projekcie musi wiedzieć agent AI
   README.md                 jak budować ręcznie
   CMakeUserPresets.json     gdzie na tym komputerze jest Poligon, nie do gita
+  .vscode/                  skąd VS Code zna nagłówki silnika: z build/compile_commands.json, zapisywanego przez build; do starszego projektu edytor sam dodaje te dwa pliki, a istniejących nie zmienia
 ```
 
 - Gra (`hunt.exe`) to `Application` ([scene.md](scene.md)) z postacią na W, S, A, D i spacji oraz jednym skryptem (`Spinner`).

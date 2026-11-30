@@ -292,6 +292,27 @@ imgui.ini
 *_crash.txt
 )";
 
+// VS Code: what the engine is, as the build knows it. CMake Tools would set the build folder up anew, its own way.
+const char* const kCodeProperties = R"({
+    "version": 4,
+    "configurations": [
+        {
+            "name": "Poligon",
+            "compileCommands": "@COMMANDS@",
+            "intelliSenseMode": "windows-msvc-x64",
+            "cppStandard": "c++20"
+        }
+    ]
+}
+)";
+
+const char* const kCodeSettings = R"({
+    "cmake.configureOnOpen": false,
+    "cmake.configureOnEdit": false,
+    "cmake.automaticReconfigure": false
+}
+)";
+
 const char* const kReadme = R"(# @NAME@
 
 A game on Poligon.
@@ -433,8 +454,25 @@ bool CreateProject(const std::string& folder, const std::string& name, const std
             return false;
         }
     }
+    WriteCodeEditorFiles(folder, "build");
     project_file = (fs::path(folder) / (name + ".poligon")).string();
     return true;
+}
+
+void WriteCodeEditorFiles(const std::string& folder, const std::string& build_folder) {
+    const fs::path build = fs::path(build_folder).lexically_normal();
+    std::string commands = kCodeProperties;
+    const std::string mark = "@COMMANDS@";
+    commands.replace(commands.find(mark), mark.size(), (build.is_absolute() ? "" : "${workspaceFolder}/") + (build / "compile_commands.json").generic_string());
+    const std::pair<const char*, std::string> files[] = {{"c_cpp_properties.json", commands}, {"settings.json", kCodeSettings}};
+    std::error_code ec;
+    const fs::path place = fs::path(folder) / ".vscode";
+    for (const auto& [name, text] : files) {
+        if (!fs::exists(place / name, ec)) {
+            fs::create_directories(place, ec);
+            std::ofstream(place / name, std::ios::binary) << text;
+        }
+    }
 }
 
 } // namespace poligon

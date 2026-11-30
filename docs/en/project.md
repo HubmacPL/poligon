@@ -25,6 +25,7 @@ hunt/
   CLAUDE.md                 what an AI agent needs to know of the project
   README.md                 how to build by hand
   CMakeUserPresets.json     where Poligon is on this machine, not for git
+  .vscode/                  how VS Code finds the engine's headers: in build/compile_commands.json, written by the build; the editor adds these two files to an older project and never changes ones that are there
 ```
 
 - The game (`hunt.exe`) is an `Application` ([scene.md](scene.md)) with a walker on W, S, A, D and Space, and one script (`Spinner`).

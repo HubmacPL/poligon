@@ -17,6 +17,12 @@ endif()
 run(${CMAKE_COMMAND} -S ${FOLDER} -B ${FOLDER}/build -G ${GENERATOR} -DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM}
     -DCMAKE_BUILD_TYPE=${BUILD_TYPE} -DCMAKE_PREFIX_PATH=${POLIGON_BUILD})
 run(${CMAKE_COMMAND} --build ${FOLDER}/build)
+# What VS Code reads: the engine's headers in the commands its file points at.
+file(READ ${FOLDER}/.vscode/c_cpp_properties.json properties)
+file(READ ${FOLDER}/build/compile_commands.json commands)
+if(NOT properties MATCHES "workspaceFolder}/build/compile_commands.json" OR NOT commands MATCHES "engine[/\\]+include" OR NOT commands MATCHES "spinner.cpp" OR NOT commands MATCHES "main.cpp")
+  message(FATAL_ERROR "VS Code would not know the engine:\n${properties}\n${commands}")
+endif()
 run(${CMAKE_CTEST_COMMAND} --test-dir ${FOLDER}/build --output-on-failure)
 run(${FOLDER}/build/bin/check_game.exe --headless --ticks 120)
 string(REGEX MATCH "state_hash=[0-9a-f]+" first "${output}")

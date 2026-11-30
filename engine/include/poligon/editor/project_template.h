@@ -23,4 +23,8 @@ std::string FindPoligonPackage(const std::string& program_path);
 // A project's name made from a folder's last part: what cannot stand in a name becomes _.
 std::string ProjectNameOfFolder(const std::string& folder);
 
+// VS Code's files of a project (.vscode): where the build says how the code is compiled, so that it knows
+// the engine. Files that are there already stay as they are.
+void WriteCodeEditorFiles(const std::string& folder, const std::string& build_folder);
+
 } // namespace poligon

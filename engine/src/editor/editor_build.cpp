@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "json_writer.h"
+#include "poligon/editor/project_template.h"
 #include "script_template.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -165,6 +166,7 @@ bool EditorApp::StartBuild(std::string& error) {
         error = "\"" + project_.module + "\" cannot be a module's name";
         return false;
     }
+    WriteCodeEditorFiles(project_.folder, project_.build);
     if (!builder_.Start(project_.folder, project_.GetPath(project_.build), "dev", target)) {
         error = "a build is running";
         return false;

@@ -20,6 +20,8 @@ function(poligon_add_game name)
 
   add_executable(${name} ${game_MAIN} $<TARGET_OBJECTS:${name}_code>)
   target_link_libraries(${name} PRIVATE ${name}_code)
+  # compile_commands.json in the build folder: how text editors find the headers.
+  set_target_properties(${name}_code ${name} PROPERTIES EXPORT_COMPILE_COMMANDS ON)
   if(NOT game_PROJECT)
     set(game_PROJECT ${CMAKE_CURRENT_SOURCE_DIR}/${name}.poligon)
   endif()
