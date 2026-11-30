@@ -6,6 +6,10 @@ poligon_add_test(commands_test)
 # Commands on many entities, questions about the scene, what is drawn over it, the level check.
 poligon_add_test(scene_commands_test)
 target_include_directories(scene_commands_test PRIVATE ${PROJECT_SOURCE_DIR}/engine/src/editor)
+# Prefabs through commands: saved, changed, applied, taken back, opened, changed beside.
+add_executable(prefab_commands_test prefab_commands_test.cpp)
+target_link_libraries(prefab_commands_test PRIVATE poligon_editor poligon_build_options)
+add_test(NAME prefab_commands_test COMMAND prefab_commands_test ${CMAKE_BINARY_DIR}/test_output)
 # The editor's camera keys and mouse, simulated through Dear ImGui without a window.
 poligon_add_test(editor_camera_test)
 target_include_directories(editor_camera_test PRIVATE ${PROJECT_SOURCE_DIR}/engine/src/editor)

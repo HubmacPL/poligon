@@ -51,8 +51,11 @@ end
 ```
 
 - One line per member that differs from the component's default, or, for an entity made from a prefab, from the prefab's value; a component alone on a line is there with its defaults; children are blocks inside their parent's.
-- Values as in the render settings file: numbers with 9 or 17 significant digits (exact when read back), quaternions x y z w, bools 0 or 1, enums by name, assets, clips and joints by name. An unknown component or member, a bad value or a block without `end` is an error naming the line.
+- Values as in the render settings file: numbers as short as reads back exactly, quaternions x y z w, bools 0 or 1, enums by name, assets, clips and joints by name. An unknown component or member, a bad value or a block without `end` is an error naming the line.
 - A prefab is `NAME.prefab`: `poligon-prefab 1` and one block. `Scene::Spawn(prefab, transform, error)` makes one at run time. Where prefabs come from: `Scene::SetPrefabSource` (`MakePrefabFolderSource(folder)` reads a folder).
+- **What an entity changes of its prefab**: `child NAME ... end` changes a child the prefab made (nested, also those of a prefab inside it; `#N` is the N-th child without a name), `without_child NAME` and `without_component NAME` take one away, `entity` blocks add children. What is said of a child the prefab does not have any more is passed over with a message.
+- **Variants**: a prefab whose own entity says `prefab BASE` is BASE with its changes. **Nesting**: a prefab's children may be made from prefabs. A prefab that holds itself is an error.
+- In code (`example_prefabs`): `GetPrefabChanges`, `IsChangedFromPrefab`, `GetPrefabValue`, `GetPrefabRoot`; `RevertToPrefab` and `MakeAppliedPrefab` take one change or all, `MakePrefabText` writes an entity as a prefab or as a variant, `TurnIntoPrefab` and `UnpackPrefab` do what they say, `ForgetPrefabs` makes changed files be read anew. Where the top entity stands and how it is turned is the level's and no change; its scale is one.
 - Entity names are optional; flecs keeps them unique among siblings, so a taken name gets `_2`, `_3`.
 
 ## Application
@@ -89,6 +92,7 @@ int main(int argc, char** argv) {
 ## Measured and checked
 
 - `scene_test`: a crate from a prefab falls 3 m onto a static ground box and rests at 0.48 m (Jolt's convex radius); a character walks 1 m/s for 2 s (5 m to 6.98 m) on the ground; a light under the character follows it to 1e-9 m; the level written back has the crate as its prefab plus one line, `Collider` alone, the light's changed range only; read back and written again the text is the same; two scenes from it are identical after 90 ticks; a double read back is the same to the bit; errors name the line (unknown component, enum value, block without end, missing prefab); destroying an entity removes its body.
+- `prefab_test`: a level that changes, takes away and adds children of a prefab, of one inside it and of unnamed ones is written back the same and gives the same world; variants; an entity saved as a prefab and as a variant with a prefab in it; changes taken back and applied one by one and all at once; unpacking; a prefab that does not read. `prefab_commands_test`: the same through the editor.
 - `scene_model_test` (both backends): the cooked arm's clip named in the level plays; the rifle stand-in on `grip` is at (9.753, 1.460, 0) half way, where the clip puts the joint (to 2e-3 m), keeping its own scale; clip, joint and model are written back by name; the looping sound 5 m in front of the camera is heard equally on both sides; drawn once.
 - `example_scene`: the level of `examples/scene/scene` with a tower of two crates, a third dropped at tick 30 (rests at 2.49 m), a sign turned by the game's own `Spinner` component, a lamp and a camera.
 - `example_scene_land`: a 512 m land with a lake cooked on the first run; a crate dropped from the level rests 0.51 m above the ground under it, a walker made at the start stands on the ground (0.02 m); two runs give the same state hash.
@@ -97,6 +101,7 @@ int main(int argc, char** argv) {
 
 - The `Animator` plays layer 0 only and ignores root motion; a game that needs layers or root motion keeps an `AnimationPlayer` of its own for that entity.
 - `RigidBody` is static or dynamic; no kinematic bodies (moved by the game, pushing others) yet.
-- An entity made from a prefab saves only its own differences; the prefab's children are made again from the prefab, so a change to them in a level is not saved. A component the prefab has cannot be taken away in a level.
+- A prefab's child keeps its name and its parent in a level (its name is how its changes are saved). A changed value of a nested prefab goes, on Apply, into the prefab around it, not into the nested one. Unpack takes everything apart, also prefabs inside.
+- What a prefab gives is remembered per prefab, once (1000 of two entities: 265 ms with and without it, 806 ms when each remembered its own).
 - Prefabs are read from a folder, not from the cooked assets or the archive.
 - `Scene::LoadModels` loads with the loading threads but waits for them (no loading bar).

@@ -51,8 +51,11 @@ end
 ```
 
 - Jeden wiersz na składową, która różni się od domyślnej wartości komponentu albo, dla encji z prefabu, od wartości prefabu; sam komponent w wierszu jest z wartościami domyślnymi; dzieci to bloki w bloku rodzica.
-- Wartości jak w pliku ustawień obrazu: liczby z 9 albo 17 cyframi znaczącymi (po odczycie dokładnie te same), kwaterniony x y z w, wartości logiczne 0 albo 1, wyliczenia po nazwie, assety, klipy i kości po nazwie. Nieznany komponent albo składowa, zła wartość albo blok bez `end` to błąd, który podaje wiersz.
+- Wartości jak w pliku ustawień obrazu: liczby tak krótko, jak czytają się dokładnie z powrotem, kwaterniony x y z w, wartości logiczne 0 albo 1, wyliczenia po nazwie, assety, klipy i kości po nazwie. Nieznany komponent albo składowa, zła wartość albo blok bez `end` to błąd, który podaje wiersz.
 - Prefab to `NAZWA.prefab`: `poligon-prefab 1` i jeden blok. `Scene::Spawn(prefab, transform, error)` robi go w czasie gry. Skąd brać prefaby: `Scene::SetPrefabSource` (`MakePrefabFolderSource(folder)` czyta folder).
+- **Co encja zmienia w swoim prefabie**: `child NAZWA ... end` zmienia dziecko zrobione przez prefab (zagnieżdżone, także dzieci prefabu w nim; `#N` to N-te dziecko bez nazwy), `without_child NAZWA` i `without_component NAZWA` zabierają, bloki `entity` dodają dzieci. To, co dotyczy dziecka, którego prefab już nie ma, jest pomijane z komunikatem.
+- **Warianty**: prefab, którego własna encja ma `prefab BAZA`, to BAZA z jego zmianami. **Zagnieżdżanie**: dzieci prefabu mogą być z prefabów. Prefab, który zawiera sam siebie, to błąd.
+- W kodzie (`example_prefabs`): `GetPrefabChanges`, `IsChangedFromPrefab`, `GetPrefabValue`, `GetPrefabRoot`; `RevertToPrefab` i `MakeAppliedPrefab` biorą jedną zmianę albo wszystkie, `MakePrefabText` zapisuje encję jako prefab albo wariant, `TurnIntoPrefab` i `UnpackPrefab` robią to, co mówią, `ForgetPrefabs` każe przeczytać zmienione pliki od nowa. To, gdzie stoi i jak jest obrócona encja na wierzchu, należy do poziomu i nie jest zmianą; jej skala jest.
 - Nazwy encji są opcjonalne; flecs trzyma je unikalne wśród rodzeństwa, więc zajęta nazwa dostaje `_2`, `_3`.
 
 ## Application
@@ -89,6 +92,7 @@ int main(int argc, char** argv) {
 ## Zmierzone i sprawdzone
 
 - `scene_test`: skrzynia z prefabu spada 3 m na statyczny prostopadłościan gruntu i leży na 0,48 m (promień wypukłości Jolta); postać idzie 1 m/s przez 2 s (z 5 m na 6,98 m) po ziemi; światło pod postacią idzie za nią z dokładnością 1e-9 m; zapisany poziom ma skrzynię jako jej prefab plus jeden wiersz, sam `Collider`, tylko zmieniony zasięg światła; odczytany i zapisany znów daje ten sam tekst; dwie sceny z niego są identyczne po 90 tickach; liczba double po odczycie jest ta sama co do bitu; błędy podają wiersz (nieznany komponent, wartość wyliczenia, blok bez end, brak prefabu); usunięcie encji usuwa jej ciało.
+- `prefab_test`: poziom, który zmienia, zabiera i dodaje dzieci prefabu, prefabu w nim i dzieci bez nazw, zapisuje się tak samo i daje ten sam świat; warianty; encja zapisana jako prefab i jako wariant z prefabem w środku; zmiany cofane i wpisywane do prefabu po jednej i wszystkie naraz; rozpakowanie; prefab, którego nie da się odczytać. `prefab_commands_test`: to samo przez edytor.
 - `scene_model_test` (oba backendy): klip ugotowanego ramienia nazwany w poziomie gra; atrapa karabinu na `grip` jest w połowie w (9,753; 1,460; 0), tam gdzie klip stawia kość (z dokładnością 2e-3 m), i zachowuje swoją skalę; klip, kość i model zapisują się z powrotem po nazwie; zapętlony dźwięk 5 m przed kamerą słychać po obu stronach tak samo; narysowane raz.
 - `example_scene`: poziom z `examples/scene/scene` z wieżą z dwóch skrzyń, trzecią zrzuconą w ticku 30 (leży na 2,49 m), znakiem obracanym przez własny komponent gry `Spinner`, lampą i kamerą.
 - `example_scene_land`: ląd 512 m z jeziorem wypieczony przy pierwszym uruchomieniu; skrzynia spuszczona z poziomu leży 0,51 m nad gruntem pod nią, postać zrobiona w miejscu startu stoi na gruncie (0,02 m); dwa uruchomienia dają ten sam skrót stanu.
@@ -97,6 +101,7 @@ int main(int argc, char** argv) {
 
 - `Animator` gra tylko warstwę 0 i pomija root motion; gra, która potrzebuje warstw albo root motion, trzyma dla tej encji własny `AnimationPlayer`.
 - `RigidBody` jest statyczne albo dynamiczne; ciał kinematycznych (przesuwanych przez grę, pchających inne) jeszcze nie ma.
-- Encja z prefabu zapisuje tylko własne różnice; dzieci prefabu robią się od nowa z prefabu, więc ich zmiana w poziomie się nie zapisuje. Komponentu, który ma prefab, nie da się w poziomie zabrać.
+- Dziecko prefabu zachowuje w poziomie nazwę i rodzica (po nazwie zapisują się jego zmiany). Zmieniona wartość prefabu zagnieżdżonego trafia przy Apply do prefabu, który go zawiera, nie do zagnieżdżonego. Unpack rozkłada wszystko, także prefaby w środku.
+- To, co daje prefab, jest pamiętane raz na prefab (1000 sztuk po dwie encje: 265 ms z tym i bez tego, 806 ms, gdy każda pamiętała swoje).
 - Prefaby są czytane z folderu, nie z ugotowanych assetów ani z archiwum.
 - `Scene::LoadModels` wczytuje wątkami ładowania, ale na nie czeka (bez paska ładowania).

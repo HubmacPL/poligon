@@ -41,11 +41,10 @@ Read in the code on 2026-11-30, except the two marked as history.
 
 ## Stages (hours of our sessions)
 
-Stages 0 (the hot reload trial), 1 (the shell, [editor.md](editor.md)), 2 (scripts and Build, with the game as a DLL and its code exchanged in the editor, [project.md](project.md)) and 3 (convenience, [editor.md](editor.md)) are done. The AI's layer goes on in stage 6.
+Stages 0 (the hot reload trial), 1 (the shell, [editor.md](editor.md)), 2 (scripts and Build, with the game as a DLL and its code exchanged in the editor, [project.md](project.md)), 3 (convenience, [editor.md](editor.md)) and 4 (prefabs, [scene.md](scene.md) and [editor.md](editor.md)) are done. The AI's layer goes on in stage 6.
 
-4. Prefabs (8 to 12): an entity saved as a prefab, editing, nesting, variants, Apply and Revert, changed children.
 5. Materials and shaders (12 to 18): a material as an asset, a window with a preview on a sphere, an override on an entity, choosing the shader and its parameters, "New shader", compile errors with their line.
-6. Hot reload and Play in the window (20 to 30): shaders, textures, models and prefabs (the game's code in the document is done); Play, pause, a step of one tick, choosing values to keep; driven by commands: start, N ticks, input, state and picture dumps.
+6. Hot reload and Play in the window (20 to 30): shaders, textures and models (the game's code in the document and prefabs are done); Play, pause, a step of one tick, choosing values to keep; driven by commands: start, N ticks, input, state and picture dumps.
 7. Land and look (20 to 28): brushes for terrain, ground layers and plants, clearings; strokes as text in a file of their own beside the level; only touched patches recomputed; a land build that can be stopped; clearing `_cache`; sun, time of day, fog and water in the editor. Water and moisture maps stay the generator's (a named simplification).
 8. Missing windows and components (15 to 25): import and model settings, animation preview, particles, triggers, sounds, paths, navigation mesh, keys, profiler. Recast/Detour is a new dependency, approved on 2026-11-30: check its license at the source and report it.
 9. Release from the editor (8 to 12): cooking and the game's package by one command, icon, version, a test of the package. Levels and prefabs stay plain text (author's decision of 2026-11-30).

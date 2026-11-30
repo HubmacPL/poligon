@@ -115,6 +115,64 @@ void EditorApp::AddFileCommands() {
                        LevelChanged();
                        result.message = "opened " + path;
                    }});
+    commands_.Add({"prefab.open", "Open prefab", "Opens a prefab instead of the level, to change it as one changes a level; prefab.close goes back.", CommandKind::File,
+                   {Argument("prefab", "text", "the prefab's name", true), kDiscard}, "", [this, may_leave](CommandCall& call, R& result) {
+                       if (!may_leave(call, result)) {
+                           return;
+                       }
+                       const std::string path = (fs::path(config_.prefab_folder) / (call.Get("prefab") + ".prefab")).string();
+                       std::error_code ec;
+                       if (config_.prefab_folder.empty() || !fs::exists(path, ec)) {
+                           ReadAssetNames();
+                           result.Fail("no prefab named \"" + call.Get("prefab") + "\"", prefabs_);
+                           result.error.argument = "prefab";
+                           return;
+                       }
+                       const bool from_level = !document_.IsPrefab();
+                       const std::string level = document_.GetPath();
+                       const std::string before = document_.GetText();
+                       std::string error;
+                       if (!document_.Open(path, error)) {
+                           FailWithFile(result, path, error);
+                           std::string ignored;
+                           if (level.empty() || !document_.Open(level, ignored)) {
+                               document_.OpenText(before, ignored);
+                           }
+                           return;
+                       }
+                       if (from_level) {
+                           level_below_ = level;
+                           camera_below_ = camera_;
+                       }
+                       document_.SelectEntities(document_.GetScene().GetRoots());
+                       LevelChanged();
+                       // All of it in view.
+                       if (!document_.GetScene().GetRoots().empty()) {
+                           commands_.Run("view.focus", "editor");
+                       }
+                       result.message = "opened " + path;
+                   }});
+    commands_.Add({"prefab.close", "Back to the level", "Goes back from a prefab to the level that was open before.", CommandKind::File, {kDiscard}, "",
+                   [this, may_leave](CommandCall& call, R& result) {
+                       if (!document_.IsPrefab()) {
+                           result.Fail("no prefab is open");
+                           return;
+                       }
+                       if (!may_leave(call, result)) {
+                           return;
+                       }
+                       RemoveAutosave();
+                       std::string error;
+                       if (level_below_.empty()) {
+                           document_.New();
+                       } else if (!document_.Open(level_below_, error)) {
+                           FailWithFile(result, level_below_, error);
+                           return;
+                       }
+                       LevelChanged();
+                       camera_ = camera_below_;
+                       result.message = level_below_.empty() ? "a new level" : "opened " + level_below_;
+                   }});
     commands_.Add({"level.save", "Save", "Saves the level to its file.", CommandKind::File,
                    {Argument("overwrite", "bool", "1: also when another program changed the file meanwhile", false, "0")}, "Ctrl+S",
                    [this](CommandCall& call, R& result) {
@@ -129,7 +187,8 @@ void EditorApp::AddFileCommands() {
                    }});
     commands_.Add({"level.save_as", "Save as", "Saves the level to another file, which is its file from then on.", CommandKind::File,
                    {Argument("path", "path", "the file; in a project from its levels folder; .level is added", true)}, "", [this](CommandCall& call, R& result) {
-                       const std::string path = LevelPath(call.Get("path"));
+                       // A prefab that is open is saved as another prefab, named as in prefab.save.
+                       const std::string path = document_.IsPrefab() ? (fs::path(config_.prefab_folder) / (call.Get("path") + ".prefab")).string() : LevelPath(call.Get("path"));
                        std::error_code ec;
                        fs::create_directories(fs::path(path).parent_path(), ec);
                        RemoveAutosave();
@@ -408,7 +467,7 @@ void EditorApp::AddViewCommands() {
                            const flecs::entity entity = document_.FindEntity(call.Get("camera"));
                            if (!entity || !entity.has<CameraComponent>()) {
                                std::vector<std::string> cameras;
-                               for (const flecs::entity other : document_.GetScene().ListEntities()) {
+                               for (const flecs::entity other : document_.GetScene().ListEntities(true)) {
                                    if (other.has<CameraComponent>()) {
                                        cameras.push_back(document_.GetEntityPath(other));
                                    }
@@ -673,7 +732,7 @@ void EditorApp::AddProgramCommands() {
                        JsonWriter json;
                        json.BeginObject().Key("project").Text(project_.path).Key("level").Text(document_.GetPath()).Key("unsaved").Bool(document_.IsDirty());
                        json.Key("changed_on_disk").Bool(document_.IsChangedOnDisk()).Key("recoverable").Bool(!recovered_file_.empty());
-                       json.Key("entities").Integer(static_cast<long long>(document_.GetScene().ListEntities().size()));
+                       json.Key("entities").Integer(static_cast<long long>(document_.GetScene().ListEntities(true).size()));
                        json.Key("objects").Integer(static_cast<long long>(document_.GetLevel().objects.size()));
                        json.Key("window").Bool(!headless_).Key("folder").Text(fs::current_path(ec).string()).EndObject();
                        result.data = json.GetText();

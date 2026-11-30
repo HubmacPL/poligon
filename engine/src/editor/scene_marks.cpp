@@ -272,7 +272,7 @@ Marks MakeMarks(EditorDocument& document, const Camera& camera, int width, int h
     }
     const View view(camera, width, height);
     Lines lines{view, marks.lines, Color{}};
-    for (const flecs::entity entity : document.GetScene().ListEntities()) {
+    for (const flecs::entity entity : document.GetScene().ListEntities(true)) {
         if (settings.selected_only && !document.IsSelected(entity)) {
             continue;
         }

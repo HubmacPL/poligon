@@ -133,6 +133,10 @@ void EditorApp::ItemTile(const Item& item, float size) {
             DropItem(item, FindPlace(GetRay(GetViewCamera(), 0.5f, 0.5f, scene_size_.x / std::max(1.0f, scene_size_.y))));
         }
     }
+    if (item.kind == ItemKind::Prefab && ImGui::BeginPopupContextItem("tile_menu")) {
+        ui_.MenuItem("prefab.open", {{"prefab", item.name}});
+        ImGui::EndPopup();
+    }
     ShowTooltip(item.name + (draggable ? item.kind == ItemKind::Level ? "\ndouble click: open" : "\ndrag into the scene, or double click: in the middle of the view" : ""));
     std::string label = item.label;
     while (label.size() > 3 && ImGui::CalcTextSize(label.c_str()).x > size) {
@@ -194,6 +198,16 @@ void EditorApp::FilesWindow() {
     if (browse_ == "Project") {
         ImGui::SameLine();
         ImGui::TextDisabled("%s/%s", project_.name.c_str(), browse_folder_.c_str());
+    }
+    if (browse_ == "Prefabs" && !config_.prefab_folder.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("(drop an entity from the Level window here: save as prefab)");
+        if (ImGui::BeginDragDropTarget()) {
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("poligon_entity")) {
+                ui_.Run("prefab.save", {{"entity", std::string(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize))}});
+            }
+            ImGui::EndDragDropTarget();
+        }
     }
     if (ImGui::BeginChild("items")) {
         const float width = ImGui::GetContentRegionAvail().x;

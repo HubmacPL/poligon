@@ -217,8 +217,15 @@ struct CameraComponent {
 struct SceneEntity {};
 
 // Tag: the entity was made by its parent's prefab; saving the parent's level makes it again
-// from the prefab, so it is not saved itself.
+// from the prefab, so of it only what is changed is saved.
 struct FromPrefab {};
+
+// One thing that is changed of what a prefab made: of which entity, and how, as a level has it
+// ("Transform.position 0 1 0", "without_component X", "without_child key", "entity coins" for one added).
+struct PrefabChange {
+    flecs::entity entity;
+    std::string text;
+};
 
 // The prefab a scene entity was made from (Scene::Spawn, or "prefab NAME" in a level).
 struct PrefabInstance {
@@ -303,13 +310,27 @@ public:
     // Every scene entity that a level would save (not those made by a prefab), parents before
     // their children, in the order they were made: the order of SaveEntities and of the editor's
     // tree.
-    std::vector<flecs::entity> ListEntities() const;
+    // With `with_prefab_children` also those prefabs made, which a level saves only as far as they are
+    // changed.
+    std::vector<flecs::entity> ListEntities(bool with_prefab_children = false) const;
     // The scene entities without a scene parent, and an entity's own children (not those its
     // prefab made), in that order.
     std::vector<flecs::entity> GetRoots() const;
-    std::vector<flecs::entity> GetChildren(flecs::entity entity) const;
+    std::vector<flecs::entity> GetChildren(flecs::entity entity, bool with_prefab_children = false) const;
     // The prefab an entity was made from ("" for none).
     std::string GetPrefab(flecs::entity entity) const;
+    // The entity a prefab made this one with: itself when it was made from a prefab at the top or by a
+    // level, else the nearest above it; 0 when no prefab has to do with it.
+    flecs::entity GetPrefabRoot(flecs::entity entity) const;
+    // Whether the member ("Transform.position") of an entity differs from what its prefab gave it; and that
+    // value as text (false when the prefab did not give the member).
+    bool IsChangedFromPrefab(flecs::entity entity, const std::string& member_path) const;
+    bool GetPrefabValue(flecs::entity entity, const std::string& member_path, std::string& value) const;
+    // What is changed of an entity made from a prefab, and of its prefab's children. Where it stands is
+    // not a change.
+    std::vector<PrefabChange> GetPrefabChanges(flecs::entity entity) const;
+    // Makes an entity and all the prefab made for it ordinary: they are saved whole from then on.
+    void UnpackPrefab(flecs::entity entity);
 
     // Remakes what the scene made for the entity in other modules (its body, character, player,
     // voice) from its components, at the next tick: after a tool changed its Transform, Collider or
@@ -370,9 +391,29 @@ public:
     // back), quaternions x y z w, bools 0 or 1, enums by name (Dynamic), assets by name, clips
     // and joints by name. An
     // unknown component or member, a bad value or a block without its end is an error naming the
-    // line. A prefab file is "poligon-prefab 1" and one block.
+    // line. A prefab file is "poligon-prefab 1" and one block; a block that names a prefab itself is a
+    // variant of it. An entity made from a prefab may change what the prefab's children are like, take
+    // children and components away, and have children of its own besides:
+    //
+    //     entity chest
+    //         prefab props/chest
+    //         without_component SoundSource
+    //         child lid
+    //             Transform.position 0 1.2 0
+    //         end
+    //         without_child key
+    //         entity coins
+    //             ...
+    //         end
+    //     end
+    //
+    // What it says of a child the prefab does not have (any more) is passed over with a message.
 
     void SetPrefabSource(PrefabSource source);
+    // Reads prefabs anew when they are next needed: after their files were changed.
+    void ForgetPrefabs();
+    // Goes on with those known before ForgetPrefabs: one of the changed files does not read.
+    void TakeBackPrefabs();
     // Makes the entities of the blocks in `lines` (each with its line number in the file); a
     // level's other lines are left in `rest`.
     // With `left_out`, a line the game's code does not know (a component or member that is gone, a value
@@ -385,6 +426,23 @@ public:
     std::string SaveEntities() const;
     // One entity's block (with its children).
     std::string SaveEntity(flecs::entity entity) const;
+    // The same with everything the prefab gave it written out, as of an entity without one.
+    std::string SaveWholeEntity(flecs::entity entity) const;
+    // An entity as a prefab's file, its own entity called `name`: without where it stands and how it is
+    // turned. With `base` as a variant of that prefab: only what differs from it. Entities in it that are
+    // made from prefabs stay so. Empty on an error.
+    std::string MakePrefabText(flecs::entity entity, const std::string& name, const std::string& base, std::string& error);
+    // Makes an ordinary entity, or one made from another prefab, one made from `prefab`, where it stands;
+    // everything under it is made anew.
+    bool TurnIntoPrefab(flecs::entity entity, const std::string& prefab, std::string& error);
+    // Takes changes of an entity from its prefab back (GetPrefabChanges): one ("ShapeRenderer.color",
+    // "SoundSource" for all of a component, "without_child key", "without_component X", "entity coins"), or
+    // all with "", where it stands stays. What the prefab made is made anew: its children are other entities
+    // afterwards.
+    bool RevertToPrefab(flecs::entity entity, const std::string& change, std::string& error);
+    // The file of the prefab (`prefab`) an entity is made from as it would be with that change of it, or
+    // with all; the entity itself stays as it is, its children are made anew.
+    std::string MakeAppliedPrefab(flecs::entity entity, const std::string& change, std::string& prefab, std::string& error);
 
     // Text of a component's members on `entity` that differ from `base` (its defaults or its
     // prefab's values), as lines "Component.member VALUE"; used by levels and the editor.

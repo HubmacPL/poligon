@@ -4,6 +4,7 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -21,7 +22,25 @@ struct EntityBlock {
     std::string prefab;
     std::vector<std::pair<int, std::string>> lines;  // component lines
     std::vector<EntityBlock> children;
+    // What is changed of what the prefab made: its children by name ("child NAME" blocks; `name` is the
+    // child's), and what is taken away.
+    std::vector<EntityBlock> changed_children;
+    std::vector<std::string> without_children;
+    std::vector<std::string> without_components;
 };
+
+// What a prefab gave an entity: saving the entity writes only what differs from it.
+struct PrefabBase {
+    std::map<std::string, std::string> values;  // "Component.member" -> its text
+    std::set<std::string> components;
+    std::vector<std::string> children;  // their keys
+    std::vector<std::shared_ptr<PrefabBase>> of_children;  // and what the prefab gave them
+    // What it is called in a level's text by the one it is a child of: its name, or #N, the N-th without one
+    // that the prefab made. Empty for the entity made from a prefab itself.
+    std::string key;
+};
+
+using PrefabBases = std::map<flecs::entity_t, std::shared_ptr<PrefabBase>>;
 
 struct Scene::Impl {
     explicit Impl(flecs::world& world);
@@ -39,6 +58,9 @@ struct Scene::Impl {
     MeshHandle cube_mesh;
     MeshHandle plane_mesh;
     std::map<std::string, EntityBlock> prefabs;
+    std::map<std::string, EntityBlock> old_prefabs;  // before ForgetPrefabs
+    std::map<std::string, std::shared_ptr<PrefabBase>> prefab_bases;  // what each prefab gives, once made
+    PrefabBases bases;  // of every entity a prefab made or that was made from one
     // The order entities were made in (flecs reuses the numbers of deleted ones, so the numbers
     // themselves do not keep it): levels are written in this order.
     std::map<flecs::entity_t, std::uint64_t> made_order;

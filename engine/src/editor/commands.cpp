@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <set>
 #include <sstream>
 
 #include "poligon/core/fatal_error.h"
@@ -294,7 +295,7 @@ LevelParts SplitLevel(const std::string& text) {
         const std::string word = line.substr(0, space);
         const std::string rest = space == std::string::npos ? std::string() : Trim(line.substr(space + 1));
         std::string key;
-        if (word == "entity") {
+        if (word == "entity" || (word == "child" && !path.empty())) {
             std::string name = rest;
             if (name.empty()) {
                 name = "#" + std::to_string(seen.back()["#"]++);
@@ -307,12 +308,12 @@ LevelParts SplitLevel(const std::string& text) {
             seen.pop_back();
             continue;
         } else if (!path.empty()) {
-            key = path.back() + "." + word;
+            key = path.back() + "." + word + (word.rfind("without_", 0) == 0 ? " " + rest : std::string());
         } else {
             parts.lines.push_back(line);
             continue;
         }
-        if (parts.values.emplace(key, word == "entity" ? std::string() : rest).second) {
+        if (parts.values.emplace(key, word == "entity" || word == "child" ? std::string() : rest).second) {
             parts.order.push_back(key);
         }
     }
@@ -582,7 +583,10 @@ CommandResult EditorCommands::Run(CommandCall call) {
         result.Fail("no command named \"" + call.name + "\" (the command \"describe\" lists them)", names);
     } else if (impl.Check(*found, call, result)) {
         const Command command = *found;
-        if (command.kind != CommandKind::Change || impl.depth > 0) {
+        static const std::set<std::string> kLevelOnly = {"object", "terrain", "water", "world", "ground", "plants", "land"};
+        if (impl.document.IsPrefab() && command.kind == CommandKind::Change && kLevelOnly.count(call.name.substr(0, call.name.find('.'))) != 0) {
+            result.Fail("a prefab is open: it has no land and no things put by hand");
+        } else if (command.kind != CommandKind::Change || impl.depth > 0) {
             ++impl.depth;
             command.run(call, result);
             --impl.depth;

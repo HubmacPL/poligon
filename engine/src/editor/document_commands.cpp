@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -63,7 +64,7 @@ flecs::entity_t FindComponent(EditorDocument& document, const std::string& name)
 
 std::vector<std::string> EntityPaths(EditorDocument& document) {
     std::vector<std::string> paths;
-    for (const flecs::entity entity : document.GetScene().ListEntities()) {
+    for (const flecs::entity entity : document.GetScene().ListEntities(true)) {
         paths.push_back(document.GetEntityPath(entity));
     }
     return paths;
@@ -304,6 +305,9 @@ void WriteEntity(JsonWriter& json, EditorDocument& document, flecs::entity entit
     if (!prefab.empty()) {
         json.Key("prefab").Text(prefab);
     }
+    if (entity.has<FromPrefab>()) {
+        json.Key("made_by_prefab_of").Text(document.GetEntityPath(document.GetScene().GetPrefabRoot(entity)));
+    }
     const glm::dvec3 place = document.GetWorldTransform(entity).position;
     json.Key("world_position").BeginArray().Number(place.x).Number(place.y).Number(place.z).EndArray();
     json.Key("components");
@@ -371,6 +375,191 @@ CommandParameter Argument(const std::string& name, const std::string& type, cons
 const CommandParameter kEntity = Argument("entity", "entity", "the entity's path", false, "the selected one");
 const CommandParameter kEntities = Argument("entity", "entities", "paths separated by spaces", false, "the selected ones");
 const CommandParameter kObject = Argument("object", "integer", "the number of the thing put by hand, from 0", false, "the selected one");
+
+// Every file with the ending .prefab in the prefabs' folder, as the name commands take.
+std::vector<std::string> ListPrefabs(EditorDocument& document) {
+    std::vector<std::string> names;
+    std::error_code ec;
+    if (std::filesystem::is_directory(document.GetPrefabFolder(), ec)) {
+        for (const auto& file : std::filesystem::recursive_directory_iterator(document.GetPrefabFolder(), ec)) {
+            const std::string name = document.GetPrefabName(file.path().string());
+            if (!name.empty()) {
+                names.push_back(name);
+            }
+        }
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+bool IsPrefabName(const std::string& name) {
+    return !name.empty() && name.front() != '/' && name.back() != '/' && name.find("..") == std::string::npos && name.find_first_of(" \\:*?\"<>|#") == std::string::npos;
+}
+
+void AddPrefabCommands(EditorCommands& commands) {
+    EditorDocument& document = commands.GetDocument();
+    using R = CommandResult;
+    const CommandParameter change = Argument("change", "text",
+                                             "one of prefab.changes without its value: Component.member, Component, without_component NAME, without_child NAME, entity NAME", false, "all");
+
+    commands.Add({"prefab.list", "List prefabs", "Every prefab, what it is a variant of, and how many of it the level has.", CommandKind::Query, {}, "",
+                  [&document](CommandCall&, R& result) {
+                      JsonWriter json;
+                      json.BeginArray();
+                      for (const std::string& name : ListPrefabs(document)) {
+                          std::ifstream file(std::filesystem::path(document.GetPrefabFolder()) / (name + ".prefab"));
+                          std::string base;
+                          int depth = 0;
+                          for (std::string line; std::getline(file, line);) {
+                              std::istringstream words(line);
+                              std::string word;
+                              std::string value;
+                              words >> word >> value;
+                              depth += word == "entity" || word == "child" ? 1 : word == "end" ? -1 : 0;
+                              if (depth == 1 && word == "prefab") {
+                                  base = value;
+                              }
+                          }
+                          int used = 0;
+                          for (const flecs::entity entity : document.GetScene().ListEntities(true)) {
+                              used += document.GetScene().GetPrefab(entity) == name ? 1 : 0;
+                          }
+                          json.BeginObject().Key("name").Text(name);
+                          if (!base.empty()) {
+                              json.Key("variant_of").Text(base);
+                          }
+                          json.Key("used").Integer(used).EndObject();
+                          result.message += (result.message.empty() ? "" : "\n") + name + (base.empty() ? "" : " (variant of " + base + ")") + ", " + std::to_string(used) + " here";
+                      }
+                      result.data = json.EndArray().GetText();
+                  }});
+    commands.Add({"prefab.get", "Prefab's text", "A prefab's file.", CommandKind::Query, {Argument("prefab", "text", "the prefab's name", true)}, "", [&document](CommandCall& call, R& result) {
+                      const std::string path = (std::filesystem::path(document.GetPrefabFolder()) / (call.Get("prefab") + ".prefab")).string();
+                      std::ifstream file(path, std::ios::binary);
+                      if (!IsPrefabName(call.Get("prefab")) || !file) {
+                          result.Fail("no prefab named \"" + call.Get("prefab") + "\"", ListPrefabs(document));
+                          result.error.argument = "prefab";
+                          return;
+                      }
+                      std::ostringstream stream;
+                      stream << file.rdbuf();
+                      result.message = stream.str();
+                      result.data = JsonWriter().BeginObject().Key("path").Text(path).Key("text").Text(stream.str()).EndObject().GetText();
+                  }});
+    commands.Add({"prefab.changes", "Changes from the prefab", "What is changed of an entity made from a prefab and of what its prefab made: values, components and children taken away, children added. Where it stands is no change.",
+                  CommandKind::Query, {kEntity}, "", [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      Scene& scene = document.GetScene();
+                      if (!scene.GetPrefabRoot(entity)) {
+                          result.Fail(call.Get("entity") + " is not made from a prefab");
+                          result.error.argument = "entity";
+                          return;
+                      }
+                      JsonWriter json;
+                      json.BeginArray();
+                      for (const PrefabChange& one : scene.GetPrefabChanges(entity)) {
+                          const std::string path = document.GetEntityPath(one.entity);
+                          result.message += (result.message.empty() ? "" : "\n") + path + ": " + one.text;
+                          const size_t space = one.text.find(' ');
+                          const std::string word = one.text.substr(0, space);
+                          json.BeginObject().Key("entity").Text(path);
+                          std::string before;
+                          if (word.find('.') == std::string::npos) {
+                              json.Key("change").Text(one.text);
+                          } else {
+                              json.Key("change").Text(word).Key("value").Text(space == std::string::npos ? "" : one.text.substr(space + 1));
+                              if (scene.GetPrefabValue(one.entity, word, before)) {
+                                  json.Key("prefab_value").Text(before);
+                              }
+                          }
+                          json.EndObject();
+                      }
+                      result.data = json.EndArray().GetText();
+                      if (result.message.empty()) {
+                          result.message = "nothing of it is changed";
+                      }
+                  }});
+    commands.Add({"prefab.save", "Save as prefab", "Writes an entity with what is under it as a prefab (one made from a prefab: as a variant of it), and makes the entity one made from it. Undo does not take the file back.",
+                  CommandKind::Change,
+                  {kEntity, Argument("name", "text", "the prefab's name, with folders: props/crate", false, "the entity's"),
+                   Argument("overwrite", "bool", "1: also when there is one of that name", false, "0"), Argument("replace", "bool", "0: the entity stays as it is", false, "1")},
+                  "", [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      const std::string name = call.Get("name", entity.name().c_str());
+                      call.arguments["name"] = name;
+                      if (!IsPrefabName(name)) {
+                          result.Fail("\"" + name + "\" is no name for a file: letters, digits, _ and - with / between folders");
+                          result.error.argument = "name";
+                          return;
+                      }
+                      std::error_code ec;
+                      const std::filesystem::path file = std::filesystem::path(document.GetPrefabFolder()) / (name + ".prefab");
+                      if (std::filesystem::exists(file, ec) && !call.GetBool("overwrite")) {
+                          result.Fail("there is a prefab " + name, {"overwrite=1", "another name"});
+                          result.error.argument = "name";
+                          return;
+                      }
+                      std::string error;
+                      if (!document.SavePrefab(entity, name, call.GetBool("replace", true), error)) {
+                          result.Fail(error);
+                          return;
+                      }
+                      result.message = "wrote " + file.string();
+                      result.data = JsonWriter().BeginObject().Key("prefab").Text(name).Key("path").Text(file.string()).EndObject().GetText();
+                  }});
+    commands.Add({"prefab.apply", "Apply to prefab", "Puts changes of an entity into the file of the prefab it is made from: all made from it have them then. Undo does not take the file back.",
+                  CommandKind::Change, {kEntity, change}, "", [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      const flecs::entity root = document.GetScene().GetPrefabRoot(entity);
+                      const std::string prefab = root ? document.GetScene().GetPrefab(root) : std::string();
+                      std::string error;
+                      if (!document.ApplyPrefab(entity, call.Get("change"), error)) {
+                          result.Fail(error, {"prefab.changes lists them"});
+                          return;
+                      }
+                      result.message = "wrote " + (std::filesystem::path(document.GetPrefabFolder()) / (prefab + ".prefab")).string();
+                  }});
+    commands.Add({"prefab.revert", "Revert to prefab", "Takes changes of an entity made from a prefab back; where it stands stays.", CommandKind::Change, {kEntity, change}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      std::string error;
+                      if (GetEntity(document, call, result, entity) && !document.RevertPrefab(entity, call.Get("change"), error)) {
+                          result.Fail(error, {"prefab.changes lists them"});
+                      }
+                  }});
+    commands.Add({"prefab.unpack", "Unpack prefab", "Makes entities made from prefabs ordinary ones, saved whole.", CommandKind::Change, {kEntities}, "", [&document](CommandCall& call, R& result) {
+                      std::vector<flecs::entity> entities;
+                      if (!GetEntities(document, call, result, entities)) {
+                          return;
+                      }
+                      for (const flecs::entity entity : entities) {
+                          if (document.GetScene().GetPrefabRoot(entity) != entity) {
+                              result.Fail(document.GetEntityPath(entity) + " is not made from a prefab itself");
+                              result.error.argument = "entity";
+                              return;
+                          }
+                          document.UnpackPrefab(entity);
+                      }
+                  }});
+    commands.Add({"prefab.refresh", "Read prefabs again", "Makes everything made from prefabs anew with the files as they are now (also done by itself when one is changed).", CommandKind::File, {}, "",
+                  [&document](CommandCall&, R& result) {
+                      std::string error;
+                      if (!document.RefreshPrefabs(error)) {
+                          result.Fail(error);
+                          return;
+                      }
+                      result.message = "prefabs read again";
+                  }});
+}
 
 void AddEntityCommands(EditorCommands& commands) {
     EditorDocument& document = commands.GetDocument();
@@ -602,6 +791,10 @@ void AddEntityCommands(EditorCommands& commands) {
                           return;
                       }
                       if (call.Get("name").find_first_of("/#\"") != std::string::npos || !document.Rename(entity, call.Get("name"))) {
+                          if (entity.has<FromPrefab>()) {
+                              result.Fail("its prefab names it (prefab.open, or prefab.unpack)");
+                              return;
+                          }
                           result.Fail("\"" + call.Get("name") + "\" is taken by a sibling, is empty, or has a space or one of . : / #");
                           result.error.argument = "name";
                       }
@@ -623,6 +816,10 @@ void AddEntityCommands(EditorCommands& commands) {
                           }
                       }
                       for (const flecs::entity entity : entities) {
+                          if (entity.has<FromPrefab>()) {
+                              result.Fail(document.GetEntityPath(entity) + " is part of a prefab (prefab.open, or prefab.unpack)");
+                              return;
+                          }
                           if (!document.Reparent(entity, parent)) {
                               result.Fail("an entity cannot be put under itself");
                               result.error.argument = "parent";
@@ -683,7 +880,7 @@ void AddEntityCommands(EditorCommands& commands) {
                       JsonWriter json;
                       json.BeginArray();
                       int count = 0;
-                      for (const flecs::entity entity : document.GetScene().ListEntities()) {
+                      for (const flecs::entity entity : document.GetScene().ListEntities(true)) {
                           const std::string path = document.GetEntityPath(entity);
                           if ((component != 0 && !entity.has(component)) || (!under.empty() && path.rfind(under + "/", 0) != 0)) {
                               continue;
@@ -831,7 +1028,7 @@ void AddQuestionCommands(EditorCommands& commands) {
                       const std::vector<double> at = ReadNumbers(call.Get("position"));
                       const double radius = call.GetNumber("radius", 10.0);
                       std::vector<std::pair<double, std::string>> found;
-                      for (const flecs::entity entity : document.GetScene().ListEntities()) {
+                      for (const flecs::entity entity : document.GetScene().ListEntities(true)) {
                           const double distance = glm::length(document.GetWorldTransform(entity).position - glm::dvec3(at[0], at[1], at[2]));
                           if (distance <= radius && (component == 0 || entity.has(component))) {
                               found.emplace_back(distance, document.GetEntityPath(entity));
@@ -893,7 +1090,7 @@ void AddQuestionCommands(EditorCommands& commands) {
                       result.message = "the ground is at " + FormatNumber(ground) + ", the highest thing at " + FormatNumber(top);
                   }});
     commands.Add({"scene.statistics", "Scene in numbers", "How many entities have each component, and the box around them all.", CommandKind::Query, {}, "", [&document](CommandCall&, R& result) {
-                      const std::vector<flecs::entity> entities = document.GetScene().ListEntities();
+                      const std::vector<flecs::entity> entities = document.GetScene().ListEntities(true);
                       JsonWriter json;
                       json.BeginObject().Key("entities").Integer(static_cast<long long>(entities.size())).Key("objects").Integer(static_cast<long long>(document.GetLevel().objects.size()));
                       json.Key("components").BeginObject();
@@ -1247,7 +1444,7 @@ void AddLandCommands(EditorCommands& commands) {
 std::vector<flecs::entity> FindEntities(EditorDocument& document, const std::string& text) {
     std::vector<flecs::entity> found;
     const std::string wanted = Lower(text);
-    for (const flecs::entity entity : document.GetScene().ListEntities()) {
+    for (const flecs::entity entity : document.GetScene().ListEntities(true)) {
         bool holds = Lower(entity.name().c_str()).find(wanted) != std::string::npos || Lower(document.GetScene().GetPrefab(entity)).find(wanted) != std::string::npos;
         for (const flecs::entity_t component : document.GetScene().GetComponents()) {
             if (holds || !entity.has(component)) {
@@ -1335,6 +1532,7 @@ void AddDocumentCommands(EditorCommands& commands, std::map<std::string, int>& s
                       }
                   }});
     AddEntityCommands(commands);
+    AddPrefabCommands(commands);
     AddQuestionCommands(commands);
     AddObjectCommands(commands);
     AddSelectionCommands(commands);

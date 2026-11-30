@@ -1,5 +1,6 @@
 // Levels and prefabs: entities as text blocks, components as one line per member.
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -62,6 +63,12 @@ void WriteAs(void* pointer, T value) {
 }
 
 std::string FormatFloating(double value, int digits) {
+    // As short as reads back exactly; numbers that are none as printf has them.
+    if (std::isfinite(value)) {
+        char text[64];
+        const std::to_chars_result result = digits <= 9 ? std::to_chars(text, text + sizeof(text), static_cast<float>(value)) : std::to_chars(text, text + sizeof(text), value);
+        return std::string(text, result.ptr);
+    }
     char buffer[40];
     std::snprintf(buffer, sizeof(buffer), "%.*g", digits, value);
     return buffer;
@@ -451,7 +458,17 @@ bool ParseBlocks(const std::vector<std::pair<int, std::string>>& lines, std::vec
         std::string key;
         std::string value;
         SplitKey(line, key, value);
-        if (key == "entity") {
+        if (key == "child" && !open.empty()) {
+            if (value.empty()) {
+                error = LineError(number, "child needs a name");
+                return false;
+            }
+            EntityBlock block;
+            block.line = number;
+            block.name = value;
+            open.back()->changed_children.push_back(std::move(block));
+            open.push_back(&open.back()->changed_children.back());
+        } else if (key == "entity") {
             EntityBlock block;
             block.line = number;
             block.name = value;
@@ -476,6 +493,12 @@ bool ParseBlocks(const std::vector<std::pair<int, std::string>>& lines, std::vec
                 return false;
             }
             open.back()->prefab = value;
+        } else if (key == "without_child" || key == "without_component") {
+            if (value.empty()) {
+                error = LineError(number, key + " needs a name");
+                return false;
+            }
+            (key == "without_child" ? open.back()->without_children : open.back()->without_components).push_back(value);
         } else {
             open.back()->lines.push_back({number, line});
         }
@@ -503,6 +526,7 @@ struct DeferredLine {
     flecs::entity entity;
     int line = 0;
     std::string text;
+    bool of_prefab = false;  // what it gives belongs to what the prefab gave
 };
 
 bool NeedsModels(const std::string& line) {
@@ -518,7 +542,7 @@ void SplitEntityBlocks(const std::string& text, std::string& rest, std::vector<s
         std::string key;
         std::string value;
         SplitKey(Trim(raw), key, value);
-        if (key == "entity") {
+        if (key == "entity" || (key == "child" && depth > 0)) {
             ++depth;
         }
         if (depth > 0) {
@@ -600,29 +624,11 @@ std::vector<std::string> Scene::GetComponentLines(flecs::entity entity, flecs::e
         lines.push_back(name);
         return lines;
     }
-    // The base: the component's defaults, then its prefab's values.
+    // The base: the component's defaults, or what its prefab gave it.
     ComponentValue base(c_world, component);
-    bool in_base = component == world_.component<Transform>().id();
-    const PrefabInstance* instance = entity.try_get<PrefabInstance>();
-    if (instance != nullptr) {
-        const auto prefab = impl_->prefabs.find(GetAssetName(instance->prefab));
-        if (prefab != impl_->prefabs.end()) {
-            for (const auto& [number, line] : prefab->second.lines) {
-                std::string key;
-                std::string value;
-                SplitKey(line, key, value);
-                const size_t dot = key.find('.');
-                if (key.substr(0, dot) != name) {
-                    continue;
-                }
-                in_base = true;
-                std::string error;
-                if (dot != std::string::npos) {
-                    ApplyMemberText(self, entity, component, base.Get(), key.substr(dot + 1), value, error);
-                }
-            }
-        }
-    }
+    const auto recorded = impl_->bases.find(entity.id());
+    const PrefabBase* prefab_base = recorded != impl_->bases.end() ? recorded->second.get() : nullptr;
+    const bool in_base = component == world_.component<Transform>().id() || (prefab_base != nullptr && prefab_base->components.count(name) != 0);
     const void* data = entity.get(component);
     const int count = ecs_vec_count(&structure->members);
     const ecs_member_t* members = ecs_vec_first_t(&structure->members, ecs_member_t);
@@ -636,14 +642,17 @@ std::vector<std::string> Scene::GetComponentLines(flecs::entity entity, flecs::e
             FormatValue(context, members[i].type, static_cast<const char*>(data) + offset, now);
             FormatValue(context, members[i].type, static_cast<const char*>(base.Get()) + offset, before);
         }
-        if (only_changed && now == before) {
+        std::string line = name + "." + members[i].name;
+        std::string text;
+        for (const std::string& word : now) {
+            text += (text.empty() ? "" : " ") + word;
+        }
+        const auto given = prefab_base != nullptr ? prefab_base->values.find(line) : std::map<std::string, std::string>::const_iterator();
+        const bool is_given = prefab_base != nullptr && given != prefab_base->values.end();
+        if (only_changed && (is_given ? given->second == text : now == before)) {
             continue;
         }
-        std::string line = name + "." + members[i].name;
-        for (const std::string& word : now) {
-            line += " " + word;
-        }
-        lines.push_back(line);
+        lines.push_back(text.empty() ? line : line + " " + text);
     }
     if (lines.empty() && !in_base) {
         lines.push_back(name);
@@ -680,29 +689,214 @@ std::vector<std::string> Scene::GetDefaultLines(flecs::entity_t component) const
     return lines;
 }
 
-static void AppendBlock(const Scene& scene, flecs::entity entity, int depth, std::string& out) {
+// Where an entity stands and how it is turned is the level's, not the prefab's.
+static bool IsPlace(const std::string& line) {
+    const std::string key = line.substr(0, line.find(' '));
+    return key == "Transform.position" || key == "Transform.rotation";
+}
+
+// A child's key when its prefab has just been applied (PrefabBase::key).
+static std::string ChildName(const Scene& scene, flecs::entity parent, flecs::entity child) {
+    const std::string name = child.name().c_str();
+    if (!name.empty()) {
+        return name;
+    }
+    int unnamed = 0;
+    for (const flecs::entity sibling : scene.GetChildren(parent, true)) {
+        if (sibling == child) {
+            break;
+        }
+        unnamed += sibling.has<FromPrefab>() && sibling.name().length() == 0 ? 1 : 0;
+    }
+    return "#" + std::to_string(unnamed);
+}
+
+// What an entity's block holds between its first line and its end: what differs from the prefab's values
+// (or the defaults), with `bases`; everything otherwise.
+static void AppendInside(const Scene& scene, const PrefabBases* bases, flecs::entity entity, int depth, std::string& out);
+
+static void AppendBlock(const Scene& scene, const PrefabBases* bases, flecs::entity entity, int depth, std::string& out) {
     const std::string indent(static_cast<size_t>(depth) * 4, ' ');
     const std::string name = entity.name().c_str();
     out += indent + (name.empty() ? "entity" : "entity " + name) + "\n";
-    const std::string prefab = scene.GetPrefab(entity);
+    const std::string prefab = bases != nullptr && bases->count(entity.id()) != 0 ? scene.GetPrefab(entity) : std::string();
     if (!prefab.empty()) {
         out += indent + "    prefab " + prefab + "\n";
     }
-    for (const flecs::entity_t component : scene.GetComponents()) {
-        for (const std::string& line : scene.GetComponentLines(entity, component, true)) {
-            out += indent + "    " + line + "\n";
-        }
-    }
-    for (const flecs::entity child : scene.GetChildren(entity)) {
-        AppendBlock(scene, child, depth + 1, out);
-    }
+    AppendInside(scene, bases, entity, depth, out);
     out += indent + "end\n";
 }
 
+static void AppendInside(const Scene& scene, const PrefabBases* bases, flecs::entity entity, int depth, std::string& out) {
+    const std::string indent(static_cast<size_t>(depth) * 4, ' ');
+    const PrefabBase* base = nullptr;
+    if (bases != nullptr) {
+        const auto found = bases->find(entity.id());
+        base = found != bases->end() ? found->second.get() : nullptr;
+    }
+    std::set<std::string> has;
+    for (const flecs::entity_t component : scene.GetComponents()) {
+        if (entity.has(component)) {
+            has.insert(ComponentName(scene.GetWorld(), component));
+        }
+        if (bases != nullptr) {
+            for (const std::string& line : scene.GetComponentLines(entity, component, true)) {
+                out += indent + "    " + line + "\n";
+            }
+            continue;
+        }
+        // Whole: all that is not the component's default.
+        const std::vector<std::string> defaults = scene.GetDefaultLines(component);
+        bool any = false;
+        for (const std::string& line : scene.GetComponentLines(entity, component, false)) {
+            if (std::find(defaults.begin(), defaults.end(), line) == defaults.end() && line.find('.') != std::string::npos) {
+                out += indent + "    " + line + "\n";
+                any = true;
+            }
+        }
+        if (!any && entity.has(component) && component != scene.GetWorld().component<Transform>().id()) {
+            out += indent + "    " + ComponentName(scene.GetWorld(), component) + "\n";
+        }
+    }
+    if (base != nullptr) {
+        for (const std::string& component : base->components) {
+            if (has.count(component) == 0) {
+                out += indent + "    without_component " + component + "\n";
+            }
+        }
+    }
+    const std::vector<flecs::entity> children = scene.GetChildren(entity, true);
+    if (base != nullptr) {
+        for (const std::string& name : base->children) {
+            const auto child = std::find_if(children.begin(), children.end(), [&](flecs::entity one) {
+                const auto given = bases->find(one.id());
+                return given != bases->end() && given->second->key == name;
+            });
+            if (child == children.end()) {
+                out += indent + "    without_child " + name + "\n";
+                continue;
+            }
+            std::string inside;
+            AppendInside(scene, bases, *child, depth + 1, inside);
+            if (!inside.empty()) {
+                out += indent + "    child " + name + "\n" + inside + indent + "    end\n";
+            }
+        }
+    }
+    for (const flecs::entity child : children) {
+        const auto given = bases != nullptr ? bases->find(child.id()) : PrefabBases::const_iterator();
+        if (bases == nullptr || given == bases->end() || given->second->key.empty()) {
+            AppendBlock(scene, bases, child, depth + 1, out);
+        }
+    }
+}
+
 std::string Scene::SaveEntity(flecs::entity entity) const {
+    if (entity.has<FromPrefab>()) {
+        return SaveWholeEntity(entity);  // apart from its prefab it is nothing that could be made again
+    }
     std::string out;
-    AppendBlock(*this, entity, 0, out);
+    AppendBlock(*this, &impl_->bases, entity, 0, out);
     return out;
+}
+
+std::string Scene::SaveWholeEntity(flecs::entity entity) const {
+    std::string out;
+    AppendBlock(*this, nullptr, entity, 0, out);
+    return out;
+}
+
+flecs::entity Scene::GetPrefabRoot(flecs::entity entity) const {
+    flecs::entity root = entity;
+    while (root && root.has<FromPrefab>()) {
+        root = root.parent();
+    }
+    return root && (root != entity || root.has<PrefabInstance>()) ? root : flecs::entity();
+}
+
+bool Scene::GetPrefabValue(flecs::entity entity, const std::string& member_path, std::string& value) const {
+    const auto base = impl_->bases.find(entity.id());
+    if (base == impl_->bases.end()) {
+        return false;
+    }
+    const auto found = base->second->values.find(member_path);
+    if (found == base->second->values.end()) {
+        return false;
+    }
+    value = found->second;
+    return true;
+}
+
+bool Scene::IsChangedFromPrefab(flecs::entity entity, const std::string& member_path) const {
+    const size_t dot = member_path.find('.');
+    const flecs::entity_t component = FindComponent(*this, member_path.substr(0, dot));
+    if (component == 0 || impl_->bases.count(entity.id()) == 0) {
+        return false;
+    }
+    for (const std::string& line : GetComponentLines(entity, component, true)) {
+        if (line.substr(0, line.find(' ')) == member_path) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<PrefabChange> Scene::GetPrefabChanges(flecs::entity entity) const {
+    std::vector<PrefabChange> changes;
+    const std::function<void(flecs::entity, bool)> add = [&](flecs::entity one, bool is_root) {
+        const auto found = impl_->bases.find(one.id());
+        if (found == impl_->bases.end()) {
+            return;
+        }
+        const PrefabBase& base = *found->second;
+        std::set<std::string> has;
+        for (const flecs::entity_t component : GetComponents()) {
+            if (one.has(component)) {
+                has.insert(ComponentName(world_, component));
+            }
+            for (const std::string& line : GetComponentLines(one, component, true)) {
+                if (!is_root || !IsPlace(line)) {
+                    changes.push_back({one, line});
+                }
+            }
+        }
+        for (const std::string& component : base.components) {
+            if (has.count(component) == 0) {
+                changes.push_back({one, "without_component " + component});
+            }
+        }
+        std::set<std::string> there;
+        for (const flecs::entity child : GetChildren(one, true)) {
+            const auto given = impl_->bases.find(child.id());
+            if (given != impl_->bases.end() && !given->second->key.empty()) {
+                there.insert(given->second->key);
+                add(child, false);
+            } else {
+                changes.push_back({one, "entity " + std::string(child.name().c_str())});
+            }
+        }
+        for (const std::string& child : base.children) {
+            if (there.count(child) == 0) {
+                changes.push_back({one, "without_child " + child});
+            }
+        }
+    };
+    add(entity, !entity.has<FromPrefab>());
+    return changes;
+}
+
+void Scene::UnpackPrefab(flecs::entity entity) {
+    const std::function<void(flecs::entity)> unpack = [&](flecs::entity one) {
+        for (const flecs::entity child : GetChildren(one, true)) {
+            if (child.has<FromPrefab>()) {
+                unpack(child);
+            }
+        }
+        one.remove<PrefabInstance>();
+        one.remove<FromPrefab>();
+        impl_->bases.erase(one.id());
+    };
+    unpack(entity);
 }
 
 std::vector<flecs::entity> Scene::GetRoots() const {
@@ -718,10 +912,10 @@ std::vector<flecs::entity> Scene::GetRoots() const {
     return roots;
 }
 
-std::vector<flecs::entity> Scene::GetChildren(flecs::entity entity) const {
+std::vector<flecs::entity> Scene::GetChildren(flecs::entity entity, bool with_prefab_children) const {
     std::vector<flecs::entity> children;
     entity.children([&](flecs::entity child) {
-        if (child.has<SceneEntity>() && !child.has<FromPrefab>()) {
+        if (child.has<SceneEntity>() && (with_prefab_children || !child.has<FromPrefab>())) {
             children.push_back(child);
         }
     });
@@ -730,11 +924,11 @@ std::vector<flecs::entity> Scene::GetChildren(flecs::entity entity) const {
     return children;
 }
 
-std::vector<flecs::entity> Scene::ListEntities() const {
+std::vector<flecs::entity> Scene::ListEntities(bool with_prefab_children) const {
     std::vector<flecs::entity> list;
     std::function<void(flecs::entity)> add = [&](flecs::entity entity) {
         list.push_back(entity);
-        for (const flecs::entity child : GetChildren(entity)) {
+        for (const flecs::entity child : GetChildren(entity, with_prefab_children)) {
             add(child);
         }
     };
@@ -747,7 +941,7 @@ std::vector<flecs::entity> Scene::ListEntities() const {
 std::string Scene::SaveEntities() const {
     std::string out;
     for (const flecs::entity entity : GetRoots()) {
-        AppendBlock(*this, entity, 0, out);
+        AppendBlock(*this, &impl_->bases, entity, 0, out);
     }
     return out;
 }
@@ -762,6 +956,7 @@ struct BlockMaker {
     std::vector<DeferredLine> deferred;
     std::string error;
     std::vector<std::string>* left_out = nullptr;
+    int in_prefab = 0;  // how deep in prefabs what is being made is
 
     // A line that cannot be read: an error, or left out and named.
     bool LeaveOut(flecs::entity entity, const std::string& line, const std::string& where) {
@@ -815,7 +1010,7 @@ struct BlockMaker {
     bool ApplyLines(flecs::entity entity, const EntityBlock& block, const std::string& where) {
         for (const auto& [number, line] : block.lines) {
             if (NeedsModels(line)) {
-                deferred.push_back({entity, number, line});
+                deferred.push_back({entity, number, line, in_prefab > 0});
                 continue;
             }
             if (!ApplyLine(scene, entity, number, line, error) && !LeaveOut(entity, line, where)) {
@@ -834,36 +1029,180 @@ struct BlockMaker {
         if (from_prefab) {
             entity.add<FromPrefab>();
         }
+        if (!Fill(entity, block, from_prefab, depth, where)) {
+            entity.destruct();
+            return flecs::entity();
+        }
+        return entity;
+    }
+
+    // Everything of an entity that is already there.
+    bool Fill(flecs::entity entity, const EntityBlock& block, bool from_prefab, int depth, const std::string& where) {
         if (!block.prefab.empty()) {
-            const EntityBlock* prefab = GetPrefab(block.prefab);
-            if (prefab == nullptr) {
-                error = where + LineError(block.line, error);
-                return flecs::entity();
-            }
-            const std::string prefab_where = "prefab " + block.prefab + ": ";
-            if (!prefab->prefab.empty()) {
-                error = prefab_where + "a prefab's own entity cannot name a prefab (put it in a child)";
-                return flecs::entity();
-            }
-            if (!ApplyLines(entity, *prefab, prefab_where)) {
-                return flecs::entity();
-            }
-            for (const EntityBlock& child : prefab->children) {
-                if (!Make(child, entity, true, depth + 1, prefab_where)) {
-                    return flecs::entity();
-                }
+            ++in_prefab;
+            const bool applied = ApplyPrefab(entity, block.prefab, depth, where + LineError(block.line, ""));
+            --in_prefab;
+            if (!applied) {
+                return false;
             }
             entity.set<PrefabInstance>(PrefabInstance{scene.GetAssetRef(block.prefab)});
         }
+        if (!from_prefab && !block.prefab.empty()) {
+            std::shared_ptr<PrefabBase>& known = impl.prefab_bases[block.prefab];
+            if (known == nullptr || !RecordAs(entity, known)) {
+                Record(entity);
+                known = impl.bases[entity.id()];
+            }
+        }
+        return ApplyInside(entity, block, from_prefab, depth, where);
+    }
+
+    // What a block says besides its prefab: components, what is taken away, what is changed of the
+    // prefab's children, children of its own.
+    bool ApplyInside(flecs::entity entity, const EntityBlock& block, bool from_prefab, int depth, const std::string& where) {
+        for (const std::string& name : block.without_components) {
+            const flecs::entity_t component = FindComponent(scene, name);
+            if (component != 0 && component != scene.GetWorld().component<Transform>().id()) {
+                entity.remove(component);
+                deferred.erase(std::remove_if(deferred.begin(), deferred.end(),
+                                              [&](const DeferredLine& line) { return line.entity == entity && line.text.rfind(name + ".", 0) == 0; }),
+                               deferred.end());
+            }
+        }
         if (!ApplyLines(entity, block, where)) {
-            return flecs::entity();
+            return false;
+        }
+        // Found before any is taken away: #N counts those the prefab made.
+        std::vector<std::pair<flecs::entity, const EntityBlock*>> changed;
+        std::vector<flecs::entity> removed;
+        for (const EntityBlock& child : block.changed_children) {
+            const flecs::entity found = FindPrefabChild(entity, child.name);
+            if (found) {
+                changed.emplace_back(found, &child);
+            } else {
+                PassOver("child " + child.name, child.line, where);
+            }
+        }
+        for (const std::string& name : block.without_children) {
+            const flecs::entity found = FindPrefabChild(entity, name);
+            if (found) {
+                removed.push_back(found);
+            } else {
+                PassOver("without_child " + name, block.line, where);
+            }
+        }
+        for (const auto& [child, child_block] : changed) {
+            if (!ApplyInside(child, *child_block, from_prefab, depth + 1, where)) {
+                return false;
+            }
+        }
+        for (const flecs::entity child : removed) {
+            Forget(child);
+            child.destruct();
         }
         for (const EntityBlock& child : block.children) {
             if (!Make(child, entity, from_prefab, depth + 1, where)) {
-                return flecs::entity();
+                return false;
             }
         }
-        return entity;
+        return true;
+    }
+
+    // A prefab on an entity: the prefab it is a variant of first, then what it says itself.
+    bool ApplyPrefab(flecs::entity entity, const std::string& name, int depth, const std::string& where) {
+        if (depth > 16) {
+            error = where + "prefabs inside prefabs too deep (a prefab that holds itself?)";
+            return false;
+        }
+        const EntityBlock* found = GetPrefab(name);
+        if (found == nullptr) {
+            error = where + error;
+            return false;
+        }
+        const EntityBlock prefab = *found;  // making what is in it may read more prefabs
+        if (!prefab.prefab.empty() && !ApplyPrefab(entity, prefab.prefab, depth + 1, "prefab " + name + ": ")) {
+            return false;
+        }
+        return ApplyInside(entity, prefab, true, depth, "prefab " + name + ": ");
+    }
+
+    flecs::entity FindPrefabChild(flecs::entity parent, const std::string& name) {
+        int unnamed = 0;
+        for (const flecs::entity child : scene.GetChildren(parent, true)) {
+            if (!child.has<FromPrefab>()) {
+                continue;
+            }
+            const std::string own = child.name().c_str();
+            if (own.empty() ? name == "#" + std::to_string(unnamed++) : own == name) {
+                return child;
+            }
+        }
+        return flecs::entity();
+    }
+
+    // Something said of a child the prefab does not have (any more): no error, or a changed prefab would
+    // keep levels from opening.
+    void PassOver(const std::string& what, int line, const std::string& where) {
+        const std::string text = what + "  (" + where + LineError(line, "the prefab has no such child") + ")";
+        if (left_out != nullptr) {
+            left_out->push_back(text);
+        } else {
+            std::fprintf(stderr, "scene: passed over %s\n", text.c_str());
+        }
+    }
+
+    void Forget(flecs::entity entity) {
+        deferred.erase(std::remove_if(deferred.begin(), deferred.end(),
+                                      [entity](const DeferredLine& line) {
+                                          for (flecs::entity up = line.entity; up; up = up.parent()) {
+                                              if (up == entity) {
+                                                  return true;
+                                              }
+                                          }
+                                          return false;
+                                      }),
+                       deferred.end());
+    }
+
+    // Remembers what the prefab gave an entity and the children it made, before a level changes any of it.
+    void Record(flecs::entity entity) {
+        auto base = std::make_shared<PrefabBase>();
+        for (const flecs::entity_t component : scene.GetComponents()) {
+            if (!entity.has(component)) {
+                continue;
+            }
+            base->components.insert(ComponentName(scene.GetWorld(), component));
+            for (const std::string& line : scene.GetComponentLines(entity, component, false)) {
+                std::string key;
+                std::string value;
+                SplitKey(line, key, value);
+                base->values[key] = value;
+            }
+        }
+        for (const flecs::entity child : scene.GetChildren(entity, true)) {
+            if (child.has<FromPrefab>()) {
+                base->children.push_back(ChildName(scene, entity, child));
+                Record(child);
+                base->of_children.push_back(impl.bases[child.id()]);
+                base->of_children.back()->key = base->children.back();
+            }
+        }
+        impl.bases[entity.id()] = base;
+    }
+
+    // The same when the prefab was made before: every one made from it is given the same.
+    bool RecordAs(flecs::entity entity, const std::shared_ptr<PrefabBase>& base) {
+        impl.bases[entity.id()] = base;
+        size_t index = 0;
+        for (const flecs::entity child : scene.GetChildren(entity, true)) {
+            if (child.has<FromPrefab>()) {
+                if (index == base->of_children.size() || !RecordAs(child, base->of_children[index])) {
+                    return false;
+                }
+                ++index;
+            }
+        }
+        return index == base->of_children.size();
     }
 
     bool Finish() {
@@ -874,6 +1213,19 @@ struct BlockMaker {
         for (const DeferredLine& line : deferred) {
             if (!ApplyLine(scene, line.entity, line.line, line.text, error) && !LeaveOut(line.entity, line.text, "")) {
                 return false;
+            }
+            const auto base = impl.bases.find(line.entity.id());
+            if (line.of_prefab && base != impl.bases.end()) {
+                const std::string key = line.text.substr(0, line.text.find(' '));
+                const flecs::entity_t component = FindComponent(scene, key.substr(0, key.find('.')));
+                for (const std::string& now : scene.GetComponentLines(line.entity, component, false)) {
+                    std::string name;
+                    std::string value;
+                    SplitKey(now, name, value);
+                    if (name == key) {
+                        base->second->values[key] = value;
+                    }
+                }
             }
         }
         deferred.clear();
@@ -889,7 +1241,7 @@ bool Scene::LoadEntities(const std::vector<std::pair<int, std::string>>& lines, 
     if (!ParseBlocks(lines, blocks, rest, error)) {
         return false;
     }
-    BlockMaker maker{*this, *impl_, {}, {}, left_out};
+    BlockMaker maker{*this, *impl_, {}, {}, left_out, 0};
     for (const EntityBlock& block : blocks) {
         if (!maker.Make(block, flecs::entity(), false, 0, "")) {
             error = maker.error;
@@ -911,7 +1263,7 @@ flecs::entity Scene::Spawn(const std::string& prefab, const Transform& transform
     EntityBlock block;
     block.name = name;
     block.prefab = prefab;
-    BlockMaker maker{*this, *impl_, {}, {}, nullptr};
+    BlockMaker maker{*this, *impl_, {}, {}, nullptr, 0};
     flecs::entity entity = maker.Make(block, flecs::entity(), false, 0, "");
     if (!entity || !maker.Finish()) {
         error = maker.error;
@@ -922,6 +1274,262 @@ flecs::entity Scene::Spawn(const std::string& prefab, const Transform& transform
     }
     entity.set<Transform>(transform);
     return entity;
+}
+
+namespace {
+
+// What entities would be like as their prefabs alone make them, by plain copies made for a moment:
+// nested ones against their own prefabs, not against what the one around them makes of them.
+struct PlainBases {
+    Scene& scene;
+    Scene::Impl& impl;
+    PrefabBases bases;
+    std::string error;
+
+    bool Prepare(flecs::entity entity, const std::string& prefab) {
+        EntityBlock block;
+        block.prefab = prefab;
+        BlockMaker maker{scene, impl, {}, {}, nullptr, 0};
+        flecs::entity plain = maker.Make(block, flecs::entity(), false, 0, "");
+        if (!plain || !maker.Finish()) {
+            error = maker.error;
+            return false;
+        }
+        const bool good = Match(entity, plain);
+        plain.destruct();
+        return good;
+    }
+
+    bool Match(flecs::entity mine, flecs::entity plain) {
+        bases[mine.id()] = impl.bases[plain.id()];
+        std::map<std::string, flecs::entity> given;
+        for (const flecs::entity child : scene.GetChildren(plain, true)) {
+            given[impl.bases[child.id()]->key] = child;
+        }
+        for (const flecs::entity child : scene.GetChildren(mine, true)) {
+            const auto mine_base = impl.bases.find(child.id());
+            const std::string key = mine_base != impl.bases.end() && !mine_base->second->key.empty() ? mine_base->second->key : child.name().c_str();
+            const auto same = given.find(key);
+            if (same != given.end() && scene.GetPrefab(child) == scene.GetPrefab(same->second)) {
+                if (!Match(child, same->second)) {
+                    return false;
+                }
+                given.erase(same);
+            } else if (!Own(child)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // An entity that is nothing of the prefab's: made from one of its own, or of none.
+    bool Own(flecs::entity entity) {
+        const std::string prefab = scene.GetPrefab(entity);
+        if (!prefab.empty()) {
+            return Prepare(entity, prefab);
+        }
+        for (const flecs::entity child : scene.GetChildren(entity, true)) {
+            if (!Own(child)) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
+// Splits what is changed of an entity made from a prefab in the part asked for and the rest. `path`: the
+// keys down to the entity asked about; where the top one stands stays in the rest.
+bool SplitChanges(const EntityBlock& all, const std::vector<std::string>& path, const std::string& change, EntityBlock& part, EntityBlock& rest) {
+    rest = all;
+    part = EntityBlock();
+    part.name = all.name;
+    part.prefab = all.prefab;
+    EntityBlock* from = &rest;
+    EntityBlock* to = &part;
+    for (const std::string& key : path) {
+        const auto found = std::find_if(from->changed_children.begin(), from->changed_children.end(), [&key](const EntityBlock& child) { return child.name == key; });
+        if (found == from->changed_children.end()) {
+            return false;
+        }
+        from = &*found;
+        to->changed_children.push_back(EntityBlock());
+        to = &to->changed_children.back();
+        to->name = key;
+    }
+    bool any = false;
+    const auto move = [&any](auto& source, auto& target, const auto& wanted) {
+        for (size_t i = 0; i < source.size();) {
+            if (wanted(source[i])) {
+                target.push_back(source[i]);
+                source.erase(source.begin() + static_cast<std::ptrdiff_t>(i));
+                any = true;
+            } else {
+                ++i;
+            }
+        }
+    };
+    std::string word;
+    std::string name;
+    SplitKey(change, word, name);
+    const bool everything = change.empty();
+    move(from->lines, to->lines, [&](const std::pair<int, std::string>& line) {
+        const std::string key = line.second.substr(0, line.second.find(' '));
+        return (everything && !(path.empty() && IsPlace(line.second))) || key == change || key.substr(0, key.find('.')) == change;
+    });
+    move(from->without_components, to->without_components, [&](const std::string& one) { return everything || (word == "without_component" && one == name); });
+    move(from->without_children, to->without_children, [&](const std::string& one) { return everything || (word == "without_child" && one == name); });
+    move(from->children, to->children, [&](const EntityBlock& one) { return everything || (word == "entity" && one.name == name); });
+    move(from->changed_children, to->changed_children, [&](const EntityBlock&) { return everything; });
+    return any;
+}
+
+// The entity made from the prefab, its changes, and the keys from it down to `entity`.
+bool GetChanges(const Scene& scene, const Scene::Impl& impl, flecs::entity entity, flecs::entity& root, EntityBlock& changes,
+                std::vector<std::string>& path, std::string& error) {
+    root = scene.GetPrefabRoot(entity);
+    if (!root) {
+        error = "it is not made from a prefab";
+        return false;
+    }
+    for (flecs::entity up = entity; up != root; up = up.parent()) {
+        const auto base = impl.bases.find(up.id());
+        if (base == impl.bases.end()) {
+            error = "it is not made from a prefab";
+            return false;
+        }
+        path.insert(path.begin(), base->second->key);
+    }
+    std::vector<EntityBlock> blocks;
+    if (!ParseBlocks(NumberLines(scene.SaveEntity(root)), blocks, nullptr, error)) {
+        return false;
+    }
+    changes = blocks[0];
+    return true;
+}
+
+// Makes everything of an entity anew from a block; its name, its parent and its place among its siblings
+// stay.
+bool Remake(Scene& scene, Scene::Impl& impl, flecs::entity entity, const EntityBlock& block, std::string& error) {
+    for (const flecs::entity child : scene.GetChildren(entity, true)) {
+        child.destruct();
+    }
+    for (const flecs::entity_t component : scene.GetComponents()) {
+        if (component != scene.GetWorld().component<Transform>().id()) {
+            entity.remove(component);
+        }
+    }
+    entity.set<Transform>(Transform());
+    impl.bases.erase(entity.id());
+    BlockMaker maker{scene, impl, {}, {}, nullptr, 0};
+    if (!maker.Fill(entity, block, false, 0, "") || !maker.Finish()) {
+        error = maker.error;
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+std::string Scene::MakePrefabText(flecs::entity entity, const std::string& name, const std::string& base, std::string& error) {
+    PlainBases plain{*this, *impl_, {}, {}};
+    if (base.empty()) {
+        for (const flecs::entity child : GetChildren(entity, true)) {
+            if (!plain.Own(child)) {
+                error = plain.error;
+                return std::string();
+            }
+        }
+    } else if (!plain.Prepare(entity, base)) {
+        error = plain.error;
+        return std::string();
+    }
+    plain.bases.swap(impl_->bases);
+    std::string inside;
+    AppendInside(*this, &impl_->bases, entity, 0, inside);
+    plain.bases.swap(impl_->bases);
+    std::string text = "poligon-prefab 1\nentity" + (name.empty() ? name : " " + name) + "\n" + (base.empty() ? base : "    prefab " + base + "\n");
+    int depth = 0;
+    std::istringstream stream(inside);
+    for (std::string line; std::getline(stream, line);) {
+        const std::string trimmed = Trim(line);
+        if (depth == 0 && IsPlace(trimmed)) {
+            continue;
+        }
+        const std::string word = trimmed.substr(0, trimmed.find(' '));
+        depth += word == "entity" || word == "child" ? 1 : word == "end" ? -1 : 0;
+        text += line + "\n";
+    }
+    return text + "end\n";
+}
+
+bool Scene::TurnIntoPrefab(flecs::entity entity, const std::string& prefab, std::string& error) {
+    const Transform place = entity.get<Transform>();
+    EntityBlock block;
+    block.prefab = prefab;
+    if (!Remake(*this, *impl_, entity, block, error)) {
+        return false;
+    }
+    Transform now = entity.get<Transform>();
+    now.position = place.position;
+    now.rotation = place.rotation;
+    entity.set<Transform>(now);
+    return true;
+}
+
+bool Scene::RevertToPrefab(flecs::entity entity, const std::string& change, std::string& error) {
+    flecs::entity root;
+    EntityBlock changes;
+    EntityBlock part;
+    EntityBlock rest;
+    std::vector<std::string> path;
+    if (!GetChanges(*this, *impl_, entity, root, changes, path, error)) {
+        return false;
+    }
+    if (!SplitChanges(changes, path, change, part, rest)) {
+        error = change.empty() ? "nothing of it is changed" : "\"" + change + "\" is not changed";
+        return false;
+    }
+    return Remake(*this, *impl_, root, rest, error);
+}
+
+std::string Scene::MakeAppliedPrefab(flecs::entity entity, const std::string& change, std::string& prefab, std::string& error) {
+    flecs::entity root;
+    EntityBlock changes;
+    EntityBlock part;
+    EntityBlock rest;
+    std::vector<std::string> path;
+    if (!GetChanges(*this, *impl_, entity, root, changes, path, error)) {
+        return std::string();
+    }
+    if (!SplitChanges(changes, path, change, part, rest)) {
+        error = change.empty() ? "nothing of it is changed" : "\"" + change + "\" is not changed";
+        return std::string();
+    }
+    prefab = GetPrefab(root);
+    BlockMaker reader{*this, *impl_, {}, {}, nullptr, 0};
+    const EntityBlock* known = reader.GetPrefab(prefab);
+    if (known == nullptr) {
+        error = reader.error;
+        return std::string();
+    }
+    const EntityBlock file = *known;
+    std::string text;
+    error.clear();
+    if (Remake(*this, *impl_, root, part, error)) {
+        text = MakePrefabText(root, file.name, file.prefab, error);
+        // The prefab's own place, if it has one, is not the level's.
+        for (const auto& [number, line] : file.lines) {
+            if (IsPlace(line)) {
+                const size_t at = text.find('\n', text.find('\n') + 1) + 1;
+                text.insert(file.prefab.empty() ? at : text.find('\n', at) + 1, "    " + line + "\n");
+            }
+        }
+    }
+    std::string back;
+    if (!Remake(*this, *impl_, root, changes, back)) {
+        error = back;
+    }
+    return error.empty() ? text : std::string();
 }
 
 } // namespace poligon

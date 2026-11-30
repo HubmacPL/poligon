@@ -242,6 +242,10 @@ void EditorApp::OpenAfterBuild(const std::string& level) {
 
 bool EditorApp::StartGame(std::string& error) {
     std::error_code ec;
+    if (document_.IsPrefab()) {
+        error = "a prefab is open: go back to a level (prefab.close)";
+        return false;
+    }
     const std::string base = document_.GetPath().empty() ? LevelPath("untitled") : document_.GetPath();
     const std::string play_path = base.substr(0, base.rfind('.')) + ".play.level";
     std::ofstream(play_path, std::ios::binary) << document_.GetText();

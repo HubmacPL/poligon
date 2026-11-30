@@ -150,6 +150,30 @@ try {
     $broken = Send 'level.open', 'path=broken', 'discard=1'
     Expect (-not $broken.ok -and $broken.error.line -eq 3 -and $broken.error.file -match 'broken.level' -and (Send 'level.text').data -ceq $before) 'a level that does not read is named with its line, and the open one stays'
 
+    # Prefabs: saved from an entity, opened, changed, and back to the level; a file changed beside.
+    $null = Send 'level.save', 'overwrite=1'
+    $null = Send 'entity.add', 'name=totem', 'position=0 1 -3'
+    $null = Send 'component.add', 'entity=totem', 'component=ShapeRenderer'
+    Expect ((Send 'prefab.save', 'entity=totem', 'name=props/totem').ok -and (Test-Path "$Folder\prefabs\props\totem.prefab")) 'an entity is saved as a prefab'
+    Expect ((Send 'files.list').data.prefabs -contains 'props/totem') 'and is among the files'
+    Expect (-not (Send 'prefab.open', 'prefab=props/totem').ok) 'a level with unsaved changes is not left for a prefab'
+    $null = Send 'history.undo', 'steps=3'
+    $null = Send 'level.open', 'path=start', 'discard=1'
+    $null = Send 'entity.add_prefab', 'prefab=props/totem', 'position=0 1 -3'
+    $null = Send 'level.save'
+    $open = Send 'prefab.open', 'prefab=props/totem'
+    Expect ($open.ok -and (Send 'editor.info').data.entities -eq 1) 'a prefab is opened'
+    Expect ((Send 'view.picture', "path=$picture", 'width=320', 'height=180').ok) 'and drawn'
+    Expect (-not (Send 'play.run').ok) 'it is not played'
+    $null = Send 'entity.set', 'entity=totem', 'member=ShapeRenderer.color', 'value=1 0 0 1'
+    Expect ((Send 'level.save').ok -and (Send 'prefab.close').ok) 'saved, and back to the level'
+    Expect ((Send 'entity.get', 'entity=totem').data.components.ShapeRenderer.color -eq '1 0 0 1') 'which has the change'
+    [IO.File]::WriteAllText("$Folder\prefabs\props\totem.prefab", "poligon-prefab 1`nentity totem`n    ShapeRenderer.color 0 1 0 1`nend`n")
+    for ($i = 0; $i -lt 50 -and (Send 'entity.get', 'entity=totem').data.components.ShapeRenderer.color -ne '0 1 0 1'; $i++) { Start-Sleep -Milliseconds 100 }
+    Expect ((Send 'entity.get', 'entity=totem').data.components.ShapeRenderer.color -eq '0 1 0 1' -and -not (Send 'editor.info').data.unsaved) 'a prefab changed beside is seen by itself'
+    $null = Send 'entity.delete', 'entity=totem'
+    $null = Send 'level.save'
+
     # The editor killed with unsaved changes: the next one finds the copy.
     Expect ((Send 'level.save', 'overwrite=1').ok) 'saved'
     $null = Send 'entity.add', 'name=almost_lost'

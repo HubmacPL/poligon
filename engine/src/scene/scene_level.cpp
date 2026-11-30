@@ -87,11 +87,11 @@ std::vector<LevelLine> ReadLevelLines(const std::string& text, std::vector<std::
         read.text = line;
         read.before.swap(after);
         const std::string inside = entities.empty() ? std::string() : entities.back() + "/";
-        if (first == "entity") {
-            read.key = unique(inside + "entity " + second);
+        if (first == "entity" || (first == "child" && !entities.empty())) {
+            read.key = unique(inside + first + " " + second);
             entities.push_back(read.key);
         } else if (!entities.empty()) {
-            read.key = unique(inside + first);
+            read.key = unique(inside + first + (first.rfind("without_", 0) == 0 ? " " + second : std::string()));
             if (first == "end") {
                 entities.pop_back();
             }

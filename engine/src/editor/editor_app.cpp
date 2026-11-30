@@ -130,6 +130,15 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
     commands_.SetListener([this](const CommandCall& call, const CommandResult& result) {
         // What changes the level or files, what others ask, and what fails.
         const Command* command = commands_.Find(call.name);
+        if (result.ok && (call.name.compare(0, 7, "prefab.") == 0 || call.name.compare(0, 10, "level.save") == 0) && command->kind != CommandKind::Query) {
+            // Written here: nothing to read again.
+            const std::string now = LookAtPrefabs();
+            if (now != seen_prefabs_) {
+                thumbnails_.Clear();
+                ReadAssetNames();
+            }
+            seen_prefabs_ = new_prefabs_ = now;
+        }
         const bool quiet = command != nullptr && (command->kind == CommandKind::View || command->kind == CommandKind::Query) && call.author == "person";
         if (quiet && result.ok && result.message.empty()) {
             return;
@@ -158,6 +167,8 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
         layout_file_ = (fs::path(data_folder_) / "layout.ini").string();
         io.IniFilename = layout_file_.c_str();
     }
+    document_.SetPrefabFolder(config.prefab_folder);
+    seen_prefabs_ = new_prefabs_ = LookAtPrefabs();
     ReadAssetNames();
 }
 
@@ -253,6 +264,7 @@ Camera EditorApp::GetViewCamera() const {
 }
 
 void EditorApp::Tick() {
+    WatchPrefabs();
     if (builder_.TakeFinished()) {
         FinishBuild();
     }
@@ -384,7 +396,7 @@ void EditorApp::DrawObjectsAndMarkers() {
         }
     }
     // Entities that draw nothing themselves (lights, cameras, sounds, empty ones) as small cubes.
-    for (const flecs::entity entity : document_.GetScene().ListEntities()) {
+    for (const flecs::entity entity : document_.GetScene().ListEntities(true)) {
         if (!entity.has<ModelRenderer>() && !entity.has<ShapeRenderer>()) {
             const bool selected = document_.IsSelected(entity);
             DrawMarker(entity.get<WorldTransform>().position, selected ? Color{1.0f, 0.8f, 0.1f, 1.0f} : Color{0.3f, 0.6f, 1.0f, 1.0f});
@@ -463,6 +475,38 @@ void EditorApp::WatchAssetList() {
         list_time_ = AssetListTime();
         commands_.Run("project.cook", "editor");
     }
+}
+
+std::string EditorApp::LookAtPrefabs() const {
+    std::string text;
+    std::error_code ec;
+    for (const std::string& name : ListFiles(config_.prefab_folder, ".prefab")) {
+        const fs::path file = fs::path(config_.prefab_folder) / (name + ".prefab");
+        text += name + " " + std::to_string(fs::last_write_time(file, ec).time_since_epoch().count()) + " " + std::to_string(fs::file_size(file, ec)) + "\n";
+    }
+    return text;
+}
+
+// Once a second: prefabs that another program wrote are read again, once they have been the same for two
+// looks.
+void EditorApp::WatchPrefabs() {
+    const auto now = std::chrono::steady_clock::now();
+    if (commands_.IsLive() || now - prefab_time_ < std::chrono::milliseconds(500)) {
+        return;
+    }
+    prefab_time_ = now;
+    const std::string look = LookAtPrefabs();
+    if (look == seen_prefabs_) {
+        return;
+    }
+    if (look != new_prefabs_) {
+        new_prefabs_ = look;
+        return;
+    }
+    seen_prefabs_ = look;  // also when it does not read: said once
+    commands_.Run("prefab.refresh", "editor");
+    thumbnails_.Clear();
+    ReadAssetNames();
 }
 
 // Twice a second: a level that another program (an agent, a text editor) wrote is read again, or
@@ -1009,7 +1053,7 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
             app.Frame();
         }
         app.Finish();
-        std::printf("editor: %d entities, %d objects in %s\n", static_cast<int>(app.GetDocument().GetScene().ListEntities().size()),
+        std::printf("editor: %d entities, %d objects in %s\n", static_cast<int>(app.GetDocument().GetScene().ListEntities(true).size()),
                     static_cast<int>(app.GetDocument().GetLevel().objects.size()),
                     app.GetDocument().GetPath().empty() ? "a new level" : app.GetDocument().GetPath().c_str());
         if (LevelLand* land = app.GetEditorLand().GetLand()) {

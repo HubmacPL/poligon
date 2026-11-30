@@ -27,7 +27,8 @@ function(poligon_add_game name)
     endif()
     # The objects only: not the static libraries poligon_scene would bring.
     add_library(${name}_module SHARED $<TARGET_OBJECTS:${name}_code>)
-    set_target_properties(${name}_module PROPERTIES LINKER_LANGUAGE CXX)
+    # Linked anew with every new engine, also when it exports the same: an older module is refused.
+    set_target_properties(${name}_module PROPERTIES LINKER_LANGUAGE CXX LINK_DEPENDS $<TARGET_FILE:poligon_dev>)
     target_link_libraries(${name}_module PRIVATE poligon_dev flecs::flecs)
     # Only the .pdb's name in the DLL: a copy that is loaded takes the copy of the .pdb beside it.
     target_link_options(${name}_module PRIVATE /PDBALTPATH:%_PDB%)

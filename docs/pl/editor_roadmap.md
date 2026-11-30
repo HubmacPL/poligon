@@ -41,11 +41,10 @@ Przeczytane w kodzie 2026-11-30, poza dwoma oznaczonymi jako historia.
 
 ## Etapy (godziny sesji)
 
-Etapy 0 (próba hot reloadu), 1 (powłoka, [editor.md](editor.md)), 2 (skrypty i Build, z grą jako DLL i wymianą jej kodu w edytorze, [project.md](project.md)) i 3 (wygoda, [editor.md](editor.md)) są zrobione. Warstwa dla AI idzie dalej w etapie 6.
+Etapy 0 (próba hot reloadu), 1 (powłoka, [editor.md](editor.md)), 2 (skrypty i Build, z grą jako DLL i wymianą jej kodu w edytorze, [project.md](project.md)), 3 (wygoda, [editor.md](editor.md)) i 4 (prefaby, [scene.md](scene.md) i [editor.md](editor.md)) są zrobione. Warstwa dla AI idzie dalej w etapie 6.
 
-4. Prefaby (8-12): zapis encji jako prefab, edycja, zagnieżdżanie, warianty, Apply i Revert, zmienione dzieci.
 5. Materiały i shadery (12-18): materiał jako asset, okno z podglądem na kuli, nadpisanie na encji, wybór shadera i parametrów, „New shader”, błędy kompilacji z linią.
-6. Hot reload i Play w oknie (20-30): shadery, tekstury, modele i prefaby (kod gry w dokumencie jest zrobiony); Play, pauza, krok o tick, wybór wartości do zachowania; sterowanie poleceniami: uruchom, N ticków, wejście, zrzut stanu i obrazu.
+6. Hot reload i Play w oknie (20-30): shadery, tekstury i modele (kod gry w dokumencie i prefaby są zrobione); Play, pauza, krok o tick, wybór wartości do zachowania; sterowanie poleceniami: uruchom, N ticków, wejście, zrzut stanu i obrazu.
 7. Ląd i wygląd (20-28): pędzle terenu, warstw ziemi i roślin, polany; pociągnięcia jako tekst w osobnym pliku obok poziomu; przeliczane tylko dotknięte łaty; przerywanie budowy lądu; czyszczenie `_cache`; słońce, pora dnia, mgła i woda w edytorze. Mapy wody i wilgoci zostają z generatora (nazwane uproszczenie).
 8. Brakujące okna i komponenty (15-25): import i ustawienia modeli, podgląd animacji, cząstki, triggery, dźwięki, ścieżki, siatka nawigacji, klawisze, profiler. Recast/Detour to nowa zależność, zatwierdzona 2026-11-30: sprawdź licencję u źródła i podaj wynik.
 9. Wydanie z edytora (8-12): gotowanie i paczka gry jednym poleceniem, ikona, wersja, test paczki. Poziomy i prefaby zostają jawnym tekstem (decyzja autora z 2026-11-30).

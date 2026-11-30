@@ -148,6 +148,28 @@ public:
     bool Rename(flecs::entity entity, const std::string& name);
     // Puts `entity` under `parent` (0: at the top), keeping where it is in the world.
     bool Reparent(flecs::entity entity, flecs::entity parent);
+    // --- Prefabs (docs/en/scene.md) ---
+
+    // Whether the open file is a prefab's: one entity with what is under it. What is made at the top then
+    // goes under that entity; there are no land and no things put by hand.
+    bool IsPrefab() const;
+    // Where prefabs' files are, and the name of one of them ("props/crate"; empty for another file).
+    void SetPrefabFolder(const std::string& folder);
+    const std::string& GetPrefabFolder() const;
+    std::string GetPrefabName(const std::string& path) const;
+    // Writes an entity as a prefab's file: one made from a prefab as a variant of it. With `replace` the
+    // entity is made from the new one then, as a step to undo. The file itself is not taken back by Undo.
+    bool SavePrefab(flecs::entity entity, const std::string& name, bool replace, std::string& error);
+    // Puts changes of an entity made from a prefab into the prefab's file (Scene::MakeAppliedPrefab), or
+    // takes them back (Scene::RevertToPrefab); "": all of them. The children are other entities afterwards.
+    bool ApplyPrefab(flecs::entity entity, const std::string& change, std::string& error);
+    bool RevertPrefab(flecs::entity entity, const std::string& change, std::string& error);
+    // Makes it an ordinary entity, saved whole.
+    void UnpackPrefab(flecs::entity entity);
+    // Prefabs' files were changed beside: everything made from them is made anew. When one does not read,
+    // the old ones stay.
+    bool RefreshPrefabs(std::string& error);
+
     int AddObject(const LevelObject& object);
     void SetObject(int index, const LevelObject& object);
     // The level's land (poligon/world/level_land.h); each is refused (with nothing changed) when the

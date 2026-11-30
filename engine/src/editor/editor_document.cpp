@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
@@ -19,7 +20,7 @@ namespace {
 // One step back: the whole document as its text, and what was selected.
 struct Snapshot {
     std::string text;
-    std::vector<int> selected_entities;  // indices in Scene::ListEntities; the last is the one shown
+    std::vector<std::string> selected_entities;  // their paths; the last is the one shown
     int selected_object = -1;
     EditorStep step;  // what was done from here
 };
@@ -80,6 +81,8 @@ struct EditorDocument::Impl {
     std::unique_ptr<flecs::world> world;
     std::unique_ptr<Scene> scene;
     Level level;
+    bool is_prefab = false;     // what is edited is a prefab's file
+    std::string prefab_folder;
     std::string path;
     std::string saved_text;   // the level's own text (Text) when it was opened or saved
     std::string source_text;  // the file's, whose comments are kept
@@ -101,20 +104,138 @@ struct EditorDocument::Impl {
     };
     std::vector<ObjectHeight> object_heights;
 
-    std::string Text() const { return WriteSceneLevel(*scene, level); }
+    std::string Text() const { return is_prefab ? "poligon-prefab 1\n" + scene->SaveEntities() : WriteSceneLevel(*scene, level); }
+
+    static bool IsPrefabText(const std::string& text) {
+        std::istringstream stream(text);
+        for (std::string line; std::getline(stream, line);) {
+            const size_t start = line.find_first_not_of(" \t\r");
+            if (start != std::string::npos && line[start] != '#') {
+                return line.compare(start, 14, "poligon-prefab") == 0;
+            }
+        }
+        return false;
+    }
+
+    flecs::entity Find(const std::string& entity_path) const {
+        std::vector<flecs::entity> siblings = scene->GetRoots();
+        flecs::entity found;
+        size_t start = 0;
+        while (start <= entity_path.size()) {
+            const size_t slash = std::min(entity_path.find('/', start), entity_path.size());
+            const std::string part = entity_path.substr(start, slash - start);
+            found = flecs::entity();
+            int unnamed = 0;
+            for (const flecs::entity entity : siblings) {
+                const std::string name = entity.name().c_str();
+                if (name.empty() ? part == "#" + std::to_string(unnamed++) : part == name) {
+                    found = entity;
+                    break;
+                }
+            }
+            if (!found || slash == entity_path.size()) {
+                return found;
+            }
+            siblings = scene->GetChildren(found, true);
+            start = slash + 1;
+        }
+        return flecs::entity();
+    }
+
+    std::string PathOf(flecs::entity entity) const {
+        if (!entity || !entity.is_alive()) {
+            return std::string();
+        }
+        const flecs::entity parent = entity.parent();
+        const bool has_parent = parent && parent.has<SceneEntity>();
+        std::string name = entity.name().c_str();
+        if (name.empty()) {
+            int unnamed = 0;
+            for (const flecs::entity sibling : has_parent ? scene->GetChildren(parent, true) : scene->GetRoots()) {
+                if (sibling == entity) {
+                    break;
+                }
+                unnamed += sibling.name().length() == 0 ? 1 : 0;
+            }
+            name = "#" + std::to_string(unnamed);
+        }
+        return has_parent ? PathOf(parent) + "/" + name : name;
+    }
+
+    // What is made at the top goes under the entity of a prefab that is edited: it has only one.
+    flecs::entity TopParent() const {
+        const std::vector<flecs::entity> roots = scene->GetRoots();
+        return is_prefab && !roots.empty() ? roots[0] : flecs::entity();
+    }
+
+    // Reads everything again from its text: prefabs were changed.
+    bool ReadAgain(std::string& error) {
+        const Snapshot before = Take();
+        const bool dirty = before.text != saved_text;
+        std::vector<std::string> left_out;
+        scene->ForgetPrefabs();
+        const bool good = Load(before.text, error, &left_out);
+        if (!good) {
+            scene->TakeBackPrefabs();
+        }
+        Restore(before);
+        if (!dirty) {
+            saved_text = Text();
+        }
+        return good;
+    }
+
+    // Writes a prefab's file; when it does not read then (one that holds itself), it is as before.
+    bool WritePrefab(const std::string& name, const std::string& text, std::string& error) {
+        if (prefab_folder.empty()) {
+            error = "there is no folder of prefabs";
+            return false;
+        }
+        const std::filesystem::path file = std::filesystem::path(prefab_folder) / (name + ".prefab");
+        const auto read = [&file](std::string& out) {
+            std::ifstream stream(file, std::ios::binary);
+            std::ostringstream all;
+            all << stream.rdbuf();
+            out = all.str();
+            return static_cast<bool>(stream);
+        };
+        const auto write = [&file](const std::string& what) {
+            std::ofstream stream(file, std::ios::binary);
+            stream << what;
+            stream.flush();
+            return static_cast<bool>(stream);
+        };
+        std::string old;
+        const bool was_there = read(old);
+        std::error_code ec;
+        std::filesystem::create_directories(file.parent_path(), ec);
+        if (!write(was_there ? KeepLevelComments(old, text) : text)) {
+            error = "cannot write " + file.string();
+            return false;
+        }
+        scene->ForgetPrefabs();
+        flecs::entity tried = scene->Spawn(name, Transform(), error);
+        if (tried) {
+            tried.destruct();
+            return true;
+        }
+        if (was_there) {
+            write(old);
+        } else {
+            std::filesystem::remove(file, ec);
+        }
+        scene->ForgetPrefabs();
+        return false;
+    }
 
     Snapshot Take() const {
         Snapshot snapshot;
         snapshot.text = Text();
         if (selection.entity) {
-            const std::vector<flecs::entity> list = scene->ListEntities();
             std::vector<flecs::entity> selected = more;
             selected.push_back(selection.entity);
             for (const flecs::entity entity : selected) {
-                const auto found = std::find(list.begin(), list.end(), entity);
-                if (found != list.end()) {
-                    snapshot.selected_entities.push_back(static_cast<int>(found - list.begin()));
-                }
+                snapshot.selected_entities.push_back(PathOf(entity));
             }
         }
         snapshot.selected_object = selection.object;
@@ -170,7 +291,24 @@ struct EditorDocument::Impl {
         selection = EditorSelection{};
         more.clear();
         level = Level();
-        return ParseSceneLevel(text, *scene, level, error, level_words, left_out);
+        is_prefab = IsPrefabText(text);
+        if (!is_prefab) {
+            return ParseSceneLevel(text, *scene, level, error, level_words, left_out);
+        }
+        // A prefab's file: its first line, and one entity.
+        std::vector<std::pair<int, std::string>> lines;
+        std::istringstream stream(text);
+        bool started = false;
+        int number = 0;
+        for (std::string line; std::getline(stream, line);) {
+            ++number;
+            if (!started && line.find("poligon-prefab") != std::string::npos && line.find('#') == std::string::npos) {
+                started = true;
+                continue;
+            }
+            lines.emplace_back(number, line);
+        }
+        return scene->LoadEntities(lines, error, nullptr, left_out);
     }
 
     void MakeScene() {
@@ -188,13 +326,13 @@ struct EditorDocument::Impl {
         std::string error;
         std::vector<std::string> left_out;
         Load(snapshot.text, error, named != nullptr ? named : &left_out);
-        const std::vector<flecs::entity> list = scene->ListEntities();
-        for (const int index : snapshot.selected_entities) {
-            if (static_cast<size_t>(index) < list.size()) {
+        for (const std::string& entity_path : snapshot.selected_entities) {
+            const flecs::entity entity = Find(entity_path);
+            if (entity) {
                 if (selection.entity) {
                     more.push_back(selection.entity);
                 }
-                selection.entity = list[static_cast<size_t>(index)];
+                selection.entity = entity;
             }
         }
         if (snapshot.selected_object >= 0 && static_cast<size_t>(snapshot.selected_object) < level.objects.size()) {
@@ -320,6 +458,7 @@ void EditorDocument::New() {
     Impl& impl = *impl_;
     impl.RemoveEntities();
     impl.level = Level();
+    impl.is_prefab = false;
     impl.path.clear();
     impl.selection = EditorSelection{};
     impl.more.clear();
@@ -374,6 +513,26 @@ bool EditorDocument::Save(std::string& error, bool overwrite) {
 bool EditorDocument::SaveAs(const std::string& path, std::string& error) {
     Impl& impl = *impl_;
     const std::string text = GetText();
+    if (impl.is_prefab) {
+        if (impl.scene->GetRoots().size() != 1) {
+            error = "a prefab is one entity with what is under it; there are " + std::to_string(impl.scene->GetRoots().size()) + " at the top";
+            return false;
+        }
+        const std::string name = GetPrefabName(path);
+        if (!name.empty()) {
+            if (!impl.WritePrefab(name, text, error)) {
+                return false;
+            }
+            std::ifstream written(path, std::ios::binary);
+            std::ostringstream stream;
+            stream << written.rdbuf();
+            impl.path = path;
+            impl.saved_text = impl.Text();
+            impl.source_text = stream.str();
+            impl.file_text = stream.str();
+            return true;
+        }
+    }
     std::ofstream file(path, std::ios::binary);
     file << text;
     file.flush();
@@ -398,6 +557,10 @@ std::string EditorDocument::GetLevelText() const {
 
 bool EditorDocument::ReplaceText(const std::string& text, std::string& error) {
     Impl& impl = *impl_;
+    if (Impl::IsPrefabText(text) != impl.is_prefab) {
+        error = impl.is_prefab ? "a prefab is open, and this is the text of a level" : "a level is open, and this is the text of a prefab";
+        return false;
+    }
     const Snapshot before = impl.Take();
     impl.Remember();
     if (!impl.Load(text, error)) {
@@ -484,50 +647,11 @@ Level& EditorDocument::GetLevel() {
 }
 
 flecs::entity EditorDocument::FindEntity(const std::string& path) const {
-    const Impl& impl = *impl_;
-    std::vector<flecs::entity> siblings = impl.scene->GetRoots();
-    flecs::entity found;
-    size_t start = 0;
-    while (start <= path.size()) {
-        const size_t slash = std::min(path.find('/', start), path.size());
-        const std::string part = path.substr(start, slash - start);
-        found = flecs::entity();
-        int unnamed = 0;
-        for (const flecs::entity entity : siblings) {
-            const std::string name = entity.name().c_str();
-            if (name.empty() ? part == "#" + std::to_string(unnamed++) : part == name) {
-                found = entity;
-                break;
-            }
-        }
-        if (!found || slash == path.size()) {
-            return found;
-        }
-        siblings = impl.scene->GetChildren(found);
-        start = slash + 1;
-    }
-    return flecs::entity();
+    return impl_->Find(path);
 }
 
 std::string EditorDocument::GetEntityPath(flecs::entity entity) const {
-    const Impl& impl = *impl_;
-    if (!entity || !entity.is_alive()) {
-        return std::string();
-    }
-    const flecs::entity parent = entity.parent();
-    const bool has_parent = parent && parent.has<SceneEntity>();
-    std::string name = entity.name().c_str();
-    if (name.empty()) {
-        int unnamed = 0;
-        for (const flecs::entity sibling : has_parent ? impl.scene->GetChildren(parent) : impl.scene->GetRoots()) {
-            if (sibling == entity) {
-                break;
-            }
-            unnamed += sibling.name().length() == 0 ? 1 : 0;
-        }
-        name = "#" + std::to_string(unnamed);
-    }
-    return has_parent ? GetEntityPath(parent) + "/" + name : name;
+    return impl_->PathOf(entity);
 }
 
 const EditorSelection& EditorDocument::GetSelection() const {
@@ -542,7 +666,7 @@ void EditorDocument::Select(flecs::entity entity) {
 std::vector<flecs::entity> EditorDocument::GetSelectedEntities() const {
     std::vector<flecs::entity> selected;
     if (impl_->selection.entity) {
-        for (const flecs::entity entity : impl_->scene->ListEntities()) {
+        for (const flecs::entity entity : impl_->scene->ListEntities(true)) {
             if (IsSelected(entity)) {
                 selected.push_back(entity);
             }
@@ -599,7 +723,7 @@ EditorSelection EditorDocument::Pick(const EditorRay& ray) {
     Impl& impl = *impl_;
     EditorSelection best;
     double best_distance = std::numeric_limits<double>::max();
-    for (const flecs::entity entity : impl.scene->ListEntities()) {
+    for (const flecs::entity entity : impl.scene->ListEntities(true)) {
         const WorldTransform place = impl.WorldOf(entity);
         double distance = -1.0;
         glm::vec3 low;
@@ -613,6 +737,17 @@ EditorSelection EditorDocument::Pick(const EditorRay& ray) {
             best_distance = distance;
             best = EditorSelection{};
             best.entity = entity;
+        }
+    }
+    // What a prefab made is picked as a whole; when that is selected already, the part of it.
+    if (best.entity && best.entity.has<FromPrefab>()) {
+        const flecs::entity whole = impl.scene->GetPrefabRoot(best.entity);
+        bool inside = false;
+        for (flecs::entity up = best.entity; up && up != whole.parent(); up = up.parent()) {
+            inside = inside || IsSelected(up);
+        }
+        if (!inside) {
+            best.entity = whole;
         }
     }
     for (size_t i = 0; i < impl.level.objects.size(); ++i) {
@@ -637,6 +772,9 @@ EditorSelection EditorDocument::Pick(const EditorRay& ray) {
 flecs::entity EditorDocument::AddEntity(const std::string& name, flecs::entity parent) {
     Impl& impl = *impl_;
     impl.Remember();
+    if (!parent) {
+        parent = impl.TopParent();
+    }
     flecs::entity entity = impl.scene->CreateEntity(name);
     if (parent) {
         entity.child_of(parent);
@@ -653,6 +791,10 @@ flecs::entity EditorDocument::AddPrefab(const std::string& prefab, const Transfo
     if (!entity) {
         impl.ForgetIfSame();
         return entity;
+    }
+    const flecs::entity top = impl.TopParent();
+    if (top && top != entity) {
+        impl.MoveUnder(entity, top);
     }
     Select(entity);
     return entity;
@@ -737,6 +879,12 @@ std::vector<flecs::entity> EditorDocument::Paste(const std::string& text, std::s
                 made.push_back(root);
             }
         }
+        const flecs::entity top = impl.TopParent();
+        for (const flecs::entity root : made) {
+            if (top && std::find(made.begin(), made.end(), top) == made.end()) {
+                impl.MoveUnder(root, top);
+            }
+        }
         SelectEntities(made);
     } else {
         impl.Restore(before);
@@ -772,6 +920,9 @@ void EditorDocument::RemoveComponent(flecs::entity entity, flecs::entity_t compo
 
 bool EditorDocument::Rename(flecs::entity entity, const std::string& name) {
     Impl& impl = *impl_;
+    if (entity.has<FromPrefab>()) {
+        return false;  // its name is how its changes are saved
+    }
     const flecs::entity parent = entity.parent();
     const flecs::entity taken = parent ? parent.lookup(name.c_str(), false) : impl.world->lookup(name.c_str(), "::", "::", false);
     if (name.empty() || (taken && taken != entity) || name.find_first_of(" .:") != std::string::npos) {
@@ -785,6 +936,9 @@ bool EditorDocument::Rename(flecs::entity entity, const std::string& name) {
 
 bool EditorDocument::Reparent(flecs::entity entity, flecs::entity parent) {
     Impl& impl = *impl_;
+    if (entity.has<FromPrefab>()) {
+        return false;
+    }
     for (flecs::entity up = parent; up; up = up.parent()) {
         if (up == entity) {
             return false;  // not under itself
@@ -805,6 +959,101 @@ bool EditorDocument::Reparent(flecs::entity entity, flecs::entity parent) {
     entity.remove<AttachToJoint>();
     impl.ForgetIfSame();
     return true;
+}
+
+// --- Prefabs ---
+
+bool EditorDocument::IsPrefab() const {
+    return impl_->is_prefab;
+}
+
+void EditorDocument::SetPrefabFolder(const std::string& folder) {
+    impl_->prefab_folder = folder;
+}
+
+const std::string& EditorDocument::GetPrefabFolder() const {
+    return impl_->prefab_folder;
+}
+
+std::string EditorDocument::GetPrefabName(const std::string& path) const {
+    std::error_code ec;
+    const std::filesystem::path folder = std::filesystem::weakly_canonical(impl_->prefab_folder, ec);
+    const std::filesystem::path file = std::filesystem::weakly_canonical(path, ec);
+    const std::string relative = file.lexically_relative(folder).generic_string();
+    if (impl_->prefab_folder.empty() || relative.empty() || relative.rfind("..", 0) == 0 || file.extension() != ".prefab") {
+        return std::string();
+    }
+    return relative.substr(0, relative.size() - 7);
+}
+
+bool EditorDocument::SavePrefab(flecs::entity entity, const std::string& name, bool replace, std::string& error) {
+    Impl& impl = *impl_;
+    const std::string base = impl.scene->GetPrefab(entity);
+    if (base == name) {
+        error = "it is made from " + name + " (prefab.apply puts its changes into it)";
+        return false;
+    }
+    std::string text = impl.scene->MakePrefabText(entity, name.substr(name.find_last_of('/') + 1), base, error);
+    if (text.empty() || !impl.WritePrefab(name, text, error)) {
+        return false;
+    }
+    if (!replace || entity.has<FromPrefab>() || (impl.is_prefab && impl.TopParent() == entity)) {
+        return impl.ReadAgain(error);
+    }
+    BeginChange();
+    const bool good = impl.scene->TurnIntoPrefab(entity, name, error) && impl.ReadAgain(error);
+    EndChange();
+    return good;
+}
+
+bool EditorDocument::ApplyPrefab(flecs::entity entity, const std::string& change, std::string& error) {
+    Impl& impl = *impl_;
+    const std::string path = impl.PathOf(entity);
+    BeginChange();
+    std::string prefab;
+    const std::string text = impl.scene->MakeAppliedPrefab(entity, change, prefab, error);
+    bool good = !text.empty() && impl.WritePrefab(prefab, text, error);
+    if (good) {
+        // With the new prefab it is no change any more; the others made from it take it over.
+        good = impl.scene->RevertToPrefab(impl.Find(path), change, error) && impl.ReadAgain(error);
+    }
+    ClearSelection();
+    Select(impl.Find(path));
+    EndChange();
+    return good;
+}
+
+bool EditorDocument::RevertPrefab(flecs::entity entity, const std::string& change, std::string& error) {
+    Impl& impl = *impl_;
+    const std::string path = impl.PathOf(entity);
+    BeginChange();
+    const Snapshot before = impl.Take();
+    const bool good = impl.scene->RevertToPrefab(entity, change, error);
+    if (!good && impl.Text() != before.text) {
+        impl.Restore(before);
+    }
+    ClearSelection();
+    const flecs::entity there = impl.Find(path);
+    if (there) {
+        Select(there);
+    }
+    EndChange();
+    return good;
+}
+
+void EditorDocument::UnpackPrefab(flecs::entity entity) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    impl.scene->UnpackPrefab(entity);
+    impl.ForgetIfSame();
+}
+
+bool EditorDocument::RefreshPrefabs(std::string& error) {
+    if (impl_->change_depth > 0) {
+        error = "a change is going on";
+        return false;
+    }
+    return impl_->ReadAgain(error);
 }
 
 int EditorDocument::AddObject(const LevelObject& object) {
@@ -1067,7 +1316,7 @@ WorldTransform EditorDocument::GetWorldTransform(flecs::entity entity) const {
 
 void EditorDocument::UpdateWorldTransforms() {
     Impl& impl = *impl_;
-    for (const flecs::entity entity : impl.scene->ListEntities()) {
+    for (const flecs::entity entity : impl.scene->ListEntities(true)) {
         entity.set<WorldTransform>(impl.WorldOf(entity));
     }
     impl.world->each([&impl](flecs::entity entity, const FromPrefab&) { entity.set<WorldTransform>(impl.WorldOf(entity)); });
@@ -1149,7 +1398,7 @@ double EditorDocument::FindSurface(const glm::dvec3& place, const std::vector<fl
     EditorRay ray;
     ray.origin = place + glm::dvec3(0.0, 1.0e-3, 0.0);
     ray.direction = glm::vec3(0.0f, -1.0f, 0.0f);
-    for (const flecs::entity entity : impl.scene->ListEntities()) {
+    for (const flecs::entity entity : impl.scene->ListEntities(true)) {
         bool left_out = false;
         for (flecs::entity up = entity; up && !left_out; up = up.parent()) {
             left_out = std::find(without.begin(), without.end(), up) != without.end();

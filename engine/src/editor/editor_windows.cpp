@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <set>
 
 // The layout of docked windows (DockBuilder) and the status bar are Dear ImGui's internal functions.
 #include <imgui_internal.h>
@@ -43,7 +44,7 @@ std::string FormatNumbers(const double* values, int count) {
 void EditorApp::Windows(const Camera& camera) {
     if (show_all_) {
         ++shown_frames_;
-        const std::vector<flecs::entity> all = document_.GetScene().ListEntities();
+        const std::vector<flecs::entity> all = document_.GetScene().ListEntities(true);
         if (shown_frames_ % 2 == 0 && !document_.GetLevel().objects.empty()) {
             document_.SelectObject(0);
         } else if (!all.empty()) {
@@ -451,7 +452,8 @@ void EditorApp::Handles(const Camera& camera, const ImVec2& corner, const ImVec2
 // --- The level's tree ---
 
 void EditorApp::EntityNode(flecs::entity entity) {
-    const std::vector<flecs::entity> children = document_.GetScene().GetChildren(entity);
+    const std::vector<flecs::entity> children = document_.GetScene().GetChildren(entity, true);
+    const bool of_prefab = entity.has<FromPrefab>();
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
     if (children.empty()) {
         flags |= ImGuiTreeNodeFlags_Leaf;
@@ -468,7 +470,35 @@ void EditorApp::EntityNode(flecs::entity entity) {
     if (!prefab.empty()) {
         label += "  [" + prefab + "]";
     }
+    // What a prefab made is dimmed, and folded until it is opened.
+    if (of_prefab) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+    }
     const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<std::uintptr_t>(entity.id())), flags, "%s", label.c_str());
+    if (of_prefab) {
+        ImGui::PopStyleColor();
+    }
+    if (ImGui::BeginPopupContextItem()) {
+        ui_.MenuItem("entity.duplicate", {{"entity", path}});
+        ui_.MenuItem("entity.delete", {{"entity", path}});
+        ImGui::Separator();
+        if (!config_.prefab_folder.empty()) {
+            ui_.MenuItem("prefab.save", {{"entity", path}}, prefab.empty() ? "Save as prefab" : "Save as a variant");
+        }
+        if (!prefab.empty()) {
+            ui_.MenuItem("prefab.open", {{"prefab", prefab}});
+            if (!of_prefab) {
+                ui_.MenuItem("prefab.unpack", {{"entity", path}});
+            }
+        }
+        ImGui::EndPopup();
+    }
+    if (!entity.is_alive()) {
+        if (open) {
+            ImGui::TreePop();
+        }
+        return;
+    }
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
         ui_.Run(ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift ? "selection.toggle" : "selection.set", {{"entity", path}});
     }
@@ -494,6 +524,13 @@ void EditorApp::EntityNode(flecs::entity entity) {
 }
 
 void EditorApp::LevelWindow() {
+    if (document_.IsPrefab()) {
+        ImGui::TextColored(ImVec4(0.5f, 0.8f, 1.0f, 1.0f), "prefab %s", document_.GetPrefabName(document_.GetPath()).c_str());
+        ImGui::SameLine();
+        ui_.SmallButton("level.save");
+        ImGui::SameLine();
+        ui_.SmallButton("prefab.close");
+    }
     ui_.SmallButton("entity.add", {}, "+ entity");
     ImGui::SameLine();
     ImGui::TextDisabled("(drop here: top level)");
@@ -699,9 +736,47 @@ void EditorApp::EntityInspector(flecs::entity entity) {
         ui_.Run("entity.rename", {{"entity", entity_path}, {"name", name}});
         return;
     }
-    const std::string prefab = document_.GetScene().GetPrefab(entity);
-    if (!prefab.empty()) {
-        ImGui::TextDisabled("from prefab %s", prefab.c_str());
+    Scene& scene = document_.GetScene();
+    const flecs::entity whole = scene.GetPrefabRoot(entity);
+    if (whole) {
+        const std::string prefab = scene.GetPrefab(whole);
+        ImGui::TextDisabled("%s prefab %s", whole == entity ? "from" : "part of", prefab.c_str());
+        ImGui::SameLine();
+        ui_.SmallButton("prefab.open", {{"prefab", prefab}}, "open");
+        const std::vector<PrefabChange> changes = scene.GetPrefabChanges(entity);
+        if (!changes.empty() && ImGui::TreeNode("changes", "changed: %d", static_cast<int>(changes.size()))) {
+            for (size_t i = 0; i < changes.size(); ++i) {
+                const std::string at = document_.GetEntityPath(changes[i].entity);
+                const std::string& text = changes[i].text;
+                const std::string key = text.substr(0, text.find(' '));
+                const std::string change = key.find('.') != std::string::npos ? key : text;
+                ImGui::PushID(static_cast<int>(i));
+                if (ui_.SmallButton("prefab.apply", {{"entity", at}, {"change", change}}, "apply")) {
+                    ImGui::PopID();
+                    ImGui::TreePop();
+                    return;
+                }
+                ImGui::SameLine();
+                if (ui_.SmallButton("prefab.revert", {{"entity", at}, {"change", change}}, "revert")) {
+                    ImGui::PopID();
+                    ImGui::TreePop();
+                    return;
+                }
+                ImGui::PopID();
+                ImGui::SameLine();
+                ImGui::TextUnformatted(((changes[i].entity == entity ? std::string() : at.substr(std::min(at.size(), entity_path.size() + 1)) + ": ") + text).c_str());
+            }
+            if (ui_.SmallButton("prefab.apply", {{"entity", entity_path}}, "apply all")) {
+                ImGui::TreePop();
+                return;
+            }
+            ImGui::SameLine();
+            if (ui_.SmallButton("prefab.revert", {{"entity", entity_path}}, "revert all")) {
+                ImGui::TreePop();
+                return;
+            }
+            ImGui::TreePop();
+        }
     }
     const std::vector<flecs::entity> selected = document_.GetSelectedEntities();
     if (selected.size() > 1) {
@@ -729,8 +804,32 @@ void EditorApp::EntityInspector(flecs::entity entity) {
             if (const EcsStruct* structure = ecs_get(world.c_ptr(), component, EcsStruct)) {
                 const int count = ecs_vec_count(&structure->members);
                 const ecs_member_t* members = ecs_vec_first_t(&structure->members, ecs_member_t);
+                // Values that differ from the prefab's, marked; a right click applies or reverts one.
+                std::set<std::string> changed;
+                if (whole) {
+                    for (const std::string& line : scene.GetComponentLines(entity, component, true)) {
+                        changed.insert(line.substr(0, line.find(' ')));
+                    }
+                }
                 for (int i = 0; i < count; ++i) {
+                    const std::string member_path = component_name + "." + members[i].name;
+                    const bool is_changed = changed.count(member_path) != 0;
+                    if (is_changed) {
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.45f, 0.75f, 1.0f, 1.0f));
+                    }
                     MemberWidget(entity, all_with, component, members[i]);
+                    if (is_changed) {
+                        ImGui::PopStyleColor();
+                        bool done = false;
+                        if (ImGui::BeginPopupContextItem(member_path.c_str())) {
+                            done = ui_.MenuItem("prefab.apply", {{"entity", entity_path}, {"change", member_path}});
+                            done = ui_.MenuItem("prefab.revert", {{"entity", entity_path}, {"change", member_path}}) || done;
+                            ImGui::EndPopup();
+                        }
+                        if (done || !entity.is_alive()) {
+                            return;
+                        }
+                    }
                 }
             }
         }

@@ -94,6 +94,9 @@ private:
     Camera GetViewCamera() const;
     void WatchLevelFile();
     void WatchAssetList();
+    void WatchPrefabs();
+    // What the prefabs' files are like: their names, times and sizes as one text.
+    std::string LookAtPrefabs() const;
     void ReadAssetNames();
     std::filesystem::file_time_type AssetListTime() const;
     std::string LevelPath(const std::string& typed) const;
@@ -218,6 +221,11 @@ private:
     std::filesystem::file_time_type list_time_ = std::filesystem::file_time_type::min();
     int frames_ = 0;
     int level_frames_ = 0;
+    std::string seen_prefabs_;  // as they are shown
+    std::string new_prefabs_;   // as they were at the last look
+    std::chrono::steady_clock::time_point prefab_time_ = std::chrono::steady_clock::now();
+    std::string level_below_;  // the level a prefab was opened from
+    FreeCamera camera_below_;
     std::string seen_text_;     // the changed file at the last look
     std::string refused_text_;  // a changed file that does not read
 

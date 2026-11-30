@@ -410,6 +410,20 @@ void Scene::Draw(Renderer& renderer) {
     });
 }
 
+void Scene::ForgetPrefabs() {
+    if (!impl_->prefabs.empty()) {
+        impl_->old_prefabs = std::move(impl_->prefabs);
+    }
+    impl_->prefabs.clear();
+    impl_->prefab_bases.clear();
+}
+
+void Scene::TakeBackPrefabs() {
+    for (const auto& [name, block] : impl_->old_prefabs) {
+        impl_->prefabs[name] = block;
+    }
+}
+
 void Scene::SetPrefabSource(PrefabSource source) {
     impl_->prefab_source = std::move(source);
     impl_->prefabs.clear();
@@ -833,6 +847,10 @@ void Scene::Impl::CreateSystems(Scene& scene) {
         if (link.character != 0) {
             services.physics->RemoveCharacter(CharacterHandle{link.character});
         }
+    }));
+    observers.push_back(world.observer<const SceneEntity>().event(flecs::OnRemove).each([this](flecs::entity entity, const SceneEntity&) {
+        bases.erase(entity.id());
+        made_order.erase(entity.id());
     }));
     observers.push_back(world.observer<const Animator>().event(flecs::OnRemove).each([this](flecs::entity entity, const Animator&) {
         players.erase(entity.id());

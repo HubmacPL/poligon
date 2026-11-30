@@ -125,7 +125,7 @@ std::vector<LevelProblem> CheckLevel(EditorDocument& document, const LevelCheckC
     int active_cameras = 0;
     std::vector<Body> bodies;
     std::map<std::string, std::string> places;  // what stands exactly where
-    const std::vector<flecs::entity> entities = scene.ListEntities();
+    const std::vector<flecs::entity> entities = scene.ListEntities(true);
     for (const flecs::entity entity : entities) {
         const std::string path = document.GetEntityPath(entity);
         const WorldTransform place = document.GetWorldTransform(entity);
