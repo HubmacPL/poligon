@@ -12,6 +12,7 @@ This file is the table of contents and the rule book. Details live in topic file
 - Rendering work agreed but not done yet (FSR 2, stopped: how much it would cost): [docs/en/rendering_roadmap.md](docs/en/rendering_roadmap.md)
 - ECS (flecs): rules, changes during a system, JSON state dump, state hash, repeatability test: [docs/en/ecs.md](docs/en/ecs.md)
 - Level editor: `EditorDocument` (every operation from code, undo by the level's text), the `editor` program with ImGui windows and ImGuizmo handles, Play, a game's own editor: [docs/en/editor.md](docs/en/editor.md)
+- The full editor: the author's plan in stages, still to be done (one command layer for windows and AI, scripts, hot reload, brushes, release): [docs/en/editor_roadmap.md](docs/en/editor_roadmap.md)
 - Game projects: the project file the editor opens and the game reads, `poligon new`, a build folder as a package: [docs/en/project.md](docs/en/project.md)
 - Scene and Application: entities with models, bodies, lights, sounds and cameras run by the scene's systems, levels and prefabs as text, `RunApplication` (a layer over the engine, not in `poligon_runtime`): [docs/en/scene.md](docs/en/scene.md)
 - Input as actions, bindings, recording and replay, recording file format: [docs/en/input.md](docs/en/input.md)
