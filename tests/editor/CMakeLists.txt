@@ -1,6 +1,9 @@
 # The level editor's document driven from code, without a window.
 poligon_add_test(editor_test)
 target_compile_definitions(editor_test PRIVATE POLIGON_FOREST_LEVEL="${PROJECT_SOURCE_DIR}/tools/forest_scene/forest.level")
+# The editor's camera keys and mouse, simulated through Dear ImGui without a window.
+poligon_add_test(editor_camera_test)
+target_include_directories(editor_camera_test PRIVATE ${PROJECT_SOURCE_DIR}/engine/src/editor)
 # The editor program opens a level and draws it without a window.
 if(TARGET editor)
   add_test(NAME editor_runs_headless COMMAND editor --headless --ticks 2 --level ${CMAKE_CURRENT_SOURCE_DIR}/test.level

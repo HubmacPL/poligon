@@ -26,6 +26,7 @@
 #include "poligon/render/renderer.h"
 #include "poligon/scene/project.h"
 #include "poligon/scene/scene_level.h"
+#include "editor_camera.h"
 #include "editor_land.h"
 
 namespace poligon {
@@ -191,13 +192,6 @@ public:
         document_.UpdateWorldTransforms();
         Camera camera = camera_.ToCamera(Camera{});
         camera.far_plane = kFarPlane;
-        if (renderer_.IsDebugUiActive()) {
-            if (!ImGui::GetIO().WantCaptureKeyboard) {
-                FlyFreeCamera(renderer_, camera_, ImGui::GetIO().KeyShift ? 30.0f : 8.0f);
-            }
-            camera = camera_.ToCamera(Camera{});
-            camera.far_plane = kFarPlane;
-        }
         Environment environment = settings_.environment;
         renderer_.SetPostSettings(settings_.post);
         land_.Update(camera.position, settings_.quality, editing_);
@@ -213,6 +207,7 @@ public:
         if (renderer_.IsDebugUiActive()) {
             ImGuizmo::BeginFrame();  // only inside the frame Renderer::BeginFrame began
             Windows(camera);
+            editor_camera_.Update(camera_);  // inside the frame, or the wheel is lost; for the next picture
         }
         renderer_.EndFrame();
     }
@@ -443,6 +438,9 @@ private:
         }
         if (ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
             document_.DeleteSelection();
+        }
+        if (editor_camera_.IsFlying()) {
+            return;  // W and E fly
         }
         if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_W, false)) {
             operation_ = ImGuizmo::TRANSLATE;
@@ -1085,7 +1083,7 @@ private:
         ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x, 26.0f));
         if (ImGui::Begin("##status", nullptr,
                          ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs)) {
-            ImGui::Text("%s%s   |   I/J/K/L U/O move, middle mouse look, Shift faster; W/E/R move/turn/scale; Ctrl+Z/Y/S/D, Del   |   %s",
+            ImGui::Text("%s%s   |   right mouse + WASD/QE: fly, wheel: forward, Shift faster; W/E/R move/turn/scale; Ctrl+Z/Y/S/D, Del   |   %s",
                         document_.GetPath().empty() ? "(new level)" : document_.GetPath().c_str(), document_.IsDirty() ? " *" : "",
                         message_.c_str());
         }
@@ -1175,6 +1173,7 @@ private:
     std::vector<std::string> ground_textures_;
     RenderSettings settings_;
     FreeCamera camera_;
+    EditorCamera editor_camera_;
     MeshHandle marker_mesh_;
     std::vector<std::string> models_;
     std::vector<std::string> sounds_;

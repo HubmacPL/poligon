@@ -4,6 +4,7 @@ find_package(imguizmo CONFIG REQUIRED)
 add_library(poligon_editor STATIC
   editor_document.cpp
   editor_app.cpp
+  editor_camera.cpp
   editor_land.cpp
   project_template.cpp
 )
