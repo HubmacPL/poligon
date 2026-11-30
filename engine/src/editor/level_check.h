@@ -21,6 +21,7 @@ struct LevelCheckContext {
     const std::set<std::string>* models = nullptr;
     const std::set<std::string>* sounds = nullptr;
     const std::set<std::string>* prefabs = nullptr;
+    const std::set<std::string>* materials = nullptr;
     const std::set<std::string>* ground_textures = nullptr;
     const LevelLand* land = nullptr;
 };

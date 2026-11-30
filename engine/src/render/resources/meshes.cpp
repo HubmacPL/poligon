@@ -117,6 +117,36 @@ MeshHandle Renderer::CreatePlaneMesh() {
     return CreateMesh(vertices, 4, indices, 6);
 }
 
+MeshHandle Renderer::CreateSphereMesh() {
+    constexpr int kAround = 48;
+    constexpr int kDown = 24;
+    std::vector<MeshVertex> vertices;
+    std::vector<std::uint32_t> indices;
+    for (int row = 0; row <= kDown; ++row) {
+        const float v = static_cast<float>(row) / kDown;
+        const float down = v * glm::pi<float>();
+        for (int column = 0; column <= kAround; ++column) {
+            const float u = static_cast<float>(column) / kAround;
+            const float around = u * glm::two_pi<float>();
+            const glm::vec3 normal(std::sin(down) * std::sin(around), std::cos(down), std::sin(down) * std::cos(around));
+            vertices.push_back({normal * 0.5f, normal, {u, v}, {u, v}});
+        }
+    }
+    for (int row = 0; row < kDown; ++row) {
+        for (int column = 0; column < kAround; ++column) {
+            const std::uint32_t corner = static_cast<std::uint32_t>(row * (kAround + 1) + column);
+            const std::uint32_t below = corner + kAround + 1;
+            if (row > 0) {
+                indices.insert(indices.end(), {corner, below + 1, corner + 1});
+            }
+            if (row < kDown - 1) {
+                indices.insert(indices.end(), {corner, below, below + 1});
+            }
+        }
+    }
+    return CreateMesh(vertices.data(), static_cast<int>(vertices.size()), indices.data(), static_cast<int>(indices.size()));
+}
+
 void Renderer::DestroyMesh(MeshHandle mesh) {
     if (impl_->in_frame) {
         FatalError("Renderer::DestroyMesh: do not destroy meshes between BeginFrame and EndFrame");

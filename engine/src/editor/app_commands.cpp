@@ -57,6 +57,7 @@ void EditorApp::AddCommands() {
     AddProgramCommands();
     AddBuildCommands();
     AddSceneCommands();
+    AddMaterialCommands();
 }
 
 void EditorApp::AddFileCommands() {
@@ -325,7 +326,7 @@ void EditorApp::AddFileCommands() {
                        thumbnails_.Clear();
                    }});
     CommandParameter folder = Argument("folder", "text", "what to show", true);
-    folder.choices = {"Levels", "Prefabs", "Models", "Sounds", "Project"};
+    folder.choices = {"Levels", "Prefabs", "Materials", "Models", "Sounds", "Project"};
     commands_.Add({"files.show", "Show files", "Shows a part of the project in the Files window.", CommandKind::View,
                    {folder, Argument("path", "text", "a folder of the project, with folder=Project", false, "the project's own")}, "", [this](CommandCall& call, R&) {
                        browse_asked_ = call.Get("folder");
@@ -336,7 +337,7 @@ void EditorApp::AddFileCommands() {
     commands_.Add({"files.list", "List files", "The project's levels, prefabs, models and sounds, by the names commands take.", CommandKind::Query, {}, "", [this](CommandCall&, R& result) {
                        JsonWriter json;
                        json.BeginObject();
-                       for (const auto& [key, names] : {std::make_pair("levels", &levels_), std::make_pair("prefabs", &prefabs_), std::make_pair("models", &models_),
+                       for (const auto& [key, names] : {std::make_pair("levels", &levels_), std::make_pair("prefabs", &prefabs_), std::make_pair("materials", &materials_), std::make_pair("models", &models_),
                                                         std::make_pair("sounds", &sounds_)}) {
                            json.Key(key).Texts(*names);
                            result.message += (result.message.empty() ? "" : "\n") + std::string(key) + ":";
@@ -554,6 +555,7 @@ std::vector<LevelProblem> EditorApp::CheckOpenLevel() {
     const std::set<std::string> sounds = set(sounds_);
     const std::set<std::string> prefabs = set(prefabs_);
     const std::set<std::string> ground = set(ground_textures_);
+    const std::set<std::string> materials = set(materials_);
     LevelCheckContext context;
     if (!config_.asset_list.empty()) {
         context.models = &models;
@@ -563,6 +565,10 @@ std::vector<LevelProblem> EditorApp::CheckOpenLevel() {
     if (!config_.prefab_folder.empty()) {
         context.prefabs = &prefabs;
     }
+    if (!config_.material_folder.empty()) {
+        context.materials = &materials;
+    }
+    document_.GetScene().LoadMaterials();
     context.land = land_.GetLand();
     return CheckLevel(document_, context);
 }
@@ -708,7 +714,7 @@ void EditorApp::AddSceneCommands() {
 
 void EditorApp::AddProgramCommands() {
     CommandParameter window = Argument("name", "text", "the window", true);
-    window.choices = {"Scene", "Level", "Inspector", "Land", "Files", "Console", "History", "Problems"};
+    window.choices = {"Scene", "Level", "Inspector", "Material", "Land", "Files", "Console", "History", "Problems"};
     commands_.Add({"window.show", "Show window", "Shows a window and puts it in front.", CommandKind::View, {window}, "", [this](CommandCall& call, R&) {
                        closed_windows_.erase(call.Get("name"));
                        focus_window_ = call.Get("name");

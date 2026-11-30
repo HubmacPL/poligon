@@ -14,6 +14,8 @@ add_library(poligon_editor STATIC
   editor_windows.cpp
   editor_tools.cpp
   editor_build.cpp
+  editor_materials.cpp
+  shader_builder.cpp
   thumbnails.cpp
   scene_marks.cpp
   outline.cpp

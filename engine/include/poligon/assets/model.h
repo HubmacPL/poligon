@@ -170,5 +170,8 @@ void DrawModel(Renderer& renderer, const RenderModel& model, const Transform& tr
 // of Model::skeleton. Rigid meshes of the model are drawn as usual.
 void DrawModel(Renderer& renderer, const RenderModel& model, const Transform& transform,
                const std::vector<glm::mat4>& joint_matrices, std::uint64_t object_id = 0);
+// The same with other materials than the model's own: as many, in the same order.
+void DrawModel(Renderer& renderer, const RenderModel& model, const std::vector<Material>& materials, const Transform& transform,
+               const std::vector<glm::mat4>& joint_matrices, std::uint64_t object_id = 0);
 
 } // namespace poligon

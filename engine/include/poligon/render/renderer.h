@@ -1060,6 +1060,8 @@ public:
     // Square with edge length 1 in the XZ plane, centered at the origin, facing +Y.
     // The texture's top edge lies along -Z.
     MeshHandle CreatePlaneMesh();
+    // Sphere of diameter 1, centered at the origin; the texture goes once around it.
+    MeshHandle CreateSphereMesh();
 
     // Copies a height map to the graphics card: `heights` holds width x depth values, row
     // by row, `spacing` meters apart. `origin` is the world position of the first point;
@@ -1248,12 +1250,16 @@ public:
     // Material shaders (docs/en/shaders.md): a package built by poligon_shader_tool becomes
     // pipelines for every pass and draw path it was built for, here, never at a first draw.
     // Returns an invalid handle (id 0) and fills `error` for a package that is not a material
-    // shader or was built for another major version of the shader contract. Outside
-    // BeginFrame and EndFrame.
+    // shader or was built for another major version of the shader contract.
     MaterialShaderHandle CreateMaterialShader(const ShaderPackage& package, std::string& error);
     // Frees its pipelines. Materials that use it must not be drawn afterwards. Outside
     // BeginFrame and EndFrame.
     void DestroyMaterialShader(MaterialShaderHandle shader);
+    // Exchanges a shader for another package (the same source compiled anew, while it is worked on):
+    // every material with the handle is drawn by it from then on. Values keep their places in the block, so
+    // when the parameters or textures changed, set materials' values again (AssetLibrary::ReloadMaterialShader
+    // does for the models it loaded). On an error the old one stays. Outside BeginFrame and EndFrame.
+    bool ReplaceMaterialShader(MaterialShaderHandle shader, const ShaderPackage& package, std::string& error);
     // How many pipelines a material shader made and how long that took.
     struct MaterialShaderInfo {
         int pipeline_count = 0;
@@ -1309,6 +1315,8 @@ public:
     // shadowed where they are in the world, cast no shadow, take no screen-space ambient
     // occlusion, and are taken as fixed to the camera for TAA (their motion vectors hold only
     // their own animation). Opaque and cut-out materials only. Between BeginFrame and EndFrame.
+    // Whether a frame is being drawn: between BeginFrame and EndFrame.
+    bool IsInFrame() const;
     void BeginViewModel(const ViewModel& view_model = ViewModel{});
     void EndViewModel();
     void EndFrame();

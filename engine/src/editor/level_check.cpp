@@ -149,6 +149,23 @@ std::vector<LevelProblem> CheckLevel(EditorDocument& document, const LevelCheckC
                 add(true, "missing_asset", path, "there is no sound " + name);
             }
         }
+        if (const MaterialOverride* over = entity.try_get<MaterialOverride>()) {
+            if (!entity.has<ModelRenderer>() && !entity.has<ShapeRenderer>()) {
+                add(false, "setup", path, "MaterialOverride without a ModelRenderer or a ShapeRenderer: there is nothing to put it over");
+            }
+            for (const AssetRef one : {over->material, over->material_2, over->material_3, over->material_4}) {
+                const std::string name = scene.GetAssetName(one);
+                const auto wrong = scene.GetMaterialErrors().find(name);
+                if (name.empty()) {
+                    continue;
+                }
+                if (missing(context.materials, name)) {
+                    add(true, "missing_asset", path, "there is no material " + name);
+                } else if (wrong != scene.GetMaterialErrors().end()) {
+                    add(true, "missing_asset", path, "material " + name + ": " + wrong->second);
+                }
+            }
+        }
         const std::string prefab = scene.GetPrefab(entity);
         if (!prefab.empty() && missing(context.prefabs, prefab)) {
             add(true, "missing_asset", path, "there is no prefab " + prefab);

@@ -91,8 +91,8 @@ bool GetEntity(EditorDocument& document, CommandCall& call, CommandResult& resul
     return true;
 }
 
-// The entities an argument names (paths separated by spaces), or the selected ones, whose paths are then
-// written into the call.
+} // namespace
+
 bool GetEntities(EditorDocument& document, CommandCall& call, CommandResult& result, std::vector<flecs::entity>& entities) {
     entities.clear();
     if (!call.Has("entity")) {
@@ -127,6 +127,8 @@ bool GetEntities(EditorDocument& document, CommandCall& call, CommandResult& res
     }
     return !entities.empty();
 }
+
+namespace {
 
 // Moves an entity to a place in the world, under whatever parent it has.
 void SetWorldPlace(EditorDocument& document, flecs::entity entity, const WorldTransform& place) {

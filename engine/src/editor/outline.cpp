@@ -30,6 +30,7 @@ Outline::Outline(Renderer& renderer) : renderer_(renderer), mask_package_(std::m
     }
     cube_ = renderer.CreateCubeMesh();
     plane_ = renderer.CreatePlaneMesh();
+    sphere_ = renderer.CreateSphereMesh();
 }
 
 void Outline::Prepare(RenderTargetHandle target) {
@@ -57,7 +58,7 @@ void Outline::Draw(EditorDocument& document) {
                 any = true;
             }
         } else if (const ShapeRenderer* shape = entity.try_get<ShapeRenderer>()) {
-            DrawMesh(shape->shape == BasicShape::Cube ? cube_ : plane_, place, glm::mat4(1.0f));
+            DrawMesh(shape->shape == BasicShape::Cube ? cube_ : shape->shape == BasicShape::Plane ? plane_ : sphere_, place, glm::mat4(1.0f));
             any = true;
         }
         // Also what its prefab made.

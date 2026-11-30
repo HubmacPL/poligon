@@ -246,6 +246,18 @@ bool EditorApp::StartGame(std::string& error) {
         error = "a prefab is open: go back to a level (prefab.close)";
         return false;
     }
+    // The game reads what is cooked: shaders too.
+    std::vector<ShaderFile> outdated;
+    for (const ShaderFile& shader : shader_builder_.List()) {
+        if (shader_builder_.IsOutdated(shader)) {
+            outdated.push_back(shader);
+        }
+    }
+    shader_builder_.Wait();
+    std::string shader_error;
+    if (!outdated.empty() && shader_builder_.Start(outdated, shader_error)) {
+        shader_builder_.Wait();
+    }
     const std::string base = document_.GetPath().empty() ? LevelPath("untitled") : document_.GetPath();
     const std::string play_path = base.substr(0, base.rfind('.')) + ".play.level";
     std::ofstream(play_path, std::ios::binary) << document_.GetText();
@@ -458,6 +470,20 @@ void EditorApp::ProblemsWindow() {
         if (message.file.empty()) {
             ImGui::TextWrapped("%s  %s", message.code.c_str(), message.text.c_str());
         } else {
+            ui_.Selectable("files.open", {{"path", message.file}, {"line", std::to_string(message.line)}}, label.c_str(), false);
+        }
+        ImGui::PopStyleColor();
+    }
+    if (shader_builder_.IsRunning() || !shader_messages_.empty()) {
+        ImGui::SeparatorText(shader_builder_.IsRunning() ? "Shaders (building...)" : "Shaders");
+    }
+    for (size_t i = 0; i < shader_messages_.size(); ++i) {
+        const BuildMessage& message = shader_messages_[i];
+        ImGui::PushStyleColor(ImGuiCol_Text, message.is_error ? ImVec4(1.0f, 0.35f, 0.3f, 1.0f) : ImVec4(1.0f, 0.8f, 0.3f, 1.0f));
+        if (message.file.empty()) {
+            ImGui::TextWrapped("%s", message.text.c_str());
+        } else {
+            const std::string label = fs::path(message.file).filename().string() + ":" + std::to_string(message.line) + "  " + message.text + "##shader" + std::to_string(i);
             ui_.Selectable("files.open", {{"path", message.file}, {"line", std::to_string(message.line)}}, label.c_str(), false);
         }
         ImGui::PopStyleColor();

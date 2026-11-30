@@ -177,12 +177,20 @@ void DrawModel(Renderer& renderer, const RenderModel& model, const Transform& tr
 
 void DrawModel(Renderer& renderer, const RenderModel& model, const Transform& transform,
                const std::vector<glm::mat4>& joint_matrices, std::uint64_t object_id) {
+    DrawModel(renderer, model, model.materials, transform, joint_matrices, object_id);
+}
+
+void DrawModel(Renderer& renderer, const RenderModel& model, const std::vector<Material>& materials, const Transform& transform,
+               const std::vector<glm::mat4>& joint_matrices, std::uint64_t object_id) {
+    if (materials.size() != model.materials.size()) {
+        FatalError("DrawModel: there must be as many materials as the model has");
+    }
     // The model's own placement (rotation and scale) with its nodes inside it, as a float
     // matrix relative to the model's world position.
     const glm::mat4 placement = transform.GetLocalMatrix();
     for (const ModelInstance& instance : model.instances) {
         const size_t mesh_index = static_cast<size_t>(instance.mesh_index);
-        const Material& material = model.materials[static_cast<size_t>(model.mesh_material_index[mesh_index])];
+        const Material& material = materials[static_cast<size_t>(model.mesh_material_index[mesh_index])];
         if (model.mesh_is_skinned[mesh_index] != 0) {
             if (joint_matrices.size() != model.rest_joint_matrices.size()) {
                 FatalError("DrawModel: the pose must have one matrix per joint of the model's skeleton");

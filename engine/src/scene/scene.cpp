@@ -84,6 +84,15 @@ Scene::Scene(flecs::world& world, const SceneServices& services) : world_(world)
     world.component<ModelRenderer>("ModelRenderer").member<AssetRef>("model").member<bool>("visible");
     world.component<BasicShape>("BasicShape");
     world.component<ShapeRenderer>("ShapeRenderer").member<BasicShape>("shape").member<Color>("color").member<bool>("visible");
+    world.component<MaterialOverride>("MaterialOverride")
+        .member<AssetRef>("material")
+        .member<AssetRef>("part")
+        .member<AssetRef>("material_2")
+        .member<AssetRef>("part_2")
+        .member<AssetRef>("material_3")
+        .member<AssetRef>("part_3")
+        .member<AssetRef>("material_4")
+        .member<AssetRef>("part_4");
     world.component<Animator>("Animator")
         .member<int>("clip")
         .member<float>("time")
@@ -150,7 +159,7 @@ Scene::Scene(flecs::world& world, const SceneServices& services) : world_(world)
 
     for (const flecs::entity_t component :
          {world.component<Transform>().id(), world.component<ModelRenderer>().id(), world.component<ShapeRenderer>().id(),
-          world.component<Animator>().id(),
+          world.component<MaterialOverride>().id(), world.component<Animator>().id(),
           world.component<AttachToJoint>().id(), world.component<RigidBody>().id(), world.component<Collider>().id(),
           world.component<CharacterController>().id(), world.component<Light>().id(), world.component<SoundSource>().id(),
           world.component<CameraComponent>().id()}) {
@@ -161,6 +170,7 @@ Scene::Scene(flecs::world& world, const SceneServices& services) : world_(world)
     if (services.renderer != nullptr) {
         impl.cube_mesh = services.renderer->CreateCubeMesh();
         impl.plane_mesh = services.renderer->CreatePlaneMesh();
+        impl.sphere_mesh = services.renderer->CreateSphereMesh();
     }
     impl.CreateSystems(*this);
 }
@@ -254,6 +264,7 @@ bool Scene::LoadModels(std::string& error) {
         }
     });
     if (names.empty()) {
+        LoadMaterials();
         return true;
     }
     impl.services.assets->RequestModels(names);
@@ -261,11 +272,128 @@ bool Scene::LoadModels(std::string& error) {
     for (const std::string& name : names) {
         impl.models[HashName(name)] = impl.services.assets->FindModel(name);
     }
+    LoadMaterials();
     if (!loaded && !impl.services.assets->GetLoadErrors().empty()) {
         error = impl.services.assets->GetLoadErrors().front();
         return false;
     }
     return true;
+}
+
+// --- Materials ---
+
+namespace {
+
+std::array<std::pair<AssetRef, AssetRef>, 4> Slots(const MaterialOverride& over) {
+    return {{{over.material, over.part}, {over.material_2, over.part_2}, {over.material_3, over.part_3}, {over.material_4, over.part_4}}};
+}
+
+// A model's material as MaterialOverride names it.
+std::string PartName(const std::string& material) {
+    std::string name = material;
+    std::replace(name.begin(), name.end(), ' ', '_');
+    return name;
+}
+
+} // namespace
+
+Scene::Impl::MadeKey Scene::Impl::GetMadeKey(std::uint64_t model, const MaterialOverride& over) {
+    return {model,          over.material.id, over.part.id,   over.material_2.id, over.part_2.id, over.material_3.id, over.part_3.id,
+            over.material_4.id, over.part_4.id};
+}
+
+const MaterialAsset* Scene::Impl::GetMaterialAsset(Scene& scene, AssetRef material) {
+    const auto found = materials.find(material.id);
+    if (found != materials.end()) {
+        return found->second.get();
+    }
+    std::shared_ptr<const MaterialAsset>& kept = materials[material.id];
+    const std::string name = scene.GetAssetName(material);
+    std::string text;
+    std::string error;
+    auto asset = std::make_shared<MaterialAsset>();
+    if (!material_source || !material_source(name, text)) {
+        error = "no material named \"" + name + "\"";
+    } else if (ParseMaterial(text, *asset, error)) {
+        kept = asset;
+        return asset.get();
+    }
+    material_errors[name] = error;
+    std::fprintf(stderr, "scene: material %s: %s\n", name.c_str(), error.c_str());
+    return nullptr;
+}
+
+void Scene::SetMaterialSource(MaterialSource source) {
+    impl_->material_source = std::move(source);
+    ForgetMaterials();
+}
+
+void Scene::ForgetMaterials() {
+    impl_->materials.clear();
+    impl_->made_materials.clear();
+    impl_->material_errors.clear();
+}
+
+const std::map<std::string, std::string>& Scene::GetMaterialErrors() const {
+    return impl_->material_errors;
+}
+
+std::vector<std::string> Scene::GetMaterialParts(flecs::entity entity) {
+    std::vector<std::string> parts;
+    if (const LoadedModel* model = GetModel(entity)) {
+        for (size_t i = 0; i < model->model.materials.size(); ++i) {
+            const std::string name = PartName(model->model.materials[i].name);
+            parts.push_back(name.empty() ? "#" + std::to_string(i) : name);
+        }
+    }
+    return parts;
+}
+
+void Scene::LoadMaterials() {
+    Impl& impl = *impl_;
+    if (impl.services.renderer == nullptr) {
+        return;
+    }
+    impl.overrides_query.each([&](flecs::entity entity, const MaterialOverride& over) {
+        const ModelRenderer* renderer = entity.try_get<ModelRenderer>();
+        const LoadedModel* model = renderer != nullptr ? GetModel(renderer->model) : nullptr;
+        if (renderer != nullptr && model == nullptr) {
+            return;
+        }
+        const Impl::MadeKey key = Impl::GetMadeKey(model != nullptr ? renderer->model.id : 0, over);
+        if (impl.made_materials.count(key) != 0) {
+            return;
+        }
+        Impl::MadeMaterials& made = impl.made_materials[key];
+        made.materials = model != nullptr ? model->render.materials : std::vector<Material>(1);
+        for (const auto& [material, part] : Slots(over)) {
+            if (material.id == 0) {
+                continue;
+            }
+            const MaterialAsset* asset = impl.GetMaterialAsset(*this, material);
+            if (asset == nullptr) {
+                continue;
+            }
+            const std::string part_name = GetAssetName(part);
+            bool any = false;
+            for (size_t i = 0; i < made.materials.size(); ++i) {
+                const bool wanted = model == nullptr || part_name.empty() || part_name == "#" + std::to_string(i) || part_name == PartName(model->model.materials[i].name);
+                if (!wanted) {
+                    continue;
+                }
+                any = true;
+                std::string error;
+                if (!ApplyMaterial(*asset, *impl.services.renderer, impl.services.assets, made.materials[i], error) &&
+                    impl.material_errors.emplace(GetAssetName(material), error).second) {
+                    std::fprintf(stderr, "scene: material %s: %s\n", GetAssetName(material).c_str(), error.c_str());
+                }
+                made.sets_color = made.sets_color || asset->Find("color") != nullptr;
+            }
+            if (!any && impl.material_errors.emplace(GetAssetName(material), "the model has no part " + part_name).second) {
+                std::fprintf(stderr, "scene: material %s: the model has no part %s\n", GetAssetName(material).c_str(), part_name.c_str());
+            }
+        }
+    });
 }
 
 bool Scene::PlayAnimation(flecs::entity entity, const std::string& clip, float fade_seconds, bool loop) {
@@ -373,18 +501,33 @@ void Scene::Draw(Renderer& renderer) {
         if (model == nullptr) {
             return;
         }
-        const auto player = impl.players.find(entity.id());
-        if (player != impl.players.end()) {
-            DrawModel(renderer, model->render, place.ToTransform(), player->second->GetJointMatrices(), entity.id());
-        } else {
-            DrawModel(renderer, model->render, place.ToTransform(), entity.id());
+        const std::vector<Material>* materials = &model->render.materials;
+        if (const MaterialOverride* over = entity.try_get<MaterialOverride>()) {
+            const auto made = impl.made_materials.find(Impl::GetMadeKey(model_renderer.model.id, *over));
+            if (made != impl.made_materials.end()) {
+                materials = &made->second.materials;
+            }
         }
+        const auto player = impl.players.find(entity.id());
+        DrawModel(renderer, model->render, *materials, place.ToTransform(),
+                  player != impl.players.end() ? player->second->GetJointMatrices() : model->render.rest_joint_matrices, entity.id());
     });
     impl.shapes_query.each([&](flecs::entity entity, const ShapeRenderer& shape, const WorldTransform& place) {
         if (shape.visible) {
             Material material;
-            material.color = shape.color;
-            renderer.DrawMesh(shape.shape == BasicShape::Cube ? impl.cube_mesh : impl.plane_mesh, place.ToTransform(), material, entity.id());
+            bool colored = true;
+            if (const MaterialOverride* over = entity.try_get<MaterialOverride>()) {
+                const auto made = impl.made_materials.find(Impl::GetMadeKey(0, *over));
+                if (made != impl.made_materials.end()) {
+                    material = made->second.materials[0];
+                    colored = !made->second.sets_color;
+                }
+            }
+            if (colored) {
+                material.color = shape.color;
+            }
+            const MeshHandle mesh = shape.shape == BasicShape::Cube ? impl.cube_mesh : shape.shape == BasicShape::Plane ? impl.plane_mesh : impl.sphere_mesh;
+            renderer.DrawMesh(mesh, place.ToTransform(), material, entity.id());
         }
     });
     impl.lights_query.each([&](const Light& light, const WorldTransform& place) {
@@ -435,6 +578,7 @@ Scene::Impl::Impl(flecs::world& world_)
     : world(world_),
       scene_entities(world_.query<const SceneEntity>()),
       models_query(world_.query<const ModelRenderer>()),
+      overrides_query(world_.query<const MaterialOverride>()),
       draw_query(world_.query<const ModelRenderer, const WorldTransform>()),
       shapes_query(world_.query<const ShapeRenderer, const WorldTransform>()),
       lights_query(world_.query<const Light, const WorldTransform>()),
@@ -476,6 +620,7 @@ void Scene::Impl::Shutdown() {
     if (services.renderer != nullptr) {
         services.renderer->DestroyMesh(cube_mesh);
         services.renderer->DestroyMesh(plane_mesh);
+        services.renderer->DestroyMesh(sphere_mesh);
     }
 }
 

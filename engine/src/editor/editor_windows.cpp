@@ -17,7 +17,7 @@ namespace poligon {
 
 namespace {
 
-const char* const kWindows[] = {"Scene", "Level", "Inspector", "Land", "Files", "Console", "History", "Problems"};
+const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Land", "Files", "Console", "History", "Problems"};
 
 std::string FormatNumbers(const float* values, int count) {
     std::string text;
@@ -52,7 +52,7 @@ void EditorApp::Windows(const Camera& camera) {
         }
         // Every window in front in turn, every folder of the files, the command list now and then.
         focus_window_ = kWindows[static_cast<size_t>(shown_frames_ / 6) % std::size(kWindows)];
-        const char* const folders[] = {"Levels", "Prefabs", "Models", "Sounds", "Project"};
+        const char* const folders[] = {"Levels", "Prefabs", "Materials", "Models", "Sounds", "Project"};
         browse_ = folders[static_cast<size_t>(shown_frames_ / 42) % std::size(folders)];
         command_list_ = shown_frames_ % 50 > 40;
         command_chosen_ = shown_frames_ % 50 > 45 ? "entity.add" : "";
@@ -97,6 +97,10 @@ void EditorApp::Windows(const Camera& camera) {
     ImGui::End();
     if (BeginWindow("History")) {
         HistoryWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("Material")) {
+        MaterialWindow();
     }
     ImGui::End();
     if (BeginWindow("Problems")) {
@@ -166,6 +170,7 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("Scene", middle);
         ImGui::DockBuilderDockWindow("Level", left);
         ImGui::DockBuilderDockWindow("Inspector", right);
+        ImGui::DockBuilderDockWindow("Material", right);
         ImGui::DockBuilderDockWindow("Land", right);
         ImGui::DockBuilderDockWindow("Files", bottom);
         ImGui::DockBuilderDockWindow("Console", bottom);
@@ -250,6 +255,8 @@ void EditorApp::MenuBar() {
         ui_.MenuItem("build.stop", {}, nullptr, false, builder_.IsRunning());
         ImGui::Separator();
         ui_.MenuItem("script.new", {}, "New script...", false, !project_.module.empty());
+        ui_.MenuItem("shader.new", {}, "New shader...", false, !project_.path.empty());
+        ui_.MenuItem("shader.build", {}, nullptr, false, !project_.path.empty());
         ImGui::EndMenu();
     }
     if (!config_.game_program.empty() || !project_.module.empty()) {
@@ -291,7 +298,14 @@ void EditorApp::SceneWindow(const Camera& camera) {
             Item item;
             item.kind = static_cast<ItemKind>(text[0] - 'a');
             item.name = text.substr(1);
-            DropItem(item, FindPlace(ray));
+            if (item.kind == ItemKind::Material) {
+                const EditorSelection hit = document_.Pick(ray);
+                if (hit.entity) {
+                    ui_.Run("entity.set_material", {{"entity", document_.GetEntityPath(hit.entity)}, {"material", item.name}});
+                }
+            } else {
+                DropItem(item, FindPlace(ray));
+            }
         }
         ImGui::EndDragDropTarget();
     }
@@ -668,14 +682,17 @@ void EditorApp::MemberWidget(flecs::entity entity, const std::string& entity_pat
         std::memcpy(&value, data, sizeof(value));
         const std::string name = document_.GetScene().GetAssetName(value);
         const bool is_sound = component == world.component<SoundSource>().id();
-        const std::vector<std::string>& choices = is_sound ? sounds_ : models_;
+        const bool is_override = component == world.component<MaterialOverride>().id();
+        const bool is_part = is_override && std::strncmp(member.name, "part", 4) == 0;
+        const std::vector<std::string> choices = is_sound ? sounds_ : is_part ? document_.GetScene().GetMaterialParts(entity) : is_override ? materials_ : models_;
+        const ItemKind dropped = is_sound ? ItemKind::Sound : is_override ? ItemKind::Material : ItemKind::Model;
         const bool open = ImGui::BeginCombo(label.c_str(), name.empty() ? "-" : name.c_str());
         // A model or a sound dropped here from the files.
         if (ImGui::BeginDragDropTarget()) {
             const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("poligon_item");
             if (payload != nullptr) {
                 const std::string text(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize));
-                if (static_cast<ItemKind>(text[0] - 'a') == (is_sound ? ItemKind::Sound : ItemKind::Model)) {
+                if (!is_part && static_cast<ItemKind>(text[0] - 'a') == dropped) {
                     ui_.Run(call(text.substr(1)));
                 }
             }

@@ -58,6 +58,23 @@ end
 - W kodzie (`example_prefabs`): `GetPrefabChanges`, `IsChangedFromPrefab`, `GetPrefabValue`, `GetPrefabRoot`; `RevertToPrefab` i `MakeAppliedPrefab` biorą jedną zmianę albo wszystkie, `MakePrefabText` zapisuje encję jako prefab albo wariant, `TurnIntoPrefab` i `UnpackPrefab` robią to, co mówią, `ForgetPrefabs` każe przeczytać zmienione pliki od nowa. To, gdzie stoi i jak jest obrócona encja na wierzchu, należy do poziomu i nie jest zmianą; jej skala jest.
 - Nazwy encji są opcjonalne; flecs trzyma je unikalne wśród rodzeństwa, więc zajęta nazwa dostaje `_2`, `_3`.
 
+## Materiały (tekst)
+
+Materiał to `NAZWA.material`, powierzchnia po nazwie (`poligon/assets/material_asset.h`; `example_materials`):
+
+```
+poligon-material 1
+shader leaves
+color 0.8 0.7 0.5 1
+roughness 0.4
+texture base_color bark/oak
+parameter sway 0.03
+```
+
+- Ma tylko to, co ustawia; reszta jest z materiału, na który jest położony. Wartości to te ze `struct Material`; `texture` podaje teksturę z listy assetów (`-` to brak), w materiale standardowym `base_color`, `normal`, `orm`, `emissive` albo `occlusion`, z shaderem jedną z jego własnych; `shader` to ugotowany shader materiału ([shaders.md](shaders.md)), a `parameter` jego parametr. `ParseMaterial` podaje wiersz błędu.
+- Komponent `MaterialOverride` kładzie do czterech materiałów na to, co rysuje encja, po kolei: na część modelu (materiał modelu po nazwie, spacje jako `_`, albo `#N`), na cały albo na ShapeRenderer. Własne tekstury modelu zostają tam, gdzie materiał żadnej nie podaje, także pod shaderem z teksturami o tych samych nazwach.
+- `Scene::SetMaterialSource` (`MakeMaterialFolderSource(folder)`; `ApplicationConfig::material_folder`, `materials` projektu) mówi, skąd je brać; `LoadMaterials` wczytuje używane, z shaderami i teksturami (robią to odczyt poziomu i `Application`); `ForgetMaterials` czyta zmienione pliki od nowa. To, co jest nie tak z materiałem, jest mówione raz i pamiętane (`GetMaterialErrors`): reszta jest nakładana.
+
 ## Application
 
 ```cpp
@@ -92,6 +109,7 @@ int main(int argc, char** argv) {
 ## Zmierzone i sprawdzone
 
 - `scene_test`: skrzynia z prefabu spada 3 m na statyczny prostopadłościan gruntu i leży na 0,48 m (promień wypukłości Jolta); postać idzie 1 m/s przez 2 s (z 5 m na 6,98 m) po ziemi; światło pod postacią idzie za nią z dokładnością 1e-9 m; zapisany poziom ma skrzynię jako jej prefab plus jeden wiersz, sam `Collider`, tylko zmieniony zasięg światła; odczytany i zapisany znów daje ten sam tekst; dwie sceny z niego są identyczne po 90 tickach; liczba double po odczycie jest ta sama co do bitu; błędy podają wiersz (nieznany komponent, wartość wyliczenia, blok bez end, brak prefabu); usunięcie encji usuwa jej ciało.
+- `material_override_test` (oba backendy): materiały czytane, zapisywane i odrzucane z wierszem; na kuli kolor, świecenie i jeden na drugim; własny shader gry z wartością domyślną i ustawioną; shader wymieniony w trakcie użycia (`AssetLibrary::ReloadMaterialShader`); brakujący shader, materiał i parametr zgłoszone.
 - `prefab_test`: poziom, który zmienia, zabiera i dodaje dzieci prefabu, prefabu w nim i dzieci bez nazw, zapisuje się tak samo i daje ten sam świat; warianty; encja zapisana jako prefab i jako wariant z prefabem w środku; zmiany cofane i wpisywane do prefabu po jednej i wszystkie naraz; rozpakowanie; prefab, którego nie da się odczytać. `prefab_commands_test`: to samo przez edytor.
 - `scene_model_test` (oba backendy): klip ugotowanego ramienia nazwany w poziomie gra; atrapa karabinu na `grip` jest w połowie w (9,753; 1,460; 0), tam gdzie klip stawia kość (z dokładnością 2e-3 m), i zachowuje swoją skalę; klip, kość i model zapisują się z powrotem po nazwie; zapętlony dźwięk 5 m przed kamerą słychać po obu stronach tak samo; narysowane raz.
 - `example_scene`: poziom z `examples/scene/scene` z wieżą z dwóch skrzyń, trzecią zrzuconą w ticku 30 (leży na 2,49 m), znakiem obracanym przez własny komponent gry `Spinner`, lampą i kamerą.
@@ -101,6 +119,7 @@ int main(int argc, char** argv) {
 
 - `Animator` gra tylko warstwę 0 i pomija root motion; gra, która potrzebuje warstw albo root motion, trzyma dla tej encji własny `AnimationPlayer`.
 - `RigidBody` jest statyczne albo dynamiczne; ciał kinematycznych (przesuwanych przez grę, pchających inne) jeszcze nie ma.
+- Materiał kładzie się na modele i kształty encji, nie na rośliny, teren, wodę ani rzeczy postawione ręcznie. Na modelu, którego własny materiał ma shader, materiał bez shadera ten shader zostawia.
 - Dziecko prefabu zachowuje w poziomie nazwę i rodzica (po nazwie zapisują się jego zmiany). Zmieniona wartość prefabu zagnieżdżonego trafia przy Apply do prefabu, który go zawiera, nie do zagnieżdżonego. Unpack rozkłada wszystko, także prefaby w środku.
 - To, co daje prefab, jest pamiętane raz na prefab (1000 sztuk po dwie encje: 265 ms z tym i bez tego, 806 ms, gdy każda pamiętała swoje).
 - Prefaby są czytane z folderu, nie z ugotowanych assetów ani z archiwum.

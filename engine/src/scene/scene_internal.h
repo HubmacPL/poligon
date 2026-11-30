@@ -2,6 +2,7 @@
 
 // The Scene's state beside the flecs world (scene.cpp: systems; scene_text.cpp: levels and prefabs).
 
+#include <array>
 #include <map>
 #include <memory>
 #include <set>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "poligon/animation/animation.h"
+#include "poligon/assets/material_asset.h"
 #include "poligon/audio/audio.h"
 #include "poligon/render/renderer.h"
 #include "poligon/scene/scene.h"
@@ -57,6 +59,19 @@ struct Scene::Impl {
     PrefabSource prefab_source;
     MeshHandle cube_mesh;
     MeshHandle plane_mesh;
+    MeshHandle sphere_mesh;
+    MaterialSource material_source;
+    std::map<std::uint64_t, std::shared_ptr<const MaterialAsset>> materials;  // null: not there, or wrong
+    std::map<std::string, std::string> material_errors;
+    // What is drawn for a model (its id first; 0 for a shape) with a MaterialOverride's ids.
+    using MadeKey = std::array<std::uint64_t, 9>;
+    struct MadeMaterials {
+        std::vector<Material> materials;
+        bool sets_color = false;
+    };
+    std::map<MadeKey, MadeMaterials> made_materials;
+    static MadeKey GetMadeKey(std::uint64_t model, const MaterialOverride& over);
+    const MaterialAsset* GetMaterialAsset(Scene& scene, AssetRef material);
     std::map<std::string, EntityBlock> prefabs;
     std::map<std::string, EntityBlock> old_prefabs;  // before ForgetPrefabs
     std::map<std::string, std::shared_ptr<PrefabBase>> prefab_bases;  // what each prefab gives, once made
@@ -71,6 +86,7 @@ struct Scene::Impl {
     std::vector<flecs::observer> observers;
     flecs::query<const SceneEntity> scene_entities;
     flecs::query<const ModelRenderer> models_query;
+    flecs::query<const MaterialOverride> overrides_query;
     flecs::query<const ModelRenderer, const WorldTransform> draw_query;
     flecs::query<const ShapeRenderer, const WorldTransform> shapes_query;
     flecs::query<const Light, const WorldTransform> lights_query;

@@ -4,6 +4,8 @@ poligon_add_example(scene --headless --ticks 120 --level ${CMAKE_CURRENT_SOURCE_
 target_compile_definitions(example_scene PRIVATE POLIGON_EXAMPLE_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}/scene")
 # Prefabs: changed children, a variant, a change put into the prefab.
 poligon_add_example(prefabs)
+# Materials as files, over what entities draw.
+poligon_add_example(materials ${CMAKE_BINARY_DIR}/test_output/example_materials.png)
 # A level with land: cooked on the first run, with water, plants made by the engine and bodies on it.
 poligon_add_example(scene_land --headless --ticks 150 --resolution 640x360 --land ${CMAKE_BINARY_DIR}/test_output/example_scene_land
                     --dump-frame ${CMAKE_BINARY_DIR}/test_output/example_scene_land.png)

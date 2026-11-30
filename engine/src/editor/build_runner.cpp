@@ -96,6 +96,7 @@ std::vector<BuildMessage> ParseBuildOutput(const std::string& output, const std:
     std::istringstream stream(output);
     bool cmake_text = false;  // the lines under a "CMake Error at"
     for (std::string line; std::getline(stream, line);) {
+        line.erase(std::remove(line.begin(), line.end(), ''), line.end());
         if (line.size() > 4000) {
             continue;  // a command line, not a message
         }

@@ -42,6 +42,8 @@ std::vector<EditorApp::Item> EditorApp::ListItems() const {
         }
     } else if (browse_ == "Prefabs") {
         add(ItemKind::Prefab, prefabs_);
+    } else if (browse_ == "Materials") {
+        add(ItemKind::Material, materials_);
     } else if (browse_ == "Models") {
         add(ItemKind::Model, models_);
     } else if (browse_ == "Sounds") {
@@ -86,6 +88,10 @@ void EditorApp::ItemTile(const Item& item, float size) {
         picture = thumbnails_.Get("prefab", item.name);
         word = "prefab";
         break;
+    case ItemKind::Material:
+        picture = thumbnails_.Get("material", item.name);
+        word = "material";
+        break;
     case ItemKind::Model:
         picture = thumbnails_.Get("model", item.name);
         word = "model";
@@ -108,7 +114,7 @@ void EditorApp::ItemTile(const Item& item, float size) {
         break;
     }
     const ImVec2 corner = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("tile", ImVec2(size, size));  // command: level.open, entity.add_prefab, entity.add (by the double click and the drag below)
+    ImGui::InvisibleButton("tile", ImVec2(size, size));  // command: level.open, entity.add_prefab, entity.add, material.show (by the double click and the drag below)
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 end(corner.x + size, corner.y + size);
@@ -119,7 +125,8 @@ void EditorApp::ItemTile(const Item& item, float size) {
         const ImVec2 text = ImGui::CalcTextSize(word);
         draw->AddText(ImVec2(corner.x + (size - text.x) * 0.5f, corner.y + (size - text.y) * 0.5f), ImGui::GetColorU32(ImGuiCol_TextDisabled), word);
     }
-    const bool draggable = item.kind == ItemKind::Prefab || item.kind == ItemKind::Model || item.kind == ItemKind::Level || item.kind == ItemKind::Sound;
+    const bool draggable = item.kind == ItemKind::Prefab || item.kind == ItemKind::Model || item.kind == ItemKind::Level || item.kind == ItemKind::Sound ||
+                           item.kind == ItemKind::Material;
     if (draggable && ImGui::BeginDragDropSource()) {
         const std::string payload = static_cast<char>('a' + static_cast<int>(item.kind)) + item.name;
         ImGui::SetDragDropPayload("poligon_item", payload.data(), payload.size());
@@ -137,7 +144,7 @@ void EditorApp::ItemTile(const Item& item, float size) {
         ui_.MenuItem("prefab.open", {{"prefab", item.name}});
         ImGui::EndPopup();
     }
-    ShowTooltip(item.name + (draggable ? item.kind == ItemKind::Level ? "\ndouble click: open" : "\ndrag into the scene, or double click: in the middle of the view" : ""));
+    ShowTooltip(item.name + (draggable ? item.kind == ItemKind::Level ? "\ndouble click: open" : item.kind == ItemKind::Material ? "\ndrag onto an entity; double click: edit" : "\ndrag into the scene, or double click: in the middle of the view" : ""));
     std::string label = item.label;
     while (label.size() > 3 && ImGui::CalcTextSize(label.c_str()).x > size) {
         label = label.substr(0, label.size() - 3) + "..";
@@ -153,6 +160,8 @@ void EditorApp::DropItem(const Item& item, const glm::dvec3& place) {
     std::snprintf(position, sizeof(position), "%.17g %.17g %.17g", place.x, place.y, place.z);
     if (item.kind == ItemKind::Level) {
         ui_.Run("level.open", {{"path", item.name}});
+    } else if (item.kind == ItemKind::Material) {
+        ui_.Run("material.show", {{"name", item.name}});
     } else if (item.kind == ItemKind::Prefab) {
         ui_.Run("entity.add_prefab", {{"prefab", item.name}, {"position", position}});
     } else if (item.kind == ItemKind::Model && ImGui::GetIO().KeyShift) {
@@ -173,7 +182,7 @@ void EditorApp::DropItem(const Item& item, const glm::dvec3& place) {
 }
 
 void EditorApp::FilesWindow() {
-    const char* const folders[] = {"Levels", "Prefabs", "Models", "Sounds", "Project"};
+    const char* const folders[] = {"Levels", "Prefabs", "Materials", "Models", "Sounds", "Project"};
     if (ImGui::BeginTabBar("folders")) {
         for (const char* folder : folders) {
             if (std::strcmp(folder, "Project") == 0 && project_.folder.empty()) {
@@ -195,6 +204,10 @@ void EditorApp::FilesWindow() {
     ImGui::SameLine();
     ImGui::SetNextItemWidth(100.0f);
     ImGui::SliderFloat("##size", &tile_size_, 48.0f, 160.0f, "%.0f");
+    if (browse_ == "Materials" && !config_.material_folder.empty()) {
+        ImGui::SameLine();
+        ui_.SmallButton("material.new");
+    }
     if (browse_ == "Project") {
         ImGui::SameLine();
         ImGui::TextDisabled("%s/%s", project_.name.c_str(), browse_folder_.c_str());

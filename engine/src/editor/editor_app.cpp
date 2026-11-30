@@ -114,6 +114,7 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
       project_(project),
       program_(program),
       data_folder_(DataFolder(config, project, program)),
+      shader_builder_(project, program, (fs::path(data_folder_) / "shaders").string()),
       renderer_(renderer),
       assets_(assets),
       headless_(headless),
@@ -124,6 +125,7 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
       ui_(commands_, [this](const CommandCall& call) { RunPerson(call); }),
       land_(ui_, renderer, assets, config.land_folder, headless),
       thumbnails_(renderer, assets, config.prefab_folder.empty() ? PrefabSource() : MakePrefabFolderSource(config.prefab_folder),
+                  [this](const std::string& name, std::string& text) { return ReadMaterialText(name, text); },
                   config.register_components),
       outline_(renderer) {
     AddCommands();
@@ -132,7 +134,7 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
         const Command* command = commands_.Find(call.name);
         if (result.ok && (call.name.compare(0, 7, "prefab.") == 0 || call.name.compare(0, 10, "level.save") == 0) && command->kind != CommandKind::Query) {
             // Written here: nothing to read again.
-            const std::string now = LookAtPrefabs();
+            const std::string now = LookAtFiles(config_.prefab_folder, ".prefab");
             if (now != seen_prefabs_) {
                 thumbnails_.Clear();
                 ReadAssetNames();
@@ -168,8 +170,22 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
         io.IniFilename = layout_file_.c_str();
     }
     document_.SetPrefabFolder(config.prefab_folder);
-    seen_prefabs_ = new_prefabs_ = LookAtPrefabs();
+    seen_prefabs_ = new_prefabs_ = LookAtFiles(config_.prefab_folder, ".prefab");
     ReadAssetNames();
+    document_.SetMaterialSource([this](const std::string& name, std::string& text) { return ReadMaterialText(name, text); });
+    seen_materials_ = new_materials_ = LookAtFiles(config.material_folder, ".material");
+    seen_shaders_ = new_shaders_ = project.path.empty() ? std::string() : LookAtFiles(project.GetPath(project.shaders), ".hlsl");
+    // Like the assets: what changed while no editor was open.
+    std::vector<ShaderFile> outdated;
+    for (const ShaderFile& shader : shader_builder_.List()) {
+        if (shader_builder_.IsOutdated(shader)) {
+            outdated.push_back(shader);
+        }
+    }
+    std::string shader_error;
+    if (!outdated.empty() && !BuildShaders(outdated, true, shader_error)) {
+        Say(shader_error, true);
+    }
 }
 
 EditorApp::~EditorApp() {
@@ -265,6 +281,8 @@ Camera EditorApp::GetViewCamera() const {
 
 void EditorApp::Tick() {
     WatchPrefabs();
+    WatchMaterials();
+    FinishShaders();
     if (builder_.TakeFinished()) {
         FinishBuild();
     }
@@ -361,6 +379,7 @@ void EditorApp::LoadObjectModels() {
 
 void EditorApp::DrawScene(const Camera& camera, RenderTargetHandle target, bool outline, const Marks* marks) {
     LoadObjectModels();
+    document_.GetScene().LoadMaterials();
     if (outline) {
         outline_.Prepare(target);
     }
@@ -477,11 +496,11 @@ void EditorApp::WatchAssetList() {
     }
 }
 
-std::string EditorApp::LookAtPrefabs() const {
+std::string EditorApp::LookAtFiles(const std::string& folder, const std::string& ending) const {
     std::string text;
     std::error_code ec;
-    for (const std::string& name : ListFiles(config_.prefab_folder, ".prefab")) {
-        const fs::path file = fs::path(config_.prefab_folder) / (name + ".prefab");
+    for (const std::string& name : ListFiles(folder, ending)) {
+        const fs::path file = fs::path(folder) / (name + ending);
         text += name + " " + std::to_string(fs::last_write_time(file, ec).time_since_epoch().count()) + " " + std::to_string(fs::file_size(file, ec)) + "\n";
     }
     return text;
@@ -495,7 +514,7 @@ void EditorApp::WatchPrefabs() {
         return;
     }
     prefab_time_ = now;
-    const std::string look = LookAtPrefabs();
+    const std::string look = LookAtFiles(config_.prefab_folder, ".prefab");
     if (look == seen_prefabs_) {
         return;
     }
@@ -539,6 +558,9 @@ void EditorApp::ReadAssetNames() {
     models_.clear();
     sounds_.clear();
     ground_textures_.clear();
+    textures_.clear();
+    shader_assets_.clear();
+    materials_ = ListFiles(config_.material_folder, ".material");
     prefabs_ = ListFiles(config_.prefab_folder, ".prefab");
     levels_.clear();
     if (!project_.path.empty()) {
@@ -559,7 +581,12 @@ void EditorApp::ReadAssetNames() {
             models_.push_back(entry.name);
         } else if (entry.kind == AssetKind::Sound) {
             sounds_.push_back(entry.name);
-        } else if (entry.kind == AssetKind::Texture && entry.name.size() > 6 && entry.name.compare(entry.name.size() - 6, 6, "_color") == 0) {
+        } else if (entry.kind == AssetKind::Shader) {
+            shader_assets_.push_back(entry.name);
+        } else if (entry.kind == AssetKind::Texture) {
+            textures_.push_back(entry.name);
+        }
+        if (entry.kind == AssetKind::Texture && entry.name.size() > 6 && entry.name.compare(entry.name.size() - 6, 6, "_color") == 0) {
             ground_textures_.push_back(entry.name.substr(0, entry.name.size() - 6));
         }
     }
@@ -855,7 +882,7 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     EditorConfig config = given_config;
     CommandLineOptions options;
     std::string error;
-    const std::vector<CommandLineOption> own = {{"level", true},  {"assets", true},   {"asset-list", true}, {"prefabs", true}, {"land", true},     {"game", true},
+    const std::vector<CommandLineOption> own = {{"level", true},  {"assets", true},   {"asset-list", true}, {"prefabs", true}, {"materials", true}, {"land", true},     {"game", true},
                                                 {"show-all", false}, {"project", true}, {"camera", true},     {"data", true},    {"commands", true}, {"serve", false}};
     if (ParseCommandLine(argc, argv, options, error, own) && options.positional.size() > 1) {
         error = "unexpected argument \"" + options.positional[1] + "\"";
@@ -867,7 +894,7 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     if (!error.empty()) {
         std::fprintf(stderr,
                      "editor: %s\n"
-                     "usage: editor [PROJECT.poligon] [--level PATH] [--assets PATH;PATH] [--asset-list PATH] [--prefabs FOLDER] [--land FOLDER]\n"
+                     "usage: editor [PROJECT.poligon] [--level PATH] [--assets PATH;PATH] [--asset-list PATH] [--prefabs FOLDER] [--materials FOLDER] [--land FOLDER]\n"
                      "              [--game PROGRAM] [--render-settings PATH] [--camera X,Y,Z,TURN,TILT] [--data FOLDER] [--commands FILE]\n"
                      "              [--headless --ticks N | --headless --serve] [--dump-frame PATH.png] [--backend d3d12|vulkan] [--resolution WxH]\n",
                      error.c_str());
@@ -894,6 +921,9 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     }
     if (options.extra.count("prefabs") != 0) {
         config.prefab_folder = absolute(options.extra["prefabs"]);
+    }
+    if (options.extra.count("materials") != 0) {
+        config.material_folder = absolute(options.extra["materials"]);
     }
     if (options.extra.count("land") != 0) {
         config.land_folder = absolute(options.extra["land"]);
@@ -937,6 +967,7 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
         };
         fill(config.asset_list, project.asset_list);
         fill(config.prefab_folder, project.prefabs);
+        fill(config.material_folder, project.materials);
         fill(config.land_folder, project.land);
         if (project.module.empty()) {
             fill(config.game_program, project.game);

@@ -44,8 +44,9 @@ Image Shrink(const Image& image) {
 
 } // namespace
 
-Thumbnails::Thumbnails(Renderer& renderer, AssetLibrary* assets, PrefabSource prefabs, std::function<void(Scene&)> register_components)
-    : renderer_(renderer), assets_(assets), prefabs_(std::move(prefabs)), register_components_(std::move(register_components)) {}
+Thumbnails::Thumbnails(Renderer& renderer, AssetLibrary* assets, PrefabSource prefabs, MaterialSource materials,
+                       std::function<void(Scene&)> register_components)
+    : renderer_(renderer), assets_(assets), prefabs_(std::move(prefabs)), materials_(std::move(materials)), register_components_(std::move(register_components)) {}
 
 TextureHandle Thumbnails::Get(const std::string& kind, const std::string& name) {
     const std::string key = kind + " " + name;
@@ -70,7 +71,18 @@ void Thumbnails::Update() {
     if (!Make(kind, name, texture)) {
         texture = TextureHandle{};
     }
-    made_[kind + " " + name] = texture;
+    TextureHandle& kept = made_[kind + " " + name];
+    if (kept.id != 0) {
+        renderer_.DestroyTexture(kept);  // the one it takes the place of
+    }
+    kept = texture;
+}
+
+void Thumbnails::Renew(const std::string& kind, const std::string& name) {
+    const std::pair<std::string, std::string> asked(kind, name);
+    if (made_.count(kind + " " + name) != 0 && std::find(asked_.begin(), asked_.end(), asked) == asked_.end()) {
+        asked_.push_back(asked);
+    }
 }
 
 void Thumbnails::Clear() {
@@ -92,14 +104,14 @@ bool Thumbnails::Make(const std::string& kind, const std::string& name, TextureH
             return false;
         }
         picture = Shrink(image);
-    } else if (!DrawEntity(kind, name, picture)) {
+    } else if (!Draw(kind, name, kind == "material_large" ? 256 : kSize, picture)) {
         return false;
     }
     texture = renderer_.CreateTexture(picture, TextureOptions{});
     return true;
 }
 
-bool Thumbnails::DrawEntity(const std::string& kind, const std::string& name, Image& picture) {
+bool Thumbnails::Draw(const std::string& kind, const std::string& name, int size, Image& picture) {
     flecs::world world;
     RegisterEngineTypes(world);
     SceneServices services;
@@ -107,6 +119,7 @@ bool Thumbnails::DrawEntity(const std::string& kind, const std::string& name, Im
     services.assets = assets_;
     Scene scene(world, services);
     scene.SetPrefabSource(prefabs_);
+    scene.SetMaterialSource(materials_);
     if (register_components_) {
         register_components_(scene);
     }
@@ -115,6 +128,8 @@ bool Thumbnails::DrawEntity(const std::string& kind, const std::string& name, Im
         if (!scene.Spawn(name, Transform(), error)) {
             return false;
         }
+    } else if (kind == "material" || kind == "material_large") {
+        scene.CreateEntity().set<ShapeRenderer>({BasicShape::Sphere, Color{1.0f, 1.0f, 1.0f, 1.0f}, true}).set<MaterialOverride>({scene.GetAssetRef(name), {}, {}, {}, {}, {}, {}, {}});
     } else {
         scene.CreateEntity().set<ModelRenderer>({scene.GetAssetRef(name)});
     }
@@ -153,8 +168,10 @@ bool Thumbnails::DrawEntity(const std::string& kind, const std::string& name, Im
     camera.near_plane = std::max(0.001f, (distance - radius) * 0.5f);
     camera.far_plane = distance + 2.0f * radius;
     if (target_.id == 0) {
-        target_ = renderer_.CreateRenderTarget(kSize, kSize);
+        target_ = renderer_.CreateRenderTarget(size, size);
     }
+    renderer_.ResizeRenderTarget(target_, size, size);
+    scene.LoadMaterials();
     DirectionalLight light;
     light.direction = {-0.4f, -0.8f, -0.6f};
     Environment environment;

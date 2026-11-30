@@ -37,6 +37,8 @@ struct ApplicationConfig {
     std::string level;
     // The folder of the prefab files (NAME.prefab), likewise; empty = no prefabs.
     std::string prefab_folder;
+    // The folder of the material files (NAME.material), likewise; empty = no materials.
+    std::string material_folder;
     // Where the land of a level that names one ("world NAME") is cooked when it is missing or out of
     // date, likewise relative; --land PATH replaces it. Empty: the cooked land is read from the
     // asset paths as it is (a released game).

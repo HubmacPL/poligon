@@ -3,6 +3,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -22,11 +23,14 @@
 #include "poligon/debug/free_camera.h"
 #include "poligon/editor/connection.h"
 #include "poligon/editor/editor.h"
+#include "poligon/render/shader_package.h"
 #include "poligon/render/render_settings.h"
 #include "poligon/render/renderer.h"
 #include "poligon/scene/game_module.h"
 #include "poligon/scene/project.h"
+#include "poligon/assets/material_asset.h"
 #include "scene_marks.h"
+#include "shader_builder.h"
 #include "thumbnails.h"
 
 namespace poligon {
@@ -70,7 +74,7 @@ public:
     void Finish();
 
 private:
-    enum class ItemKind { Level, Prefab, Model, Sound, Image, Folder, File };
+    enum class ItemKind { Level, Prefab, Model, Sound, Image, Folder, File, Material };
     // One thing in the file browser, and what is dragged from it.
     struct Item {
         ItemKind kind = ItemKind::File;
@@ -95,8 +99,8 @@ private:
     void WatchLevelFile();
     void WatchAssetList();
     void WatchPrefabs();
-    // What the prefabs' files are like: their names, times and sizes as one text.
-    std::string LookAtPrefabs() const;
+    // What the files with an ending in a folder are like: their names, times and sizes as one text.
+    std::string LookAtFiles(const std::string& folder, const std::string& ending) const;
     void ReadAssetNames();
     std::filesystem::file_time_type AssetListTime() const;
     std::string LevelPath(const std::string& typed) const;
@@ -136,6 +140,27 @@ private:
     void AddBuildCommands();
     void ProblemsWindow();
 
+    // --- editor_materials.cpp ---
+    std::string MaterialPath(const std::string& name) const;
+    bool ReadMaterialText(const std::string& name, std::string& text) const;
+    bool ReadMaterial(const std::string& name, MaterialAsset& material, CommandResult& result);
+    bool WriteMaterialFile(const std::string& name, const std::string& text, bool remember, std::string& error);
+    // One material changed, or with "" any: what is drawn with it is made again.
+    void MaterialsChanged(const std::string& name);
+    void WatchMaterials();
+    bool BuildShaders(const std::vector<ShaderFile>& shaders, bool wait, std::string& error);
+    void FinishShaders();
+    const ShaderPackage* GetShaderPackage(const std::string& name);
+    // What a material can set: with a shader its own parameters and textures.
+    std::vector<MaterialMember> ListMembers(const MaterialAsset& material);
+    std::vector<std::string> ListShaderNames() const;
+    void FillShaderResult(CommandResult& result) const;
+    static std::string KeepComments(const std::string& old_text, const std::string& new_text);
+    void AddMaterialCommands();
+    void ShowMaterial(const std::string& name);
+    void MaterialWindow();
+    void MaterialWidget(const std::string& material_name, MaterialAsset& material, const MaterialMember& member);
+
     // --- editor_windows.cpp ---
     void Windows(const Camera& camera);
     void MenuBar();
@@ -166,6 +191,7 @@ private:
     std::string program_;
     std::string data_folder_;
     std::string layout_file_;
+    ShaderBuilder shader_builder_;
     Renderer& renderer_;
     AssetLibrary* assets_;
     bool headless_;
@@ -216,11 +242,33 @@ private:
     std::vector<std::string> models_;
     std::vector<std::string> sounds_;
     std::vector<std::string> prefabs_;
+    std::vector<std::string> materials_;
+    std::vector<std::string> textures_;
+    std::vector<std::string> shader_assets_;  // of the asset list
     std::vector<std::string> ground_textures_;
     std::set<std::string> failed_;
     std::filesystem::file_time_type list_time_ = std::filesystem::file_time_type::min();
     int frames_ = 0;
     int level_frames_ = 0;
+    // Materials: the one shown, the one whose slider is dragged with its text, changes to take back.
+    struct MaterialStep {
+        std::string name;
+        std::string before;  // empty: there was no file
+        std::string after;
+    };
+    std::string shown_material_;
+    std::string live_material_;
+    std::string live_material_text_;
+    std::string live_value_;
+    std::vector<MaterialStep> material_undo_;
+    std::vector<MaterialStep> material_redo_;
+    std::string seen_materials_;
+    std::string new_materials_;
+    std::string seen_shaders_;
+    std::string new_shaders_;
+    std::chrono::steady_clock::time_point material_time_ = std::chrono::steady_clock::now();
+    std::vector<BuildMessage> shader_messages_;
+    std::map<std::string, std::unique_ptr<ShaderPackage>> shader_packages_;  // null: not built
     std::string seen_prefabs_;  // as they are shown
     std::string new_prefabs_;   // as they were at the last look
     std::chrono::steady_clock::time_point prefab_time_ = std::chrono::steady_clock::now();

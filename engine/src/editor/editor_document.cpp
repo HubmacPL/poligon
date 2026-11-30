@@ -76,6 +76,7 @@ WorldTransform ComposeTransform(const WorldTransform& parent, const Transform& l
 struct EditorDocument::Impl {
     SceneServices services;
     PrefabSource prefabs;
+    MaterialSource materials;
     std::function<void(Scene&)> register_components;
     std::vector<std::string> level_words;
     std::unique_ptr<flecs::world> world;
@@ -316,6 +317,7 @@ struct EditorDocument::Impl {
         RegisterEngineTypes(*world);
         scene = std::make_unique<Scene>(*world, services);
         scene->SetPrefabSource(prefabs);
+        scene->SetMaterialSource(materials);
         if (register_components) {
             register_components(*scene);
         }
@@ -967,6 +969,11 @@ bool EditorDocument::IsPrefab() const {
     return impl_->is_prefab;
 }
 
+void EditorDocument::SetMaterialSource(MaterialSource source) {
+    impl_->materials = std::move(source);
+    impl_->scene->SetMaterialSource(impl_->materials);
+}
+
 void EditorDocument::SetPrefabFolder(const std::string& folder) {
     impl_->prefab_folder = folder;
 }
@@ -1350,7 +1357,7 @@ bool EditorDocument::GetDrawnBounds(flecs::entity entity, glm::vec3& low, glm::v
         return true;
     }
     if (const ShapeRenderer* shape = entity.try_get<ShapeRenderer>()) {
-        high = shape->shape == BasicShape::Cube ? glm::vec3(0.5f) : glm::vec3(0.5f, 0.01f, 0.5f);
+        high = shape->shape != BasicShape::Plane ? glm::vec3(0.5f) : glm::vec3(0.5f, 0.01f, 0.5f);
         low = -high;
         return true;
     }

@@ -60,6 +60,8 @@ name hunt
 start_level levels/start.level
 levels levels
 prefabs prefabs
+materials materials
+shaders shaders
 asset_list assets/assets.txt
 asset_sources assets              # may be a folder elsewhere
 cooked cooked

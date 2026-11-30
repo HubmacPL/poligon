@@ -12,6 +12,8 @@ namespace poligon {
 //     start_level levels/start.level
 //     levels levels
 //     prefabs prefabs
+//     materials materials
+//     shaders shaders                   # the game's material shaders, built into `cooked` by the editor
 //     asset_list assets/assets.txt      # what asset_sources is cooked into `cooked`
 //     asset_sources assets
 //     cooked cooked
@@ -28,6 +30,8 @@ struct Project {
     std::string start_level = "levels/start.level";
     std::string levels = "levels";
     std::string prefabs = "prefabs";
+    std::string materials = "materials";
+    std::string shaders = "shaders";
     std::string asset_list = "assets/assets.txt";
     std::string asset_sources = "assets";
     std::string cooked = "cooked";

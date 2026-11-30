@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "poligon/assets/assets.h"
+#include "poligon/assets/material_asset.h"
 #include "poligon/audio/audio.h"
 #include "poligon/core/crash_handler.h"
 #include "poligon/core/input.h"
@@ -258,6 +259,7 @@ public:
             context_.land->Update(camera.position, context_.settings.quality);
         }
         renderer.SetPostSettings(post);
+        context_.scene->LoadMaterials();
         renderer.BeginFrame(camera, context_.settings.sun, environment);
         if (context_.land) {
             context_.land->Draw(camera);
@@ -394,6 +396,7 @@ bool UseProject(ApplicationConfig& config, const std::string& program_folder, co
     };
     fill(config.level, project.start_level);
     fill(config.prefab_folder, project.prefabs);
+    fill(config.material_folder, project.materials);
     fill(config.land_folder, project.land);
     return true;
 }
@@ -545,6 +548,9 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     context.scene.emplace(*context.world, services);
     if (!config.prefab_folder.empty()) {
         context.scene->SetPrefabSource(MakePrefabFolderSource(Resolve(context.program_folder, config.prefab_folder)));
+    }
+    if (!config.material_folder.empty()) {
+        context.scene->SetMaterialSource(MakeMaterialFolderSource(Resolve(context.program_folder, config.material_folder)));
     }
     application.OnCreateWorld();
 

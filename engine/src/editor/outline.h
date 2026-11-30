@@ -29,6 +29,7 @@ private:
     TextureHandle mask_texture_;
     MeshHandle cube_;
     MeshHandle plane_;
+    MeshHandle sphere_;
 };
 
 } // namespace poligon

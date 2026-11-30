@@ -95,6 +95,10 @@ public:
     // pipelines by Renderer::CreateMaterialShader once; later calls give the same handle.
     // Models whose materials name a shader load it themselves. Main thread only.
     MaterialShaderHandle LoadMaterialShader(Renderer& renderer, const std::string& name, std::string& error);
+    // Reads a loaded shader's file again, when it was built anew: everything with its handle is drawn by the
+    // new one, and the materials of loaded models keep the values that still fit, by name. True (and nothing
+    // done) when it is not loaded. Outside BeginFrame and EndFrame.
+    bool ReloadMaterialShader(Renderer& renderer, const std::string& name, std::string& error);
 
     // The raw bytes of a cooked file ("trees/pine.pmodel"). Safe from any thread.
     bool ReadFile(const std::string& file_name, std::vector<std::uint8_t>& bytes) const;

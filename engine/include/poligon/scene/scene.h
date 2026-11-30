@@ -86,6 +86,7 @@ struct ModelRenderer {
 enum class BasicShape {
     Cube,   // 1 x 1 x 1 m around the entity (a Box collider's default size)
     Plane,  // 1 x 1 m, flat, facing up
+    Sphere,  // 1 m across
 };
 
 // A plain shape in one color where the entity is, scaled by its Transform: for trying things out
@@ -94,6 +95,20 @@ struct ShapeRenderer {
     BasicShape shape = BasicShape::Cube;
     Color color{0.8f, 0.8f, 0.8f, 1.0f};
     bool visible = true;
+};
+
+// Materials (poligon/assets/material_asset.h) over what the entity draws: each over a part of its model (a
+// material of the model by name, spaces as _, or #N; none: all of it), in this order. Over a
+// ShapeRenderer they are all over the whole shape, whose color stays when no material sets one.
+struct MaterialOverride {
+    AssetRef material;
+    AssetRef part;
+    AssetRef material_2;
+    AssetRef part_2;
+    AssetRef material_3;
+    AssetRef part_3;
+    AssetRef material_4;
+    AssetRef part_4;
 };
 
 // Plays the clips of the entity's model (ModelRenderer): the state of an AnimationPlayer
@@ -255,6 +270,9 @@ struct SceneServices {
 // Where prefabs come from: their text, by name ("animals/deer"). Return false when there is none.
 using PrefabSource = std::function<bool(const std::string& name, std::string& text)>;
 
+// Where materials come from (poligon/assets/material_asset.h).
+using MaterialSource = std::function<bool(const std::string& name, std::string& text)>;
+
 // The prefab source that reads FOLDER/NAME.prefab.
 PrefabSource MakePrefabFolderSource(const std::string& folder);
 
@@ -410,6 +428,18 @@ public:
     // What it says of a child the prefab does not have (any more) is passed over with a message.
 
     void SetPrefabSource(PrefabSource source);
+    // Where MaterialOverride's materials come from (MakeMaterialFolderSource reads a folder).
+    void SetMaterialSource(MaterialSource source);
+    // Loads the materials entities use and that are not loaded yet, with their shaders and textures. Draw
+    // shows what is loaded: call it before BeginFrame when MaterialOverride was set since the level was read
+    // (Application does). What is wrong with a material is said once on the error stream (GetMaterialErrors).
+    void LoadMaterials();
+    // Reads materials anew at the next LoadMaterials: after their files or shaders were changed.
+    void ForgetMaterials();
+    // The errors of the materials in use, by the material's name.
+    const std::map<std::string, std::string>& GetMaterialErrors() const;
+    // The parts a MaterialOverride of the entity can name: its model's materials. Empty without a model.
+    std::vector<std::string> GetMaterialParts(flecs::entity entity);
     // Reads prefabs anew when they are next needed: after their files were changed.
     void ForgetPrefabs();
     // Goes on with those known before ForgetPrefabs: one of the changed files does not read.

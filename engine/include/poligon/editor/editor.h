@@ -153,6 +153,8 @@ public:
     // Whether the open file is a prefab's: one entity with what is under it. What is made at the top then
     // goes under that entity; there are no land and no things put by hand.
     bool IsPrefab() const;
+    // Where the scene's materials come from; kept when the scene is made again (ExchangeComponents).
+    void SetMaterialSource(MaterialSource source);
     // Where prefabs' files are, and the name of one of them ("props/crate"; empty for another file).
     void SetPrefabFolder(const std::string& folder);
     const std::string& GetPrefabFolder() const;
@@ -250,6 +252,8 @@ struct EditorConfig {
     std::vector<std::string> asset_paths;
     std::string asset_list;
     std::string prefab_folder;
+    // The folder of the material files (NAME.material; poligon/assets/material_asset.h).
+    std::string material_folder;
     // Where the level's land is cooked (poligon/world/level_land.h). Empty: the cooked land is only
     // read, from the asset paths, and cannot be built again.
     std::string land_folder;

@@ -174,6 +174,38 @@ try {
     $null = Send 'entity.delete', 'entity=totem'
     $null = Send 'level.save'
 
+    # Materials and shaders: made, set, undone, given to an entity; a shader that does not compile names its line.
+    $made = Send 'material.new', 'name=props/gold'
+    Expect ($made.ok -and (Send 'material.set', 'name=props/gold', 'member=roughness', 'value=0.3').ok -and (Get-Content "$Folder\materials\props\gold.material") -contains 'roughness 0.3') 'a material is made and set'
+    Expect ((Send 'material.set', 'name=props/gold', 'member=roughness', 'value=3').error.reason -match 'out of the range') 'a value out of its range is refused'
+    Expect ((Send 'material.set', 'name=props/gold', 'member=rougness', 'value=1').error.allowed -contains 'roughness') 'an unknown one: those there are'
+    Expect ((Send 'material.set', 'name=props/gold', 'member=color', 'value=1 0.8 0.3 1').ok -and (Send 'material.undo').ok -and (Get-Content "$Folder\materials\props\gold.material") -notcontains 'color 1 0.8 0.3 1' -and (Send 'material.redo').ok) 'a change is taken back and made again'
+    Expect ((Send 'material.picture', 'name=props/gold', "path=$Folder\gold.png", 'size=64').ok -and (Test-Path "$Folder\gold.png")) 'a picture of it'
+    Expect ((Send 'entity.set_material', 'entity=crate_1', 'material=props/gold').ok -and (Send 'material.list').data[0].used -eq 1) 'it is given to an entity'
+    Expect ((Send 'entity.set_material', 'entity=crate_1', 'material=nothing').error.allowed -contains 'props/gold') 'one that is not there: those there are'
+    $shader = Send 'shader.new', 'name=paint', 'material=painted'
+    Expect ($shader.ok) "a shader is made and built: $($shader.error.reason)"
+    $described = Send 'material.describe', 'name=painted'
+    Expect (@($described.data.members | Where-Object { $_.name -eq 'parameter.tint' -and $_.type -eq 'float3' }).Count -eq 1) 'its parameters are known'
+    Expect ((Send 'material.set', 'name=painted', 'member=parameter.tint', 'value=1 0 0').ok -and -not (Send 'material.set', 'name=painted', 'member=parameter.tint', 'value=1').ok) 'a parameter is set, with as many numbers as it has'
+    $null = Send 'entity.set_material', 'entity=crate_1', 'material=painted'
+    $null = Send 'view.picture', "path=$Folder\before.png", 'width=160', 'height=90', 'camera=player/eyes'
+    $source = "$Folder\shaders\paint.material.hlsl"
+    $good = [IO.File]::ReadAllText($source)
+    [IO.File]::WriteAllText($source, $good.Replace('    surface.roughness = material.roughness;', '    surface.roughness = material.rough;'))
+    $wrong = [array]::FindIndex($good.Split("`n"), [Predicate[string]]{ $args[0] -match 'material.roughness' }) + 1
+    $broken = Send 'shader.build', 'name=paint'
+    Expect (-not $broken.ok -and $broken.error.file -match 'paint.material.hlsl' -and $broken.error.line -eq $wrong) "a shader that does not compile: its file and line ($($broken.error.file) $($broken.error.line) $wrong $($broken.error.reason))"
+    Expect ((Send 'view.picture', "path=$Folder\same.png", 'width=160', 'height=90', 'camera=player/eyes').ok -and (Send 'picture.compare', "a=$Folder\before.png", "b=$Folder\same.png").data.different_pixels -lt 20) 'the old one is drawn meanwhile'
+    [IO.File]::WriteAllText($source, $good.Replace('material.tint;', 'material.tint * float3(0.0, 0.0, 0.0) + float3(0.0, 1.0, 0.0);'))
+    $rebuilt = Send 'shader.build', 'name=paint'
+    Expect ($rebuilt.ok) 'and the changed one is built'
+    Expect ((Send 'view.picture', "path=$Folder\after.png", 'width=160', 'height=90', 'camera=player/eyes').ok -and (Send 'picture.compare', "a=$Folder\before.png", "b=$Folder\after.png").data.different_pixels -gt 100) 'and drawn'
+    [IO.File]::WriteAllText("$Folder\materials\painted.material", "poligon-material 1`nshader nothing`n")
+    Start-Sleep -Milliseconds 1500
+    Expect (@((Send 'level.check').data | Where-Object { $_.where -eq 'crate_1' -and $_.kind -eq 'missing_asset' }).Count -eq 1) 'the level check knows a material whose shader is missing'
+    $null = Send 'level.open', 'path=start', 'discard=1'
+
     # The editor killed with unsaved changes: the next one finds the copy.
     Expect ((Send 'level.save', 'overwrite=1').ok) 'saved'
     $null = Send 'entity.add', 'name=almost_lost'

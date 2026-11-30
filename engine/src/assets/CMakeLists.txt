@@ -6,6 +6,7 @@
 add_library(poligon_assets STATIC
   runtime/asset_format.cpp
   runtime/asset_library.cpp
+  runtime/material_asset.cpp
   runtime/render_model.cpp
 )
 target_link_libraries(poligon_assets PUBLIC poligon_render poligon_animation)

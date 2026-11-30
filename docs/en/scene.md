@@ -58,6 +58,23 @@ end
 - In code (`example_prefabs`): `GetPrefabChanges`, `IsChangedFromPrefab`, `GetPrefabValue`, `GetPrefabRoot`; `RevertToPrefab` and `MakeAppliedPrefab` take one change or all, `MakePrefabText` writes an entity as a prefab or as a variant, `TurnIntoPrefab` and `UnpackPrefab` do what they say, `ForgetPrefabs` makes changed files be read anew. Where the top entity stands and how it is turned is the level's and no change; its scale is one.
 - Entity names are optional; flecs keeps them unique among siblings, so a taken name gets `_2`, `_3`.
 
+## Materials (text)
+
+A material is `NAME.material`, a surface by name (`poligon/assets/material_asset.h`; `example_materials`):
+
+```
+poligon-material 1
+shader leaves
+color 0.8 0.7 0.5 1
+roughness 0.4
+texture base_color bark/oak
+parameter sway 0.03
+```
+
+- It holds only what it sets; the rest is the material it is put over. The values are those of `struct Material`; `texture` names a texture of the asset list (`-` for none), in the standard material `base_color`, `normal`, `orm`, `emissive` or `occlusion`, with a shader one of its own; `shader` is a cooked material shader ([shaders.md](shaders.md)) and `parameter` one of its parameters. `ParseMaterial` names the line of an error.
+- The component `MaterialOverride` puts up to four materials over what an entity draws, in order: over a part of its model (a material of the model by name, spaces as `_`, or `#N`), over all of it, or over a ShapeRenderer. A model's own textures stay where a material names none, also under a shader with textures of the same names.
+- `Scene::SetMaterialSource` (`MakeMaterialFolderSource(folder)`; `ApplicationConfig::material_folder`, a project's `materials`) says where they come from; `LoadMaterials` loads those in use, with shaders and textures (reading a level and `Application` call it); `ForgetMaterials` reads changed files again. What is wrong with one is said once and kept (`GetMaterialErrors`): the rest of it is applied.
+
 ## Application
 
 ```cpp
@@ -92,6 +109,7 @@ int main(int argc, char** argv) {
 ## Measured and checked
 
 - `scene_test`: a crate from a prefab falls 3 m onto a static ground box and rests at 0.48 m (Jolt's convex radius); a character walks 1 m/s for 2 s (5 m to 6.98 m) on the ground; a light under the character follows it to 1e-9 m; the level written back has the crate as its prefab plus one line, `Collider` alone, the light's changed range only; read back and written again the text is the same; two scenes from it are identical after 90 ticks; a double read back is the same to the bit; errors name the line (unknown component, enum value, block without end, missing prefab); destroying an entity removes its body.
+- `material_override_test` (both backends): materials read, written and refused with their line; over a sphere a color, a glow and one over another; a shader of the game's own with its default and a set parameter; the shader exchanged while in use (`AssetLibrary::ReloadMaterialShader`); a shader, a material and a parameter that are not there told.
 - `prefab_test`: a level that changes, takes away and adds children of a prefab, of one inside it and of unnamed ones is written back the same and gives the same world; variants; an entity saved as a prefab and as a variant with a prefab in it; changes taken back and applied one by one and all at once; unpacking; a prefab that does not read. `prefab_commands_test`: the same through the editor.
 - `scene_model_test` (both backends): the cooked arm's clip named in the level plays; the rifle stand-in on `grip` is at (9.753, 1.460, 0) half way, where the clip puts the joint (to 2e-3 m), keeping its own scale; clip, joint and model are written back by name; the looping sound 5 m in front of the camera is heard equally on both sides; drawn once.
 - `example_scene`: the level of `examples/scene/scene` with a tower of two crates, a third dropped at tick 30 (rests at 2.49 m), a sign turned by the game's own `Spinner` component, a lamp and a camera.
@@ -101,6 +119,7 @@ int main(int argc, char** argv) {
 
 - The `Animator` plays layer 0 only and ignores root motion; a game that needs layers or root motion keeps an `AnimationPlayer` of its own for that entity.
 - `RigidBody` is static or dynamic; no kinematic bodies (moved by the game, pushing others) yet.
+- A material goes over models and shapes of entities, not over plants, terrain, water or things put by hand. Over a model whose own material has a shader, one without a shader keeps that shader.
 - A prefab's child keeps its name and its parent in a level (its name is how its changes are saved). A changed value of a nested prefab goes, on Apply, into the prefab around it, not into the nested one. Unpack takes everything apart, also prefabs inside.
 - What a prefab gives is remembered per prefab, once (1000 of two entities: 265 ms with and without it, 806 ms when each remembered its own).
 - Prefabs are read from a folder, not from the cooked assets or the archive.

@@ -540,10 +540,11 @@ void Renderer::DrawImpostorInstances(ImpostorHandle impostor, const glm::dvec3& 
     }
 }
 
+bool Renderer::IsInFrame() const {
+    return impl_->in_frame;
+}
+
 MaterialShaderHandle Renderer::CreateMaterialShader(const ShaderPackage& package, std::string& error) {
-    if (impl_->in_frame) {
-        FatalError("Renderer::CreateMaterialShader: call it outside BeginFrame/EndFrame");
-    }
     if (package.kind != ShaderPackageKind::Material) {
         error = "shader package '" + package.name + "' is not a material shader";
         return MaterialShaderHandle{};
@@ -574,6 +575,39 @@ void Renderer::DestroyMaterialShader(MaterialShaderHandle shader) {
     // Frames still on their way may use its pipelines.
     SDL_WaitForGPUIdle(impl_->device);
     impl_->ReleaseMaterialShader(impl_->material_shaders[shader.id]);
+}
+
+bool Renderer::ReplaceMaterialShader(MaterialShaderHandle shader, const ShaderPackage& package, std::string& error) {
+    if (impl_->in_frame) {
+        FatalError("Renderer::ReplaceMaterialShader: call it outside BeginFrame/EndFrame");
+    }
+    if (shader.id == 0 || shader.id >= impl_->material_shaders.size() || !impl_->material_shaders[shader.id].alive) {
+        FatalError("Renderer::ReplaceMaterialShader: invalid, destroyed or the standard material's handle");
+    }
+    if (package.kind != ShaderPackageKind::Material || package.contract_major != kShaderContractMajor) {
+        error = "shader package '" + package.name + "' is not a material shader of this engine's contract";
+        return false;
+    }
+    MaterialShaderData& data = impl_->material_shaders[shader.id];
+    if (package.paths != data.package.paths || package.flags != data.package.flags) {
+        // What is drawn with it may not be what it is for now.
+        if ((data.package.paths & ~package.paths) != 0 || ((package.flags ^ data.package.flags) & (kShaderVertexExtra | kShaderBlend)) != 0) {
+            error = "shader '" + package.name + "': its draw paths or the way it is drawn changed; start again to use it";
+            return false;
+        }
+    }
+    SDL_WaitForGPUIdle(impl_->device);
+    const auto start = std::chrono::steady_clock::now();
+    impl_->ReleaseMaterialShader(data);
+    data = MaterialShaderData{};
+    impl_->CreateMaterialPipelines(package, data);
+    data.create_milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    for (ShaderPackage& kept : impl_->material_shader_packages) {
+        if (&kept == shader.package) {
+            kept = data.package;
+        }
+    }
+    return true;
 }
 
 Renderer::MaterialShaderInfo Renderer::GetMaterialShaderInfo(MaterialShaderHandle shader) const {

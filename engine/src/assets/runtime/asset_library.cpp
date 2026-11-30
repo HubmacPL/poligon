@@ -541,6 +541,61 @@ struct AssetLibrary::Impl {
     }
     std::map<std::string, MaterialShaderHandle> material_shaders;
 
+    bool ReloadMaterialShader(Renderer& renderer, const std::string& name, std::string& error) {
+        const auto found = material_shaders.find(name);
+        if (found == material_shaders.end()) {
+            return true;
+        }
+        std::vector<std::uint8_t> bytes;
+        ShaderPackage package;
+        if (!ReadFile(name + ".pshader", bytes)) {
+            error = "no cooked material shader \"" + name + "\"";
+            return false;
+        }
+        if (!ParseShaderPackage(bytes.data(), bytes.size(), package, error)) {
+            error = name + ": " + error;
+            return false;
+        }
+        const MaterialShaderHandle shader = found->second;
+        const ShaderPackage before = *shader.package;
+        if (!renderer.ReplaceMaterialShader(shader, package, error)) {
+            return false;
+        }
+        for (auto& [model_name, model] : models) {
+            for (Material& material : model->render.materials) {
+                if (material.shader.id == shader.id && material.shader_values != nullptr) {
+                    KeepShaderValues(before, material);
+                }
+            }
+        }
+        return true;
+    }
+
+    // Values set before the shader was exchanged, put where they are now.
+    static void KeepShaderValues(const ShaderPackage& before, Material& material) {
+        const MaterialShaderValues old = *material.shader_values;
+        const MaterialShaderHandle shader = material.shader;
+        material.SetShader(shader);
+        for (const ShaderParameter& parameter : before.parameters.parameters) {
+            const ShaderParameter* now = shader.package->FindParameter(parameter.name);
+            const int count = parameter.rows * parameter.columns;
+            const size_t word = parameter.offset / 4;
+            if (now == nullptr || now->type != parameter.type || parameter.array_count > 0 || now->array_count > 0 || parameter.rows > 1 || now->rows > 1 ||
+                count != now->columns || word >= 64 || ((old.parameters_set >> word) & 1u) == 0) {
+                continue;
+            }
+            std::uint32_t words[4] = {};
+            std::memcpy(words, old.parameters.data() + parameter.offset, static_cast<size_t>(count) * 4);
+            material.SetParameterWords(parameter.name.c_str(), words, count);
+        }
+        for (const ShaderTexture& texture : before.textures) {
+            const ShaderTexture* now = shader.package->FindTexture(texture.name);
+            if (now != nullptr && now->vertex == texture.vertex) {
+                material.SetTexture(texture.name.c_str(), texture.vertex ? old.vertex_textures[texture.slot] : old.textures[texture.slot]);
+            }
+        }
+    }
+
     // Main thread: sends a parsed model and the textures it uses that are not on the card yet,
     // in the order the model names them (so handles follow the order of uploads). nullptr
     // with `error` set when one of its textures failed.
@@ -784,6 +839,10 @@ bool AssetLibrary::ReadFile(const std::string& file_name, std::vector<std::uint8
 
 MaterialShaderHandle AssetLibrary::LoadMaterialShader(Renderer& renderer, const std::string& name, std::string& error) {
     return impl_->LoadMaterialShader(renderer, name, error);
+}
+
+bool AssetLibrary::ReloadMaterialShader(Renderer& renderer, const std::string& name, std::string& error) {
+    return impl_->ReloadMaterialShader(renderer, name, error);
 }
 
 bool AssetLibrary::Exists(const std::string& name) const {
