@@ -57,6 +57,8 @@ struct Level {
     // The cooked streamed world (poligon/world/land.h: CookLevelWorld, LandFromFiles); empty
     // = the land is generated and held whole.
     std::string world;
+    // The navigation mesh's file (poligon/world/navigation.h), relative to the level file; empty = none.
+    std::string nav_mesh;
     // The file of the land's strokes, relative to the level file; empty = none.
     std::string strokes;
     double world_patch_size = 512.0;

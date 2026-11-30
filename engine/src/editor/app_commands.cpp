@@ -61,6 +61,8 @@ void EditorApp::AddCommands() {
     AddPlayCommands();
     AddBrushCommands();
     AddLookCommands();
+    AddAssetCommands();
+    AddGameToolCommands();
 }
 
 void EditorApp::AddFileCommands() {
@@ -467,6 +469,8 @@ void EditorApp::AddViewCommands() {
     }
     picture.push_back(Argument("outline", "bool", "1: what is selected has a line around it", false, "0"));
     picture.push_back(Argument("selected_only", "bool", "1: labels and lines of the selected entities only", false, "0"));
+    picture.push_back(Argument("paths", "bool", "1: paths and triggers", false, "0"));
+    picture.push_back(Argument("navmesh", "bool", "1: where characters can walk", false, "0"));
     commands_.Add({"view.picture", "Save a picture", "Draws the scene as seen from the view, or from elsewhere, into a PNG file.", CommandKind::File, picture, "",
                    [this, set_view](CommandCall& call, R& result) {
                        FreeCamera view = camera_;
@@ -504,6 +508,8 @@ void EditorApp::AddViewCommands() {
                        marks.lights = call.GetBool("lights");
                        marks.cameras = call.GetBool("cameras");
                        marks.selected_only = call.GetBool("selected_only");
+                       marks.paths = call.GetBool("paths");
+                       marks.navmesh = call.GetBool("navmesh");
                        Marks drawn;
                        const std::string path = fs::path(call.Get("path")).has_extension() ? call.Get("path") : call.Get("path") + ".png";
                        std::string error;
@@ -609,8 +615,11 @@ void EditorApp::AddSceneCommands() {
                    }});
     commands_.Add({"view.show", "Show in the scene", "What is drawn over the scene: colliders, lights, cameras, names. What is left out stays.", CommandKind::View,
                    {Argument("colliders", "bool", "shapes of bodies and characters"), Argument("lights", "bool", "how far lights reach"), Argument("cameras", "bool", "what cameras see"),
-                    Argument("labels", "bool", "names"), Argument("selected_only", "bool", "of the selected entities only")},
+                    Argument("labels", "bool", "names"), Argument("paths", "bool", "paths and triggers"), Argument("navmesh", "bool", "where characters can walk"),
+                    Argument("selected_only", "bool", "of the selected entities only")},
                    "", [this](CommandCall& call, R&) {
+                       marks_.paths = call.GetBool("paths", marks_.paths);
+                       marks_.navmesh = call.GetBool("navmesh", marks_.navmesh);
                        marks_.colliders = call.GetBool("colliders", marks_.colliders);
                        marks_.lights = call.GetBool("lights", marks_.lights);
                        marks_.cameras = call.GetBool("cameras", marks_.cameras);
@@ -726,7 +735,7 @@ void EditorApp::AddSceneCommands() {
 
 void EditorApp::AddProgramCommands() {
     CommandParameter window = Argument("name", "text", "the window", true);
-    window.choices = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Files", "Console", "History", "Problems"};
+    window.choices = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Files", "Console", "History", "Problems"};
     commands_.Add({"window.show", "Show window", "Shows a window and puts it in front.", CommandKind::View, {window}, "", [this](CommandCall& call, R&) {
                        closed_windows_.erase(call.Get("name"));
                        focus_window_ = call.Get("name");

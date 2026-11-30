@@ -14,6 +14,8 @@
 #include "poligon/audio/audio.h"
 #include "poligon/render/renderer.h"
 #include "poligon/scene/scene.h"
+#include "poligon/world/navigation.h"
+#include "poligon/world/particles.h"
 
 namespace poligon {
 
@@ -87,6 +89,27 @@ struct Scene::Impl {
     flecs::query<const SceneEntity> scene_entities;
     flecs::query<const ModelRenderer> models_query;
     flecs::query<const MaterialOverride> overrides_query;
+    flecs::query<PathFollower, Transform> followers_query;
+    flecs::query<NavAgent, Transform> agents_query;
+    flecs::query<Trigger, const WorldTransform> triggers_query;
+    flecs::query<const CharacterController, const WorldTransform> trigger_characters_query;
+    flecs::query<const RigidBody, const WorldTransform> trigger_bodies_query;
+    flecs::query<const ParticleSource, const WorldTransform> particles_query;
+    std::shared_ptr<const NavMesh> nav_mesh;
+    std::function<void(flecs::entity, flecs::entity, bool)> trigger_handler;
+    std::map<flecs::entity_t, std::set<flecs::entity_t>> inside_triggers;
+    std::map<flecs::entity_t, std::unique_ptr<ParticleEmitter>> emitters;
+    std::map<std::uint64_t, TextureHandle> particle_textures;
+    TextureHandle particle_dot;
+    // scene_parts.cpp
+    void RegisterParts();
+    void DescribeParts();
+    void CreatePartSystems(Scene& scene);
+    void CreateLastPartSystems(Scene& scene);
+    void FollowPaths(Scene& scene, float delta);
+    void MoveAgents(float delta);
+    void UpdateTriggers();
+    void DrawParticles(Scene& scene, Renderer& renderer);
     flecs::query<const ModelRenderer, const WorldTransform> draw_query;
     flecs::query<const ShapeRenderer, const WorldTransform> shapes_query;
     flecs::query<const Light, const WorldTransform> lights_query;

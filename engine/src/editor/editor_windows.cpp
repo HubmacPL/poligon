@@ -17,7 +17,7 @@ namespace poligon {
 
 namespace {
 
-const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Files", "Console", "History", "Problems"};
+const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Files", "Console", "History", "Problems"};
 
 std::string FormatNumbers(const float* values, int count) {
     std::string text;
@@ -97,6 +97,22 @@ void EditorApp::Windows(const Camera& camera) {
     ImGui::End();
     if (BeginWindow("History")) {
         HistoryWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("Assets")) {
+        AssetsWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("Animation")) {
+        AnimationWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("Keys")) {
+        KeysWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("Profiler")) {
+        ProfilerWindow();
     }
     ImGui::End();
     if (BeginWindow("Look")) {
@@ -186,13 +202,17 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("Material", right);
         ImGui::DockBuilderDockWindow("Game", right);
         ImGui::DockBuilderDockWindow("Look", right);
+        for (const char* name : {"Assets", "Animation", "Keys"}) {
+            ImGui::DockBuilderDockWindow(name, right);
+        }
+        ImGui::DockBuilderDockWindow("Profiler", bottom);
         ImGui::DockBuilderDockWindow("Land", right);
         ImGui::DockBuilderDockWindow("Files", bottom);
         ImGui::DockBuilderDockWindow("Console", bottom);
         ImGui::DockBuilderDockWindow("History", bottom);
         ImGui::DockBuilderDockWindow("Problems", bottom);
         ImGui::DockBuilderFinish(root);
-        closed_windows_.clear();
+        closed_windows_ = {"Assets", "Animation", "Keys", "Profiler"};  // shown from the Windows menu
         focus_files_ = 3;  // once the windows are docked
     }
     layout_made_ = true;
@@ -233,6 +253,7 @@ void EditorApp::MenuBar() {
         ui_.MenuItem("entity.drop");
         ui_.MenuItem("entity.snap");
         ui_.MenuItem("level.check");
+        ui_.MenuItem("nav.build");
         ui_.MenuItem("entity.add");
         ImGui::EndMenu();
     }
@@ -249,6 +270,8 @@ void EditorApp::MenuBar() {
         ui_.MenuItem("view.show", {{"lights", marks_.lights ? "0" : "1"}}, "Lights", marks_.lights);
         ui_.MenuItem("view.show", {{"cameras", marks_.cameras ? "0" : "1"}}, "Cameras", marks_.cameras);
         ui_.MenuItem("view.show", {{"labels", marks_.labels ? "0" : "1"}}, "Names", marks_.labels);
+        ui_.MenuItem("view.show", {{"paths", marks_.paths ? "0" : "1"}}, "Paths and triggers", marks_.paths);
+        ui_.MenuItem("view.show", {{"navmesh", marks_.navmesh ? "0" : "1"}}, "Navigation mesh", marks_.navmesh);
         ui_.MenuItem("view.show", {{"selected_only", marks_.selected_only ? "0" : "1"}}, "Of the selected only", marks_.selected_only);
         ImGui::Separator();
         ui_.MenuItem("view.focus");

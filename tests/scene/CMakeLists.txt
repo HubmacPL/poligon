@@ -4,6 +4,8 @@ poligon_add_test(scene_test)
 poligon_add_test(prefab_test)
 # The scene with cooked assets: a clip and a joint named in the level, a sound, drawn once.
 poligon_add_render_test(scene_model_test ${CMAKE_BINARY_DIR}/test_output)
+# Triggers, paths, agents on a navigation mesh, bindings as text.
+poligon_add_test(scene_parts_test)
 # Materials as files over what entities draw, a shader of one's own exchanged while it is in use.
 poligon_add_render_test(material_override_test ${CMAKE_BINARY_DIR}/bin/shaders ${CMAKE_BINARY_DIR}/test_output)
 poligon_add_material_shader(material_override_test NAME override_a SOURCE shaders/override_a.material.hlsl)

@@ -240,6 +240,33 @@ try {
     Expect ((Send 'picture.compare', "a=$Folder\large.png", "b=$Folder\painted.png").data.different_pixels -gt 100) 'so is a texture'
     $null = Send 'level.open', 'path=start', 'discard=1'
 
+    # A file imported, its settings, what it holds, a pose; the sound of none; paths, triggers and the way on a
+    # navigation mesh; the profiler; keys without a module.
+    Copy-Item "$Folder\assets\box.obj" "$Folder\outside.obj"
+    $imported = Send 'asset.import', "path=$Folder\outside.obj", 'name=props/outside'
+    Expect ($imported.ok -and (Test-Path "$Folder\assets\props\outside\outside.obj") -and (Send 'files.list').data.models -contains 'props/outside') "a file is imported and cooked: $($imported.error.reason)"
+    Expect ((Send 'asset.set', 'name=props/outside', 'setting=max_size', 'value=256').ok -and (Send 'asset.get', 'name=props/outside').data.lines -contains 'max_size 256') 'a setting is written into the list'
+    $wrong = Send 'asset.set', 'name=props/outside', 'setting=max_size', 'value=big'
+    Expect (-not $wrong.ok -and (Send 'asset.get', 'name=props/outside').data.lines -contains 'max_size 256') 'a wrong one changes nothing'
+    $info = Send 'model.info', 'model=props/outside'
+    Expect ($info.data.triangles -eq 12 -and [math]::Abs($info.data.size[0] - 1.6) -lt 0.01) 'what a model holds'
+    Expect ((Send 'animation.picture', 'model=props/outside', "path=$Folder\pose.png", 'size=64').ok -and (Test-Path "$Folder\pose.png")) 'a picture of a pose'
+    Expect ((Send 'animation.picture', 'model=props/outside', "path=$Folder\pose.png", 'clip=run').error.reason -match 'no clip') 'a clip it has not'
+    Expect (-not (Send 'sound.play', 'sound=nothing').ok -and (Send 'asset.remove', 'name=props/outside').ok) 'a sound that is not there; an asset taken out'
+    $null = Send 'level.open', 'path=start', 'discard=1'
+    $built = Send 'nav.build'
+    Expect ($built.ok -and $built.data.polygons -ge 1 -and (Test-Path "$Folder\levels\start.navmesh")) "a navigation mesh is built: $($built.error.reason)"
+    $way = Send 'nav.path', 'from=-5 0 5', 'to=5 0 5'
+    Expect ($way.data.reachable -and [math]::Abs($way.data.length - 10) -lt 1.5) 'the way on it'
+    $null = Send 'entity.add', 'name=gate', 'position=2 1 2'
+    Expect ((Send 'component.add', 'entity=gate', 'component=Trigger').ok -and (Send 'component.add', 'entity=gate', 'component=ParticleSource').ok) 'a trigger and particles'
+    Expect ((Send 'component.add', 'entity=gate', 'component=PathFollower').ok -and @((Send 'level.check').data | Where-Object { $_.where -eq 'gate' -and $_.text -match 'PathFollower' }).Count -eq 1) 'a follower of no path is found'
+    Expect ((Send 'view.picture', "path=$Folder\marks.png", 'width=160', 'height=90', 'paths=1', 'navmesh=1').ok) 'they are shown in a picture'
+    $profile = Send 'profile.run', 'frames=5', 'width=160', 'height=90'
+    Expect ($profile.data.frames -eq 5 -and $profile.data.whole_ms -gt 0) 'what frames cost'
+    Expect (-not (Send 'keys.list').ok) 'no keys without the game''s code'
+    $null = Send 'level.open', 'path=start', 'discard=1'
+
     # The editor killed with unsaved changes: the next one finds the copy.
     Expect ((Send 'level.save', 'overwrite=1').ok) 'saved'
     $null = Send 'entity.add', 'name=almost_lost'

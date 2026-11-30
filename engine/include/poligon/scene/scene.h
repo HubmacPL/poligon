@@ -15,6 +15,7 @@ namespace poligon {
 
 class AssetLibrary;
 class AudioSystem;
+class NavMesh;
 class PhysicsWorld;
 class Renderer;
 struct Camera;
@@ -231,6 +232,76 @@ struct CameraComponent {
 // entities are saved into a level.
 struct SceneEntity {};
 
+// A way through the world: the entity's children are its points, in their order. Scene::GetPathPoints.
+struct Path {
+    bool closed = false;
+    bool smooth = false;
+};
+
+// Moves the entity along a Path, named by its entity's path in the level (Scene::FindEntityByPath).
+struct PathFollower {
+    AssetRef path;
+    float speed = 2.0f;
+    bool loop = true;
+    bool turn = true;
+    bool moving = true;
+    float distance = 0.0f;
+};
+
+// Walks to a place by the level's navigation mesh (poligon/world/navigation.h; "navmesh FILE" in the level):
+// with a CharacterController as it walks, otherwise by its Transform. For entities without a parent.
+struct NavAgent {
+    glm::dvec3 target{0.0};
+    float speed = 2.0f;
+    float stop_distance = 0.3f;
+    bool active = true;
+    bool turn = true;
+    bool arrived = false;    // set by the scene
+    bool reachable = false;  // set by the scene
+};
+
+enum class TriggerShape {
+    Box,     // half_size
+    Sphere,  // radius
+};
+
+// A space that notices characters and dynamic bodies by their middles: who is inside, who came in and went
+// out this tick (and Scene::SetTriggerHandler).
+struct Trigger {
+    TriggerShape shape = TriggerShape::Box;
+    glm::vec3 half_size{1.0f};
+    float radius = 1.0f;
+    bool characters = true;
+    bool bodies = true;
+    int inside = 0;   // set by the scene
+    int entered = 0;  // set by the scene
+    int left = 0;     // set by the scene
+};
+
+// Particles around the entity (poligon/world/particles.h). They are drawn only: not in the state hash.
+struct ParticleSource {
+    AssetRef texture;
+    float rate = 20.0f;
+    int max_particles = 500;
+    float lifetime = 2.0f;
+    float lifetime_variation = 0.3f;
+    glm::vec3 box_size{0.2f};
+    glm::vec3 velocity{0.0f, 1.0f, 0.0f};
+    glm::vec3 velocity_variation{0.3f};
+    glm::vec3 acceleration{0.0f};
+    float drag = 0.0f;
+    float start_size = 0.2f;
+    float end_size = 0.6f;
+    Color start_color{0.8f, 0.8f, 0.8f, 0.6f};
+    Color end_color{0.8f, 0.8f, 0.8f, 0.0f};
+    float rotation_speed = 0.5f;
+    float stretch = 0.0f;
+    bool additive = false;
+    bool lit = true;
+    bool emitting = true;
+    int seed = 0;
+};
+
 // Tag: the entity was made by its parent's prefab; saving the parent's level makes it again
 // from the prefab, so of it only what is changed is saved.
 struct FromPrefab {};
@@ -432,6 +503,17 @@ public:
     // What it says of a child the prefab does not have (any more) is passed over with a message.
 
     void SetPrefabSource(PrefabSource source);
+    // The points of a Path's entity in the world, curved ones with those between; fewer than two: no way.
+    std::vector<glm::dvec3> GetPathPoints(flecs::entity path) const;
+    // What NavAgents walk on; nullptr: they stand. The level's own is set when it is loaded (Application).
+    void SetNavMesh(std::shared_ptr<const NavMesh> mesh);
+    const NavMesh* GetNavMesh() const;
+    std::shared_ptr<const NavMesh> GetSharedNavMesh() const;
+    // Called after a tick's physics for everything that came into a Trigger or went out, in the order the
+    // entities were made.
+    void SetTriggerHandler(std::function<void(flecs::entity trigger, flecs::entity other, bool entered)> handler);
+    // Moves the particles on; a system does it every tick (the editor, which runs no systems, calls it).
+    void UpdateParticles(float delta);
     // Where MaterialOverride's materials come from (MakeMaterialFolderSource reads a folder).
     void SetMaterialSource(MaterialSource source);
     // Loads the materials entities use and that are not loaded yet, with their shaders and textures. Draw

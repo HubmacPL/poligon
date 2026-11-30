@@ -1,6 +1,8 @@
 // Colliders, lights, cameras and names over the scene.
 #include "scene_marks.h"
 
+#include "poligon/world/navigation.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -267,11 +269,26 @@ bool ProjectToPicture(const Camera& camera, int width, int height, const glm::dv
 
 Marks MakeMarks(EditorDocument& document, const Camera& camera, int width, int height, const MarkSettings& settings) {
     Marks marks;
-    if (!settings.colliders && !settings.lights && !settings.cameras && !settings.labels) {
+    if (!settings.colliders && !settings.lights && !settings.cameras && !settings.labels && !settings.paths && !settings.navmesh) {
         return marks;
     }
     const View view(camera, width, height);
     Lines lines{view, marks.lines, Color{}};
+    if (settings.navmesh && document.GetScene().GetNavMesh() != nullptr) {
+        lines.color = Color{0.2f, 0.75f, 1.0f, 1.0f};
+        const std::vector<glm::dvec3> triangles = document.GetScene().GetNavMesh()->GetTriangles();
+        int drawn = 0;
+        for (size_t i = 0; i + 2 < triangles.size() && drawn < 6000; i += 3) {
+            if (glm::length(triangles[i] - camera.position) > 80.0) {
+                continue;
+            }
+            ++drawn;
+            for (size_t k = 0; k < 3; ++k) {
+                const glm::dvec3 up(0.0, 0.05, 0.0);
+                lines.Add(triangles[i + k] + up, triangles[i + (k + 1) % 3] + up);
+            }
+        }
+    }
     for (const flecs::entity entity : document.GetScene().ListEntities(true)) {
         if (settings.selected_only && !document.IsSelected(entity)) {
             continue;
@@ -279,6 +296,32 @@ Marks MakeMarks(EditorDocument& document, const Camera& camera, int width, int h
         const WorldTransform place = document.GetWorldTransform(entity);
         if (settings.colliders) {
             AddCollider(lines, document, entity, place);
+        }
+        if (settings.paths && entity.has<Path>()) {
+            lines.color = Color{1.0f, 0.6f, 0.1f, 1.0f};
+            const std::vector<glm::dvec3> points = document.GetScene().GetPathPoints(entity);
+            for (size_t i = 0; i + 1 < points.size(); ++i) {
+                lines.Add(points[i], points[i + 1]);
+            }
+        }
+        if (settings.paths && entity.has<Trigger>()) {
+            const Trigger& trigger = entity.get<Trigger>();
+            lines.color = Color{1.0f, 0.3f, 0.9f, 1.0f};
+            const Frame frame{place.position, place.rotation};
+            const glm::vec3 scale = glm::abs(place.scale);
+            if (trigger.shape == TriggerShape::Sphere) {
+                AddSphere(lines, frame, trigger.radius * std::max({scale.x, scale.y, scale.z}));
+            } else {
+                const glm::vec3 half = trigger.half_size * scale;
+                for (int i = 0; i < 8; ++i) {
+                    for (int axis = 0; axis < 3; ++axis) {
+                        if ((i & (1 << axis)) == 0) {
+                            const auto corner = [&](int at) { return frame.At({(at & 1) ? half.x : -half.x, (at & 2) ? half.y : -half.y, (at & 4) ? half.z : -half.z}); };
+                            lines.Add(corner(i), corner(i | (1 << axis)));
+                        }
+                    }
+                }
+            }
         }
         if (settings.lights && entity.has<Light>()) {
             AddLight(lines, entity.get<Light>(), place);

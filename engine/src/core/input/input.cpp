@@ -177,6 +177,142 @@ void Input::BindMouseMotion(InputAction action, MouseAxis axis, float scale) {
     bindings_.push_back(Binding{index, kind, 0, scale});
 }
 
+namespace {
+
+const char* const kKeyNames[static_cast<int>(Key::Count)] = {
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+    "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9",
+    "Left", "Right", "Up", "Down",
+    "Space", "Enter", "Tab", "Backspace", "LeftShift", "LeftControl", "LeftAlt",
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+    "Escape",
+};
+const char* const kMouseButtonNames[] = {"Left", "Right", "Middle"};
+
+} // namespace
+
+const char* GetKeyName(Key key) {
+    return key < Key::Count ? kKeyNames[static_cast<int>(key)] : "";
+}
+
+Key FindKey(const std::string& name) {
+    for (int i = 0; i < static_cast<int>(Key::Count); ++i) {
+        if (name == kKeyNames[i]) {
+            return static_cast<Key>(i);
+        }
+    }
+    return Key::Count;
+}
+
+std::string Input::WriteBindings() const {
+    std::string text = "poligon-bindings 1\n";
+    for (size_t action = 0; action < action_names_.size(); ++action) {
+        text += "action " + action_names_[action] + "\n";
+        for (const Binding& binding : bindings_) {
+            if (binding.action != static_cast<int>(action)) {
+                continue;
+            }
+            switch (binding.kind) {
+            case BindingKind::Key:
+                text += std::string("key ") + kKeyNames[binding.code] + " ";
+                break;
+            case BindingKind::MouseButton:
+                text += std::string("mouse_button ") + kMouseButtonNames[binding.code] + " ";
+                break;
+            case BindingKind::MouseMotionX:
+                text += "mouse_x ";
+                break;
+            case BindingKind::MouseMotionY:
+                text += "mouse_y ";
+                break;
+            }
+            text += FormatFloat(binding.value) + "\n";
+        }
+    }
+    return text;
+}
+
+bool Input::ReadBindings(const std::string& text, std::string& error) {
+    std::vector<Binding> read;
+    std::vector<char> named(action_names_.size(), 0);
+    std::istringstream stream(text);
+    int number = 0;
+    bool started = false;
+    int action = -2;  // -1: one the game does not have
+    const auto fail = [&](const std::string& reason) {
+        error = "line " + std::to_string(number) + ": " + reason;
+        return false;
+    };
+    for (std::string line; std::getline(stream, line);) {
+        ++number;
+        const std::vector<std::string> words = SplitWords(line.substr(0, line.find('#')));
+        if (words.empty() || words[0] == "\r") {
+            continue;
+        }
+        if (!started) {
+            if (words.size() < 2 || words[0] != "poligon-bindings" || words[1] != "1") {
+                return fail("the file must start with \"poligon-bindings 1\"");
+            }
+            started = true;
+            continue;
+        }
+        if (words[0] == "action") {
+            if (words.size() != 2) {
+                return fail("action takes a name");
+            }
+            action = -1;
+            for (size_t i = 0; i < action_names_.size(); ++i) {
+                if (action_names_[i] == words[1]) {
+                    action = static_cast<int>(i);
+                    named[i] = 1;
+                }
+            }
+            continue;
+        }
+        if (action == -2) {
+            return fail("\"" + words[0] + "\" before an action");
+        }
+        const bool motion = words[0] == "mouse_x" || words[0] == "mouse_y";
+        Binding binding{action, BindingKind::Key, 0, 1.0f};
+        if (words.size() != (motion ? 2u : 3u) || !ParseNumber(words.back(), binding.value)) {
+            return fail(motion ? words[0] + " takes a number" : words[0] + " takes a name and a number");
+        }
+        if (words[0] == "key") {
+            const Key key = FindKey(words[1]);
+            if (key == Key::Count) {
+                return fail("no key \"" + words[1] + "\"");
+            }
+            binding.code = static_cast<int>(key);
+        } else if (words[0] == "mouse_button") {
+            binding.kind = BindingKind::MouseButton;
+            binding.code = words[1] == "Left" ? 0 : words[1] == "Right" ? 1 : words[1] == "Middle" ? 2 : -1;
+            if (binding.code < 0) {
+                return fail("no mouse button \"" + words[1] + "\" (Left, Right, Middle)");
+            }
+        } else if (motion) {
+            binding.kind = words[0] == "mouse_x" ? BindingKind::MouseMotionX : BindingKind::MouseMotionY;
+        } else {
+            return fail("unknown word \"" + words[0] + "\" (action, key, mouse_button, mouse_x, mouse_y)");
+        }
+        if (action >= 0) {
+            read.push_back(binding);
+        }
+    }
+    if (!started) {
+        error = "the file must start with \"poligon-bindings 1\"";
+        return false;
+    }
+    std::vector<Binding> kept;
+    for (const Binding& binding : bindings_) {
+        if (named[static_cast<size_t>(binding.action)] == 0) {
+            kept.push_back(binding);
+        }
+    }
+    kept.insert(kept.end(), read.begin(), read.end());
+    bindings_ = std::move(kept);
+    return true;
+}
+
 InputDeviceState ReadInputDevices() {
     InputDeviceState state;
     ReadRawDeviceState(state);

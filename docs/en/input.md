@@ -47,6 +47,23 @@ end 480
 - Numbers are written with 9 significant digits, so a `float` comes back exactly.
 - The file is written as the run goes and flushed after every change, so it survives a crash of the game.
 
+## Bindings as text
+
+`Input::WriteBindings` and `ReadBindings`: a file takes the place of the game's own bindings for the actions it names (`ApplicationConfig::bindings`, a project's `bindings.txt`, read after `OnSetUpInput`); the editor's Keys window and `keys.bind` write it.
+
+```
+poligon-bindings 1
+action forward
+key W 1
+key S -1
+action fire
+mouse_button Left 1
+action look_x
+mouse_x 0.002
+```
+
+An action the game does not have is passed over; a wrong key or number is an error naming the line. Recordings hold actions, so a rebound key replays as before. `HoldAction` (manual devices) holds an action without a key, for tools and tests; `ReadInputDevices` is the keyboard and mouse as they are, for a host that gives a game its input (the editor's Play).
+
 ## Limits
 
 - Keyboard and mouse, no gamepad.

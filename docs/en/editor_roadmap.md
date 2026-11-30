@@ -41,9 +41,8 @@ Read in the code on 2026-11-30, except the two marked as history.
 
 ## Stages (hours of our sessions)
 
-Stages 0 (the hot reload trial), 1 (the shell, [editor.md](editor.md)), 2 (scripts and Build, with the game as a DLL and its code exchanged in the editor, [project.md](project.md)), 3 (convenience, [editor.md](editor.md)), 4 (prefabs), 5 (materials and shaders), 6 (hot reload and Play in the window; these three in [scene.md](scene.md) and [editor.md](editor.md)) and 7 (land and look, [assets.md](assets.md) and [editor.md](editor.md)) are done.
+Stages 0 (the hot reload trial), 1 (the shell, [editor.md](editor.md)), 2 (scripts and Build, with the game as a DLL and its code exchanged in the editor, [project.md](project.md)), 3 (convenience, [editor.md](editor.md)), 4 (prefabs), 5 (materials and shaders), 6 (hot reload and Play in the window; these three in [scene.md](scene.md) and [editor.md](editor.md)), 7 (land and look, [assets.md](assets.md) and [editor.md](editor.md)) and 8 (missing windows and components, [scene.md](scene.md) and [editor.md](editor.md)) are done.
 
-8. Missing windows and components (15 to 25): import and model settings, animation preview, particles, triggers, sounds, paths, navigation mesh, keys, profiler. Recast/Detour is a new dependency, approved on 2026-11-30: check its license at the source and report it.
 9. Release from the editor (8 to 12): cooking and the game's package by one command, icon, version, a test of the package. Levels and prefabs stay plain text (author's decision of 2026-11-30).
 
 ## Hot reload: rules

@@ -31,6 +31,8 @@
 #include "poligon/scene/game_session.h"
 #include "poligon/scene/project.h"
 #include "poligon/assets/material_asset.h"
+#include "poligon/audio/audio.h"
+#include "poligon/world/navigation.h"
 #include "scene_marks.h"
 #include "shader_builder.h"
 #include "thumbnails.h"
@@ -41,6 +43,8 @@ namespace poligon {
 // the program), app_commands.cpp (the commands that need the program), editor_windows.cpp (menus, the
 // scene, the level, the inspector), editor_tools.cpp (files, console, history, the command list,
 // dialogs), editor_build.cpp (the game's code: built, loaded, exchanged; Play).
+class Input;
+
 class EditorApp {
 public:
     EditorApp(const EditorConfig& config, const Project& project, const std::string& program, Renderer& renderer, AssetLibrary* assets, bool headless);
@@ -170,6 +174,25 @@ private:
 
     // --- editor_brush.cpp ---
     void AddBrushCommands();
+
+    // --- editor_assets.cpp ---
+    bool WriteAssetList(const std::string& text, std::string& error);
+    void CookNow(CommandResult& result);
+    const LoadedModel* FindLoadedModel(const std::string& name, CommandResult& result);
+    bool DrawPose(const std::string& name, int clip, float time, float turn_degrees, RenderTargetHandle target);
+    void UpdateAnimation();
+    void AddAssetCommands();
+    void AssetsWindow();
+    void AnimationWindow();
+
+    // --- editor_game_tools.cpp ---
+    void LoadNavMeshOfLevel();
+    bool BuildLevelNavMesh(const NavMeshSettings& settings, const glm::dvec3* area_low, const glm::dvec3* area_high, NavMesh& mesh, std::string& error);
+    bool ReadGameInput(Input& input, CommandResult& result);
+    std::vector<std::pair<std::string, double>> TakeSystemTimes(int ticks);
+    void AddGameToolCommands();
+    void KeysWindow();
+    void ProfilerWindow();
 
     // --- editor_look.cpp ---
     bool SetLook(const std::string& name, const std::string& value, CommandResult& result);
@@ -313,6 +336,20 @@ private:
     std::vector<MaterialStep> material_redo_;
     std::string seen_materials_;
     std::string new_materials_;
+    std::string shown_asset_;
+    std::string animation_model_;
+    int animation_clip_ = -1;
+    float animation_time_ = 0.0f;
+    float animation_turn_ = 30.0f;
+    bool animation_playing_ = true;
+    bool animation_visible_ = false;
+    RenderTargetHandle animation_target_;
+    std::unique_ptr<AudioSystem> audio_;
+    VoiceHandle playing_sound_;
+    std::vector<float> profile_frames_;
+    std::vector<std::pair<std::string, double>> profile_systems_;
+    std::int64_t profile_tick_ = 0;
+    std::map<std::uint64_t, double> system_times_;
     std::vector<RenderSettings> look_undo_;
     std::vector<RenderSettings> look_redo_;
     RenderSettings look_before_;  // when a slider was taken hold of

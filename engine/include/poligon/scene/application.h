@@ -37,6 +37,9 @@ struct ApplicationConfig {
     std::string level;
     // The folder of the prefab files (NAME.prefab), likewise; empty = no prefabs.
     std::string prefab_folder;
+    // The file of the input's bindings (Input::ReadBindings), likewise; when it is there its bindings take
+    // the place of those OnSetUpInput made for the actions it names.
+    std::string bindings;
     // The folder of the material files (NAME.material), likewise; empty = no materials.
     std::string material_folder;
     // Where the land of a level that names one ("world NAME") is cooked when it is missing or out of

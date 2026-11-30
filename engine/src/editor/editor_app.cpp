@@ -190,6 +190,7 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
 
 EditorApp::~EditorApp() {
     StopSession();
+    audio_.reset();
     server_.Answer(false, "the editor ends");
     if (renderer_.IsDebugUiActive()) {
         ImGui::SaveIniSettingsToDisk(layout_file_.c_str());
@@ -245,6 +246,7 @@ void EditorApp::LevelChanged() {
     autosaved_text_.clear();
     LoadLookOfLevel();
     land_.LevelChanged();
+    LoadNavMeshOfLevel();
     GoToStart();
     FindRecovered();
 }
@@ -352,6 +354,12 @@ void EditorApp::Frame() {
         return;
     }
     thumbnails_.Update();
+    UpdateAnimation();
+    // The level's own particles live while it is edited.
+    document_.GetScene().UpdateParticles(std::min(ImGui::GetIO().DeltaTime, 0.1f));
+    if (audio_ != nullptr) {
+        audio_->Update(ImGui::GetIO().DeltaTime);
+    }
     const int width = std::clamp(static_cast<int>(scene_size_.x), 16, 8192);
     const int height = std::clamp(static_cast<int>(scene_size_.y), 16, 8192);
     renderer_.ResizeRenderTarget(scene_target_, width, height);

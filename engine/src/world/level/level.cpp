@@ -78,6 +78,11 @@ bool ParseLevel(const std::string& text, Level& level, std::string& error, const
                 return fail("\"world\" takes the name of a cooked world");
             }
             parsed.world = values[0];
+        } else if (key == "navmesh") {
+            if (values.size() != 1) {
+                return fail("\"navmesh\" takes one file name");
+            }
+            parsed.nav_mesh = values[0];
         } else if (key == "strokes") {
             if (values.size() != 1) {
                 return fail("\"strokes\" takes one file name");
@@ -164,6 +169,9 @@ std::string WriteLevel(const Level& level) {
         std::snprintf(text, sizeof(text), "world.patch_size %.17g\nworld.background_spacing %.9g\n", level.world_patch_size,
                       static_cast<double>(level.world_background_spacing));
         file << "\n# The streamed world\nworld " << level.world << '\n' << text;
+    }
+    if (!level.nav_mesh.empty()) {
+        file << "\nnavmesh " << level.nav_mesh << '\n';
     }
     if (!level.strokes.empty()) {
         file << "strokes " << level.strokes << '\n';

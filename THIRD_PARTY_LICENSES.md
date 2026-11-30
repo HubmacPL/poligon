@@ -22,6 +22,7 @@ and are shipped beside the programs in the release archive.
 | flecs (ECS) | 4.1.6 | MIT; bundles EmbeddableWebServer (BSD 2-Clause), wyhash (Unlicense, public domain), stm32tpl float formatting (MIT) | https://github.com/SanderMertens/flecs |
 | Dear ImGui with its SDL3 and SDL GPU backends, its docking branch (debug windows, the editor's windows) | 1.92.9 | MIT (docking branch checked 2026-11-30) | https://github.com/ocornut/imgui |
 | ImGuizmo (the level editor's handles; the editor and tools only, not a game) | 1.10 | MIT (checked 2026-11-17) | https://github.com/CedricGuillemet/ImGuizmo |
+| Recast Navigation, its Recast and Detour (navigation meshes) | 1.6.0 | zlib (License.txt read at the source on 2026-11-30) | https://github.com/recastnavigation/recastnavigation |
 | ozz-animation (skeletal animation; built from our port in `ports/ozz-animation`) | 0.17.0 | MIT | https://github.com/guillaumeblanc/ozz-animation |
 | Jolt Physics (physics; built from our port in `ports/joltphysics`, double precision) | 5.6.0 | MIT | https://github.com/jrouwe/JoltPhysics |
 

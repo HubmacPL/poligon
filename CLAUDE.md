@@ -98,6 +98,7 @@ Sound is in (gap 50, 2026-11-16). Networking, scripting, hot reload and gamepad 
 - Skeletal animation: ozz-animation (MIT), approved on 2026-10-14 over a player of our own because blending by body part and foot placement come with it. Built as DLLs from our own vcpkg port in `ports/ozz-animation`, since the vcpkg catalog does not have it. Hidden behind `poligon/animation/animation.h`, like Assimp behind `model.h`.
 - Sound: SDL3_mixer 3.2.4 (zlib, in vcpkg, WAV and OGG through its own stb_vorbis), approved on 2026-11-16; miniaudio was the other candidate (its licence, Unlicense or MIT-0, is not on the list). Hidden behind `poligon/audio/audio.h`.
 - Physics: Jolt Physics 5.6.0 (MIT, in vcpkg, a DLL), approved on 2026-10-14. Bullet was considered and rejected (no development for games since 2022, determinism not a goal); writing our own was rejected. Hidden behind `poligon/physics/physics.h`. Single-threaded on purpose. Jolt's own code is not to be modified; if a need arises that it does not cover, stop and ask.
+- Navigation: Recast and Detour 1.6.0 (zlib, in vcpkg, static), approved on 2026-11-30, license read at the source. Hidden behind `poligon/world/navigation.h`.
 - Model import: Assimp (BSD-3), linked into the engine, behind `poligon/assets/model.h`. Any format Assimp reads is accepted. cgltf was approved earlier and then dropped in favor of Assimp.
 - Models for the goal scene: the agent searches (Poly Haven is CC0), presents candidates with pictures from `model_viewer`, the author chooses. Every download is shown first (file, source, size). Downloaded files live in `poligon-assets/source` next to the project folder, outside the repository; cooked files in `poligon-assets/cooked`.
 - ECS: flecs (MIT). Typed C++ API only; query strings and flecs script are forbidden. Every component registers its members. All systems are created at startup, before any entity is deleted, each with an explicit phase (flecs orders systems by id, and a recycled id breaks the order). Single-threaded. The flecs REST server only in development builds. EnTT was rejected.
@@ -115,7 +116,7 @@ Sound is in (gap 50, 2026-11-16). Networking, scripting, hot reload and gamepad 
 
 ## Library candidates (not yet added)
 
-Navigation: Recast/Detour (zlib), approved by the author on 2026-11-30 for stage 8 of the editor roadmap; the license is to be checked at the source before it is added.
+None at the moment.
 
 ## Open
 

@@ -78,6 +78,7 @@ struct EditorDocument::Impl {
     SceneServices services;
     PrefabSource prefabs;
     MaterialSource materials;
+    std::shared_ptr<const NavMesh> nav_mesh;
     std::function<void(Scene&)> register_components;
     std::vector<std::string> level_words;
     std::unique_ptr<flecs::world> world;
@@ -280,6 +281,7 @@ struct EditorDocument::Impl {
         scene = std::make_unique<Scene>(*world, services);
         scene->SetPrefabSource(prefabs);
         scene->SetMaterialSource(materials);
+        scene->SetNavMesh(nav_mesh);
         if (register_components) {
             register_components(*scene);
         }
@@ -401,6 +403,7 @@ void EditorDocument::ExchangeComponents(const std::function<void()>& exchange, s
     const bool dirty = IsDirty();
     impl.selection = EditorSelection{};
     impl.more.clear();
+    impl.nav_mesh = impl.scene->GetSharedNavMesh();
     impl.scene.reset();
     impl.world.reset();
     impl.register_components = nullptr;

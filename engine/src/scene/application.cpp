@@ -23,6 +23,7 @@
 #include "poligon/scene/project.h"
 #include "poligon/scene/scene_level.h"
 #include "poligon/world/level_land.h"
+#include "poligon/world/navigation.h"
 
 namespace poligon {
 
@@ -209,6 +210,14 @@ bool LoadLevelText(Application::Context& context, const std::string& text, const
             }
             context.settings_path = settings_path;
         }
+    }
+    context.scene->SetNavMesh(nullptr);
+    if (!context.level.nav_mesh.empty()) {
+        auto nav_mesh = std::make_shared<NavMesh>();
+        if (!LoadNavMesh((std::filesystem::path(path).parent_path() / context.level.nav_mesh).lexically_normal().string(), *nav_mesh, error)) {
+            return false;
+        }
+        context.scene->SetNavMesh(nav_mesh);
     }
     if (!OpenLand(context, error)) {
         error = path + ": " + error;
@@ -440,7 +449,24 @@ bool UseProject(ApplicationConfig& config, const std::string& program_folder, co
     fill(config.level, project.start_level);
     fill(config.prefab_folder, project.prefabs);
     fill(config.material_folder, project.materials);
+    fill(config.bindings, project.bindings);
     fill(config.land_folder, project.land);
+    return true;
+}
+
+// The player's or the editor's bindings in place of the game's own; no file: those.
+bool ReadBindings(Application::Context& context, std::string& error) {
+    const std::string path = Resolve(context.program_folder, context.config.bindings);
+    std::ifstream file(path, std::ios::binary);
+    if (path.empty() || !file) {
+        return true;
+    }
+    std::ostringstream stream;
+    stream << file.rdbuf();
+    if (!context.input.ReadBindings(stream.str(), error)) {
+        error = path + ": " + error;
+        return false;
+    }
     return true;
 }
 
@@ -519,6 +545,9 @@ bool GameSession::Start(Application& application, const ApplicationConfig& given
     impl_->first_tick = setup.first_tick;
     context.time_seconds = static_cast<double>(setup.first_tick) / context.config.ticks_per_second;
     application.OnSetUpInput(context.input);
+    if (!ReadBindings(context, error)) {
+        return false;
+    }
     if (!setup.replay_path.empty()) {
         if (!context.input.StartReplay(setup.replay_path.c_str(), context.config.ticks_per_second, error)) {
             return false;
@@ -649,6 +678,10 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
 
     // Input first: a replay needs the game's actions.
     application.OnSetUpInput(context.input);
+    if (!ReadBindings(context, error)) {
+        std::fprintf(stderr, "%s: %s\n", name, error.c_str());
+        return 2;
+    }
     GameLoopConfig loop_config;
     loop_config.headless = given.headless;
     loop_config.ticks_per_second = config.ticks_per_second;

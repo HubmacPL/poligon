@@ -27,6 +27,11 @@ Encje to encje flecs ([ecs.md](ecs.md)), więc stan sceny jest w zrzucie stanu i
 | `CharacterController` | chodząca postać: gra ustawia `walk_velocity` i `jump`, scena ją przesuwa |
 | `Light` | światło punktowe albo reflektor (reflektor wzdłuż -Z encji) |
 | `SoundSource` | dźwięk z assetów przy encji, idący za nią; startuje sam albo przez `Scene::PlaySound` |
+| `Path`, `PathFollower` | droga przez świat (dzieci encji to jej punkty; zamknięta, gładka) i to, co się po niej porusza |
+| `NavAgent` | idzie do miejsca, omijając przeszkody, po siatce nawigacji poziomu: jako `CharacterController` albo sam |
+| `Trigger` | prostopadłościan albo kula, która zauważa wchodzące i wychodzące postacie i bryły dynamiczne: `inside`, `entered`, `left` oraz `Scene::SetTriggerHandler` |
+| `ParticleSource` | cząstki w prostopadłościanie wokół encji (tylko rysowane, nie w skrócie) |
+| `MaterialOverride` | materiały na tym, co rysuje encja (niżej) |
 | `CameraComponent` | pierwsza aktywna to kamera sceny (`Scene::GetCamera`); słuchacz idzie za nią |
 
 - Asset jest trzymany jako `AssetRef`, 64-bitowy hash nazwy (`Scene::GetAssetRef`), żeby komponent został wartością; nazwy trzyma scena.
@@ -106,6 +111,10 @@ int main(int argc, char** argv) {
 - Poziom, który podaje świat, ma swój ląd ([assets.md](assets.md), Ląd poziomu): `GetLand`. Jest wypiekany do `ApplicationConfig::land_folder` (`--land PATH`), gdy jest nieaktualny, rysowany wokół kamery, z ciałami wokół każdego ruchomego ciała i postaci sceny przed każdym tickiem (tylko według stanu gry). Bez encji kamery widok zaczyna się w miejscu startu poziomu. `Environment::wind_time` to czas gry.
 - Wszystko jest pod ręką: `GetRenderer`, `GetPhysics`, `GetAudio`, `GetAssets`, `GetInput`, `GetWorld`, `GetScene`, `GetLevel`.
 
+## Nawigacja
+
+`NavMesh` (`poligon/world/navigation.h`, na Recast i Detour): dokąd może dojść postać i droga z miejsca do miejsca. `BuildNavMesh` robi ją z trójkątów, kafel po kaflu (48 m przy domyślnej komórce 0,25 m, najwyżej 8192 kafle); te same trójkąty dają te same bajty, a ta sama siatka te same drogi, więc agenci są powtarzalni. `nav.build` w edytorze robi `POZIOM.navmesh`, który poziom podaje (`navmesh PLIK`), a `Application` daje scenie (`Scene::SetNavMesh`). Test: `scene_parts_test`.
+
 ## Gra wewnątrz innego programu
 
 `GameSession` (`poligon/scene/game_session.h`) uruchamia `Application` tick po ticku z rendererem i assetami gospodarza: to robi Play w edytorze. `Start` bierze grę, jej konfigurację i poziom jako tekst; `Tick` to jeden tick, `Draw` obraz z kamery gry albo innej, `GetInput().HoldAction` daje wejście, `GetLevelText` to wszystko jako poziom, z którego można iść dalej. Ma własny świat flecs, fizykę i dźwięk. Po tych samych tickach z tego samego poziomu skrót stanu jest taki jak w programie gry (`editor_build_test`: 120 ticków, gra z szablonu z postacią, fizyką i skryptami).
@@ -123,6 +132,7 @@ int main(int argc, char** argv) {
 
 - `Animator` gra tylko warstwę 0 i pomija root motion; gra, która potrzebuje warstw albo root motion, trzyma dla tej encji własny `AnimationPlayer`.
 - `RigidBody` jest statyczne albo dynamiczne; ciał kinematycznych (przesuwanych przez grę, pchających inne) jeszcze nie ma.
+- Trigger patrzy na środki, nie na kształty. Agent pyta o drogę co tick (nie trzyma stanu), a agenci nie ustępują sobie nawzajem. Siatka nawigacji ma to, co stoi: bryły statyczne (kule, kapsuły i walce jako prostopadłościany), rzeczy postawione ręcznie, ląd tam, gdzie woda nie jest głębsza niż 0,7 m; bez roślin.
 - Materiał kładzie się na modele i kształty encji, nie na rośliny, teren, wodę ani rzeczy postawione ręcznie. Na modelu, którego własny materiał ma shader, materiał bez shadera ten shader zostawia.
 - Dziecko prefabu zachowuje w poziomie nazwę i rodzica (po nazwie zapisują się jego zmiany). Zmieniona wartość prefabu zagnieżdżonego trafia przy Apply do prefabu, który go zawiera, nie do zagnieżdżonego. Unpack rozkłada wszystko, także prefaby w środku.
 - To, co daje prefab, jest pamiętane raz na prefab (1000 sztuk po dwie encje: 265 ms z tym i bez tego, 806 ms, gdy każda pamiętała swoje).

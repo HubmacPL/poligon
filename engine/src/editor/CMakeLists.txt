@@ -18,6 +18,8 @@ add_library(poligon_editor STATIC
   editor_play.cpp
   editor_brush.cpp
   editor_look.cpp
+  editor_assets.cpp
+  editor_game_tools.cpp
   shader_builder.cpp
   thumbnails.cpp
   scene_marks.cpp

@@ -47,6 +47,23 @@ end 480
 - Liczby zapisujemy z 9 cyframi znaczącymi, więc `float` wraca dokładnie.
 - Plik jest zapisywany na bieżąco i opróżniany po każdej zmianie, więc przetrwa awarię gry.
 
+## Powiązania jako tekst
+
+`Input::WriteBindings` i `ReadBindings`: plik zastępuje własne powiązania gry dla akcji, które wymienia (`ApplicationConfig::bindings`, `bindings.txt` projektu, czytany po `OnSetUpInput`); zapisuje go okno Keys edytora i `keys.bind`.
+
+```
+poligon-bindings 1
+action forward
+key W 1
+key S -1
+action fire
+mouse_button Left 1
+action look_x
+mouse_x 0.002
+```
+
+Akcja, której gra nie ma, jest pomijana; zły klawisz albo liczba to błąd z wierszem. Nagrania trzymają akcje, więc zmieniony klawisz odtwarza się jak przedtem. `HoldAction` (urządzenia ręczne) trzyma akcję bez klawisza, dla narzędzi i testów; `ReadInputDevices` to klawiatura i mysz takie, jakie są, dla gospodarza, który daje grze wejście (Play w edytorze).
+
 ## Ograniczenia
 
 - Klawiatura i mysz, bez pada.

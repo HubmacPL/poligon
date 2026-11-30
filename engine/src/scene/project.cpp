@@ -19,6 +19,7 @@ std::vector<std::pair<const char*, std::string*>> ListWords(Project& project) {
             {"prefabs", &project.prefabs},
             {"materials", &project.materials},
             {"shaders", &project.shaders},
+            {"bindings", &project.bindings},
             {"asset_list", &project.asset_list},
             {"asset_sources", &project.asset_sources},
             {"cooked", &project.cooked},

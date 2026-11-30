@@ -167,6 +167,7 @@ Scene::Scene(flecs::world& world, const SceneServices& services) : world_(world)
     }
 
     impl.DescribeOwnComponents();
+    impl.RegisterParts();
     if (services.renderer != nullptr) {
         impl.cube_mesh = services.renderer->CreateCubeMesh();
         impl.plane_mesh = services.renderer->CreatePlaneMesh();
@@ -551,6 +552,7 @@ void Scene::Draw(Renderer& renderer) {
             renderer.DrawLight(spot);
         }
     });
+    impl.DrawParticles(*this, renderer);
 }
 
 void Scene::ForgetPrefabs() {
@@ -621,6 +623,7 @@ void Scene::Impl::Shutdown() {
         services.renderer->DestroyMesh(cube_mesh);
         services.renderer->DestroyMesh(plane_mesh);
         services.renderer->DestroyMesh(sphere_mesh);
+        services.renderer->DestroyTexture(particle_dot);
     }
 }
 
@@ -957,6 +960,7 @@ void Scene::Impl::CreateSystems(Scene& scene) {
         }
         CreateParts(scene);
     }));
+    CreatePartSystems(scene);
     systems.push_back(world.system("poligon_scene_physics").kind(flecs::PostUpdate).run([this](flecs::iter& it) {
         const float delta = it.delta_time();
         while (it.next()) {
@@ -975,6 +979,7 @@ void Scene::Impl::CreateSystems(Scene& scene) {
                           .cascade()
                           .kind(flecs::PostUpdate)
                           .each(world_transforms));
+    CreateLastPartSystems(scene);
     systems.push_back(world.system("poligon_scene_sound").kind(flecs::PostUpdate).run([this, &scene](flecs::iter& it) {
         const float delta = it.delta_time();
         while (it.next()) {

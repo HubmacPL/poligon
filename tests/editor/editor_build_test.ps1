@@ -177,6 +177,18 @@ try {
     $null = Send 'play.stop'
     Expect (-not (Send 'play.step').ok) 'nothing to step then'
 
+    # The game's keys, changed in the project's bindings; what its systems cost.
+    $keys = (Send 'keys.list').data
+    Expect (($keys | Where-Object { $_.action -eq 'forward' }).bindings -contains 'key W 1') 'the game''s own keys'
+    Expect ((Send 'keys.bind', 'action=forward', 'key=Up', 'value=1').ok -and (Test-Path "$Folder\bindings.txt")) 'one is bound'
+    Expect ((Send 'keys.bind', 'action=forward', 'key=Hyper').error.reason -match 'no key') 'a key that is none'
+    Expect ((Send 'keys.unbind', 'action=forward', 'binding=key W 1').ok -and ((Send 'keys.list').data | Where-Object { $_.action -eq 'forward' }).bindings -notcontains 'key W 1') 'one is taken away'
+    Expect ((Send 'play.start', 'paused=1', 'build=0').ok) 'the game starts with them'
+    $profile = Send 'profile.run', 'frames=10', 'width=160', 'height=90'
+    Expect ($profile.data.tick_ms -gt 0 -and @($profile.data.systems.name -match 'poligon_scene').Count -gt 0) 'what its systems cost'
+    $null = Send 'play.stop'
+    Expect ((Send 'keys.reset').ok -and -not (Test-Path "$Folder\bindings.txt")) 'the game''s own again'
+
     # Play builds first, and starts the game with the level as it is here.
     $null = Send 'entity.add', 'name=only_here'
     Edit-File 'game.cpp' 'void OnCreateWorld() override {' "void OnStart() override {`n        if (GetScene().FindEntity(`"only_here`")) { std::ofstream(`"$($Folder.Replace('\', '/'))/played.txt`") << `"played`"; }`n    }`n    void OnCreateWorld() override {"

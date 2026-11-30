@@ -28,6 +28,7 @@
       ]
     },
     "imguizmo",
+    "recastnavigation",
     {
       "name": "directx-dxc",
       "host": true

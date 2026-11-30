@@ -166,6 +166,15 @@ std::vector<LevelProblem> CheckLevel(EditorDocument& document, const LevelCheckC
                 }
             }
         }
+        if (const PathFollower* follower = entity.try_get<PathFollower>()) {
+            const flecs::entity way = scene.FindEntityByPath(scene.GetAssetName(follower->path));
+            if (!way || scene.GetPathPoints(way).size() < 2) {
+                add(true, "setup", path, "PathFollower.path names no entity with a Path of two points or more");
+            }
+        }
+        if (entity.has<NavAgent>() && scene.GetNavMesh() == nullptr) {
+            add(false, "setup", path, "NavAgent in a level without a navigation mesh (nav.build)");
+        }
         const std::string prefab = scene.GetPrefab(entity);
         if (!prefab.empty() && missing(context.prefabs, prefab)) {
             add(true, "missing_asset", path, "there is no prefab " + prefab);

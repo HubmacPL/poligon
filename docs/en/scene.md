@@ -20,13 +20,18 @@ Entities are flecs entities ([ecs.md](ecs.md)), so the scene's state is in the s
 | `Transform` (`poligon/core/math.h`) | where the entity is relative to its parent (flecs `child_of`), or in the world |
 | `WorldTransform` | worked out by the scene before (PreUpdate) and after (PostUpdate) the game's systems; read only, not saved |
 | `ModelRenderer` | draws a cooked model by name (`AssetRef`), posed by the `Animator` |
-| `ShapeRenderer` | draws a plain cube or plane in one color: for trying things out, tests, the editor |
+| `ShapeRenderer` | draws a plain cube, plane or sphere in one color: for trying things out, tests, the editor |
 | `Animator` | the state of an `AnimationPlayer` as a value; `Scene::PlayAnimation(entity, "walk")` |
 | `AttachToJoint` | puts a child at a joint of its parent's model (a rifle in a hand, the camera at the eyes; joints no vertex follows are kept by `keep_joint`, [animation.md](animation.md)) |
 | `RigidBody`, `Collider` | a static or dynamic body in the physics world (box, sphere, capsule, cylinder, or the model's triangles); a dynamic body moves its entity |
 | `CharacterController` | a walking character: the game sets `walk_velocity` and `jump`, the scene moves it |
 | `Light` | a point or spot light (spot along the entity's -Z) |
 | `SoundSource` | a sound asset at the entity, following it; starts by itself or by `Scene::PlaySound` |
+| `Path`, `PathFollower` | a way through the world (the entity's children are its points; closed, smooth) and what moves along it |
+| `NavAgent` | walks to a place around what is in the way by the level's navigation mesh: as a `CharacterController`, or by itself |
+| `Trigger` | a box or sphere that notices characters and dynamic bodies coming in and going out: `inside`, `entered`, `left`, and `Scene::SetTriggerHandler` |
+| `ParticleSource` | particles in a box around the entity (drawn only, not in the hash) |
+| `MaterialOverride` | materials over what the entity draws (below) |
 | `CameraComponent` | the first active one is the scene's camera (`Scene::GetCamera`); the listener follows it |
 
 - An asset is held as `AssetRef`, a 64-bit hash of its name (`Scene::GetAssetRef`), so that a component stays a value; the scene keeps the names.
@@ -106,6 +111,10 @@ int main(int argc, char** argv) {
 - A level that names a world has its land ([assets.md](assets.md), The level's land): `GetLand`. It is cooked into `ApplicationConfig::land_folder` (`--land PATH`) when out of date, drawn around the camera, with bodies around every dynamic body and character of the scene before each tick (by the game's state alone). Without a camera entity the view starts at the level's start. `Environment::wind_time` is game time.
 - Everything is reachable: `GetRenderer`, `GetPhysics`, `GetAudio`, `GetAssets`, `GetInput`, `GetWorld`, `GetScene`, `GetLevel`.
 
+## Navigation
+
+`NavMesh` (`poligon/world/navigation.h`, on Recast and Detour): where a walker can go and the way from one place to another. `BuildNavMesh` makes it from triangles, tile by tile (48 m at the default cell of 0.25 m, at most 8192 tiles); the same triangles give the same bytes, and the same mesh the same ways, so agents are repeatable. The editor's `nav.build` makes `LEVEL.navmesh`, which the level names (`navmesh FILE`) and `Application` gives the scene (`Scene::SetNavMesh`). Test: `scene_parts_test`.
+
 ## A game inside another program
 
 `GameSession` (`poligon/scene/game_session.h`) runs an `Application` tick by tick with the host's renderer and assets: what the editor's Play does. `Start` takes the game, its config and a level as text; `Tick` is one tick, `Draw` a picture by the game's camera or another, `GetInput().HoldAction` gives input, `GetLevelText` is everything as a level, to go on from. It has its own flecs world, physics and sound. After the same ticks from the same level its state hash is that of the game's program (`editor_build_test`: 120 ticks, the template's game with a walker, physics and scripts).
@@ -123,6 +132,7 @@ int main(int argc, char** argv) {
 
 - The `Animator` plays layer 0 only and ignores root motion; a game that needs layers or root motion keeps an `AnimationPlayer` of its own for that entity.
 - `RigidBody` is static or dynamic; no kinematic bodies (moved by the game, pushing others) yet.
+- A trigger looks at middles, not at shapes. An agent asks for its way every tick (it keeps no state), and agents do not step aside for each other. Navigation meshes hold what stands still: static bodies (spheres, capsules and cylinders by their boxes), things put by hand, the land where it is not deeper than 0.7 m under water; not plants.
 - A material goes over models and shapes of entities, not over plants, terrain, water or things put by hand. Over a model whose own material has a shader, one without a shader keeps that shader.
 - A prefab's child keeps its name and its parent in a level (its name is how its changes are saved). A changed value of a nested prefab goes, on Apply, into the prefab around it, not into the nested one. Unpack takes everything apart, also prefabs inside.
 - What a prefab gives is remembered per prefab, once (1000 of two entities: 265 ms with and without it, 806 ms when each remembered its own).

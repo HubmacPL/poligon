@@ -5,6 +5,7 @@
 add_library(poligon_scene STATIC
   scene.cpp
   scene_text.cpp
+  scene_parts.cpp
   scene_describe.cpp
   scene_level.cpp
   project.cpp

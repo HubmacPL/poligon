@@ -19,6 +19,8 @@ struct MarkSettings {
     bool lights = false;
     bool cameras = false;
     bool labels = false;
+    bool paths = false;    // Path and Trigger
+    bool navmesh = false;  // near the camera
     // Only the selected entities' (all otherwise).
     bool selected_only = false;
 };

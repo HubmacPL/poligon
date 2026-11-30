@@ -46,6 +46,7 @@ find_dependency(ozz-animation CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFA
 find_dependency(Jolt CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH)
 find_dependency(SDL3_mixer CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH)
 find_dependency(assimp CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH)
+find_dependency(recastnavigation CONFIG PATHS "${POLIGON_PACKAGE_DIR}/deps" NO_DEFAULT_PATH)
 list(REMOVE_AT CMAKE_PREFIX_PATH 0)
 
 if(POLIGON_ASAN)

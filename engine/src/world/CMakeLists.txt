@@ -4,6 +4,7 @@ add_library(poligon_world STATIC
   level/level.cpp
   level/level_land.cpp
   level/land_strokes.cpp
+  navigation/navigation.cpp
   particles/particles.cpp
   streaming/streaming.cpp
   terrain/ground_strip.cpp
@@ -28,5 +29,8 @@ add_library(poligon_world STATIC
 )
 target_link_libraries(poligon_world PUBLIC poligon_assets poligon_physics poligon_render)
 target_link_libraries(poligon_world PRIVATE poligon_build_options)
+# Recast and Detour (zlib): navigation meshes. Their types stay inside navigation.cpp.
+find_package(recastnavigation CONFIG REQUIRED)
+target_link_libraries(poligon_world PRIVATE RecastNavigation::Recast RecastNavigation::Detour)
 # The far forest's strips: one of the engine's material shaders (poligon_embed_material, render's CMakeLists).
 poligon_embed_material(vegetation/far_forest.material.hlsl far_forest kFarForestMaterialPackage far_forest_material poligon_world)

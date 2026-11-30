@@ -103,6 +103,7 @@ Wszystkie cztery są włączone, gdy Poligon jest budowanym projektem (`PROJECT_
 - Przed dodaniem zależności: poszukać gotowej biblioteki (zasada „najpierw biblioteka"), sprawdzić licencję w źródle i uzyskać zgodę autora.
 - `imgui` 1.92.9 z cechami `docking-experimental`, `sdl3-binding` i `sdlgpu3-binding` (MIT; nie ciągnie nic poza SDL3): okna narzędzi i edytora. Gałąź z dokowaniem (tag `v1.92.9b-docking`, to samo wydanie, MIT, zatwierdzona 2026-11-30) dodaje okna dokowane; włącza je tylko edytor.
 - `imguizmo` 1.10 (MIT, Cedric Guillemet; zależy tylko od Dear ImGui, biblioteka statyczna): uchwyty edytora poziomów ([editor.md](editor.md)), zatwierdzone 2026-11-17. Linkuje ją tylko `poligon_editor`, który jest po stronie narzędzi.
+- `recastnavigation` 1.6.0 (zlib, Mikko Mononen; zależy tylko od biblioteki standardowej C++; biblioteka statyczna): siatki nawigacji (`poligon/world/navigation.h`), zatwierdzona 2026-11-30, licencja przeczytana u źródła tego samego dnia. `poligon_world` łączy tylko Recast i Detour; ich typy zostają w `navigation.cpp`.
 - `ozz-animation` 0.17.0 (MIT; zależy tylko od biblioteki standardowej C++): animacja szkieletowa. Nie ma go w katalogu vcpkg, więc repozytorium niesie własny mały opis paczki w `ports/ozz-animation` (zarejestrowany w `vcpkg-configuration.json`), przypięty do wydania wersją i sumą kontrolną. Budowane są same biblioteki, jako DLL (jako statyczne nie dają się połączyć z budową AddressSanitizer): bez narzędzi, importerów i przykładów.
 - `joltphysics` 5.6.0 (MIT; zależy tylko od biblioteki standardowej C++): fizyka. Budowany z naszego portu nakładkowego w `ports/joltphysics`, tak jak ozz z `ports/ozz-animation`: kopia portu z katalogu vcpkg tego samego wydania z `DOUBLE_PRECISION=ON` (pozycje w świecie w double, patrz physics.md); kod Jolta bez zmian.
 - `assimp` (BSD-3; ciągnie kubazip, pugixml i rapidjson na MIT, poly2tri na BSD-3, minizip i zlib na zlib, polyclipping i utfcpp na Boost; vcpkg wymienia też ISC dla dołączonej części).
@@ -174,6 +175,7 @@ add_test(NAME my_game_runs COMMAND my_game --headless --ticks 60)
     "assimp",
     "ozz-animation",
     "joltphysics",
+    "recastnavigation",
     {
       "name": "imgui",
       "features": [

@@ -19,7 +19,7 @@ foreach(area ${areas})
 endforeach()
 list(REMOVE_DUPLICATES thirdparty)
 # Imported targets are known in the folder that found them only.
-foreach(package SDL3 SDL3_mixer flecs glm assimp imgui imguizmo ozz-animation Jolt)
+foreach(package SDL3 SDL3_mixer flecs glm assimp imgui imguizmo ozz-animation Jolt recastnavigation)
   find_package(${package} CONFIG REQUIRED)
 endforeach()
 

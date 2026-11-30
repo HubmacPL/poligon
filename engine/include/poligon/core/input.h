@@ -27,6 +27,10 @@ enum class Key {
     Count
 };
 
+// The name of a key as bindings' files have it ("W", "Digit1", "LeftShift"); Key::Count for a name that is none.
+const char* GetKeyName(Key key);
+Key FindKey(const std::string& name);
+
 enum class MouseButton { Left, Right, Middle, Count };
 
 enum class MouseAxis { X, Y };
@@ -66,6 +70,22 @@ public:
     void BindMouseButton(InputAction action, MouseButton button, float value = 1.0f);
     // Adds mouse movement since the previous tick, in pixels, multiplied by `scale`.
     void BindMouseMotion(InputAction action, MouseAxis axis, float scale = 1.0f);
+
+    // Bindings as text:
+    //
+    //     poligon-bindings 1
+    //     action forward
+    //     key W 1
+    //     key S -1
+    //     action fire
+    //     mouse_button Left 1
+    //     action look_x
+    //     mouse_x 0.002
+    //
+    // Read, they take the place of the actions' named; the others keep theirs. Errors name the line; an
+    // action the game does not have is passed over (a file from another version of the game).
+    std::string WriteBindings() const;
+    bool ReadBindings(const std::string& text, std::string& error);
 
     // Read the real keyboard and mouse every tick. Needs a Renderer with a window.
     void UseLiveDevices();
