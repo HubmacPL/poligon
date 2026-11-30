@@ -28,6 +28,16 @@ class Renderer;
 //     document.Undo();
 //     document.Save(error);
 
+// What a step of the history was: the command (poligon/editor/commands.h), who made it, and the series
+// whose steps one undo takes back together (empty: the step stands alone).
+struct EditorStep {
+    std::string label;
+    std::string author = "person";
+    std::string series;
+    // The commands that make the step again, one per line; empty when it was made another way.
+    std::vector<std::string> commands;
+};
+
 // What can be selected: an entity, or a thing put by hand in the level (Level::objects[index]).
 struct EditorSelection {
     flecs::entity entity;
@@ -67,6 +77,10 @@ public:
     bool SaveAs(const std::string& path, std::string& error);
     // The whole level as its file would hold it (the level's lines, then the entity blocks).
     std::string GetText() const;
+    // The same without the file's comments.
+    std::string GetLevelText() const;
+    // Replaces the level by another text (a recovered copy). When it does not read, nothing changes.
+    bool ReplaceText(const std::string& text, std::string& error);
     const std::string& GetPath() const;
     // Changed since it was opened or saved.
     bool IsDirty() const;
@@ -82,6 +96,13 @@ public:
     Scene& GetScene();
     flecs::world& GetWorld();
     Level& GetLevel();
+
+    // --- Entities by path ---
+
+    // Names from the top down joined by / ("tower/flag"); an entity without a name is #N, the N-th
+    // such among its siblings, from 0. 0 when there is none.
+    flecs::entity FindEntity(const std::string& path) const;
+    std::string GetEntityPath(flecs::entity entity) const;
 
     // --- Selection ---
 
@@ -124,15 +145,30 @@ public:
     // remembers the document once, the changes in between are made directly (SetTransform,
     // SetObject, SetMember), EndChange makes them one step to undo.
     void BeginChange();
+    void BeginChange(const EditorStep& step);
     void EndChange();
+    // Takes back what was done since BeginChange, without a step.
+    void CancelChange();
+    // Says what the change going on is, once it is known better than at BeginChange.
+    void LabelChange(const EditorStep& step);
+    bool IsChanging() const;
     void SetTransform(flecs::entity entity, const Transform& transform);
 
-    // Undo and Redo read the whole level back from its text, so entity handles taken before them
+    // Undo and Redo (a whole series at once) read the whole level back from its text, so entity handles taken before them
     // belong to deleted entities: find entities again afterwards (Scene::FindEntity, GetSelection).
     bool CanUndo() const;
     bool CanRedo() const;
     bool Undo();
     bool Redo();
+    // The steps that can be undone, oldest first, and those that can be done again, the next first.
+    std::vector<EditorStep> GetHistory() const;
+    std::vector<EditorStep> GetRedoHistory() const;
+    // How many of the newest steps one Ctrl+Z takes back: all of their series, or one.
+    int CountUndoSeries() const;
+    int CountRedoSeries() const;
+    // Takes back (or does again) that many steps at once.
+    bool UndoSteps(int count);
+    bool RedoSteps(int count);
 
     // Where an entity is in the world (WorldTransform worked out now, without running the
     // scene's systems).
@@ -165,6 +201,9 @@ struct EditorConfig {
     // Where the level's land is cooked (poligon/world/level_land.h). Empty: the cooked land is only
     // read, from the asset paths, and cannot be built again.
     std::string land_folder;
+    // Where the editor keeps the windows' layout and the copies it saves by itself. Empty: the folder
+    // .poligon_editor of the project, or beside the program without one.
+    std::string data_folder;
     // The level opened at start; empty = a new one.
     std::string level;
     // The game started by "Play": the program and the arguments before "--level FILE" (the level
@@ -177,8 +216,9 @@ struct EditorConfig {
 };
 
 // Runs the editor with a window (or, with --headless --ticks N, without one, for tests). Command
-// line: a project file, the standard options and --level, --assets, --asset-list, --prefabs, --land, --game. Returns
-// the program's exit code.
+// line: a project file, the standard options and --level, --assets, --asset-list, --prefabs, --land, --game,
+// --data, --commands FILE (a script of commands run at start) and --serve (without a window: answers
+// poligon editor-command until editor.quit). Returns the program's exit code.
 int RunEditor(const EditorConfig& config, int argc, char** argv);
 
 } // namespace poligon

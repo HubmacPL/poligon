@@ -28,7 +28,7 @@ void Frame(int count = 1) {
         ImGui::Begin("window");
         ImGui::InputText("text", typed, sizeof(typed));
         ImGui::End();
-        editor_camera.Update(camera);
+        editor_camera.Update(camera, !io.WantCaptureMouse);
         ImGui::Render();
     }
 }

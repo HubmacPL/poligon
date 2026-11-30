@@ -1,0 +1,231 @@
+#pragma once
+
+#include <chrono>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <imgui.h>
+// After imgui.h, whose types it uses.
+#include <ImGuizmo.h>
+
+#include "command_ui.h"
+#include "editor_camera.h"
+#include "editor_land.h"
+#include "poligon/debug/free_camera.h"
+#include "poligon/editor/connection.h"
+#include "poligon/editor/editor.h"
+#include "poligon/render/render_settings.h"
+#include "poligon/render/renderer.h"
+#include "poligon/scene/project.h"
+#include "thumbnails.h"
+
+namespace poligon {
+
+// The editor program over an EditorDocument and its commands: editor_app.cpp (a frame, files, autosave,
+// the program), app_commands.cpp (the commands that need the program), editor_windows.cpp (menus, the
+// scene, the level, the inspector), editor_tools.cpp (files, console, history, the command list,
+// dialogs).
+class EditorApp {
+public:
+    EditorApp(const EditorConfig& config, const Project& project, const std::string& program, Renderer& renderer, AssetLibrary* assets, bool headless);
+    ~EditorApp();
+
+    EditorDocument& GetDocument() { return document_; }
+    EditorCommands& GetCommands() { return commands_; }
+    EditorLand& GetEditorLand() { return land_; }
+    RenderSettings& GetSettings() { return settings_; }
+    bool WantsToQuit() const { return quit_; }
+    // The window was closed: with unsaved changes it asks first.
+    void Close();
+    void Say(const std::string& message, bool is_error = false);
+    bool SetCamera(const std::string& text);
+    // For tests: entities and things selected in turn, every window's content shown.
+    void ShowAll();
+    // After a level was opened or made: its look, its land, the view at its start, what was recovered.
+    void LevelChanged();
+    // Answers what other programs ask; false when the connection could not be made.
+    bool StartServer(std::string& error);
+    // Answers one request; true when there was one.
+    bool PollServer();
+    void Frame();
+    // What also goes on without a picture: autosave.
+    void Tick();
+    // A clean end: the autosave is not needed any more.
+    void Finish();
+
+private:
+    enum class ItemKind { Level, Prefab, Model, Sound, Image, Folder, File };
+    // One thing in the file browser, and what is dragged from it.
+    struct Item {
+        ItemKind kind = ItemKind::File;
+        std::string name;  // as a command takes it: a prefab's, a model's name; a level's path
+        std::string label;
+        std::string path;  // the file, if it is one
+    };
+    struct ConsoleLine {
+        std::string text;
+        bool is_error = false;
+    };
+
+    // --- editor_app.cpp ---
+    void GoToStart();
+    void LoadLookOfLevel();
+    void DrawScene(const Camera& camera, RenderTargetHandle target);
+    void DrawObjectsAndMarkers();
+    void LoadObjectModels();
+    void DrawMarker(const glm::dvec3& position, Color color);
+    Camera GetViewCamera() const;
+    void WatchLevelFile();
+    void WatchAssetList();
+    void ReadAssetNames();
+    std::filesystem::file_time_type AssetListTime() const;
+    std::string LevelPath(const std::string& typed) const;
+    bool OpenProject(const std::string& path, std::string& error);
+    bool HandleRequest(const std::string& command, bool as_json, std::string& answer);
+    // A person's command: asks about unsaved changes, or for a file, when the command needs it.
+    void RunPerson(const CommandCall& call);
+    void AskForFile(const CommandCall& call, const std::string& argument);
+    void TakeFileDialogs();
+    EditorRay GetRay(const Camera& camera, float x, float y, float aspect) const;
+    // Where the ray meets the land, or height 0, or 6 m ahead.
+    glm::dvec3 FindPlace(const EditorRay& ray);
+    bool TakePicture(const Camera& camera, int width, int height, int frames, const std::string& path, std::string& error);
+
+    // Autosave: the level as text in the data folder while it has unsaved changes, for the next start
+    // after a crash.
+    std::string AutosaveFile() const;
+    bool Autosave(std::string& error);
+    void RemoveAutosave();
+    void FindRecovered();
+
+    // --- app_commands.cpp ---
+    void AddCommands();
+    void AddFileCommands();
+    void AddViewCommands();
+    void AddProgramCommands();
+
+    // --- editor_windows.cpp ---
+    void Windows(const Camera& camera);
+    void MenuBar();
+    void Layout();
+    void SceneWindow(const Camera& camera);
+    void Handles(const Camera& camera, const ImVec2& corner, const ImVec2& size);
+    void LevelWindow();
+    void EntityNode(flecs::entity entity);
+    void InspectorWindow();
+    void EntityInspector(flecs::entity entity);
+    void MemberWidget(flecs::entity entity, const std::string& entity_path, flecs::entity_t component, const ecs_member_t& member);
+    void ObjectInspector(int index);
+    void StatusBar();
+    bool BeginWindow(const char* name);
+
+    // --- editor_tools.cpp ---
+    void FilesWindow();
+    std::vector<Item> ListItems() const;
+    void ItemTile(const Item& item, float size);
+    void DropItem(const Item& item, const glm::dvec3& place);
+    void ConsoleWindow();
+    void HistoryWindow();
+    void CommandList();
+    void Dialogs();
+
+    const EditorConfig& config_;
+    const Project& project_;
+    std::string program_;
+    std::string data_folder_;
+    std::string layout_file_;
+    Renderer& renderer_;
+    AssetLibrary* assets_;
+    bool headless_;
+    EditorDocument document_;
+    EditorCommands commands_;
+    CommandUi ui_;
+    EditorLand land_;
+    EditorServer server_;
+    bool serving_ = false;
+    Thumbnails thumbnails_;
+
+    RenderSettings settings_;
+    FreeCamera camera_;
+    EditorCamera editor_camera_;
+    MeshHandle marker_mesh_;
+    RenderTargetHandle scene_target_;
+    RenderTargetHandle picture_target_;
+    ImVec2 scene_size_{640.0f, 360.0f};  // of the scene window's inside, at the last frame
+    bool scene_hovered_ = false;
+
+    std::vector<std::string> levels_;
+    std::vector<std::string> models_;
+    std::vector<std::string> sounds_;
+    std::vector<std::string> prefabs_;
+    std::vector<std::string> ground_textures_;
+    std::set<std::string> failed_;
+    std::filesystem::file_time_type list_time_ = std::filesystem::file_time_type::min();
+    int frames_ = 0;
+    int level_frames_ = 0;
+    std::string seen_text_;     // the changed file at the last look
+    std::string refused_text_;  // a changed file that does not read
+
+    std::string message_;
+    std::vector<ConsoleLine> console_;
+    bool console_moved_ = false;
+    char console_text_[1024] = {};
+    std::vector<std::string> typed_;
+    int typed_at_ = -1;
+
+    bool quit_ = false;
+    bool conflict_ = false;
+    bool show_all_ = false;
+    int shown_frames_ = 0;
+    ImGuizmo::OPERATION operation_ = ImGuizmo::TRANSLATE;
+    ImGuizmo::MODE mode_ = ImGuizmo::WORLD;
+
+    // A command that waits for an answer: about unsaved changes, or for its arguments in the list.
+    bool ask_unsaved_ = false;
+    CommandCall asked_;
+    bool command_list_ = false;
+    char command_filter_[128] = {};
+    std::string command_chosen_;
+    std::map<std::string, std::string> command_values_;
+
+    // File dialogs of the system, which answer on any thread.
+    struct DialogAnswers {
+        std::mutex mutex;
+        std::vector<std::pair<CommandCall, std::string>> chosen;
+        std::vector<std::string> errors;
+    };
+    std::shared_ptr<DialogAnswers> dialogs_ = std::make_shared<DialogAnswers>();
+
+    std::string browse_ = "Prefabs";
+    std::string browse_folder_;
+    std::string browse_asked_;  // a folder files.show asks for
+    char browse_filter_[64] = {};
+    float tile_size_ = 84.0f;
+
+    std::set<std::string> closed_windows_;
+    std::string focus_window_;
+    bool reset_layout_ = false;
+    bool layout_made_ = false;
+    int focus_files_ = 0;
+
+    std::chrono::steady_clock::time_point autosave_time_ = std::chrono::steady_clock::now();
+    std::string autosaved_text_;
+    std::string recovered_file_;  // what an editor that did not end cleanly left of this level
+
+    // A script of commands that commands.run_script read, to be run after it.
+    std::string script_waits_;
+    std::string script_path_;
+    std::string script_author_;
+};
+
+// Starts another program and goes on.
+bool StartProgram(const std::string& program, const std::vector<std::string>& arguments);
+// Cooks a project's asset list into its cooked folder; what there is to say about it.
+std::string CookProject(const Project& project, Renderer& renderer, bool& good);
+
+} // namespace poligon

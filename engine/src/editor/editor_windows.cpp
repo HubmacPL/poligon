@@ -1,0 +1,678 @@
+// The editor's windows: menus, the scene with its handles, the level's tree, the inspector.
+#include "editor_app.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+// The layout of docked windows (DockBuilder) and the status bar are Dear ImGui's internal functions.
+#include <imgui_internal.h>
+
+#include "poligon/assets/assets.h"
+
+namespace poligon {
+
+namespace {
+
+const char* const kWindows[] = {"Scene", "Level", "Inspector", "Land", "Files", "Console", "History"};
+
+std::string FormatNumbers(const float* values, int count) {
+    std::string text;
+    char buffer[40];
+    for (int i = 0; i < count; ++i) {
+        std::snprintf(buffer, sizeof(buffer), "%s%.9g", i > 0 ? " " : "", static_cast<double>(values[i]));
+        text += buffer;
+    }
+    return text;
+}
+
+std::string FormatNumbers(const double* values, int count) {
+    std::string text;
+    char buffer[40];
+    for (int i = 0; i < count; ++i) {
+        std::snprintf(buffer, sizeof(buffer), "%s%.17g", i > 0 ? " " : "", values[i]);
+        text += buffer;
+    }
+    return text;
+}
+
+} // namespace
+
+void EditorApp::Windows(const Camera& camera) {
+    if (show_all_) {
+        ++shown_frames_;
+        const std::vector<flecs::entity> all = document_.GetScene().ListEntities();
+        if (shown_frames_ % 2 == 0 && !document_.GetLevel().objects.empty()) {
+            document_.SelectObject(0);
+        } else if (!all.empty()) {
+            document_.Select(all[static_cast<size_t>(shown_frames_) % all.size()]);
+        }
+        // Every window in front in turn, every folder of the files, the command list now and then.
+        focus_window_ = kWindows[static_cast<size_t>(shown_frames_ / 6) % std::size(kWindows)];
+        const char* const folders[] = {"Levels", "Prefabs", "Models", "Sounds", "Project"};
+        browse_ = folders[static_cast<size_t>(shown_frames_ / 42) % std::size(folders)];
+        command_list_ = shown_frames_ % 50 > 40;
+        command_chosen_ = shown_frames_ % 50 > 45 ? "entity.add" : "";
+    }
+    if (!ImGui::GetIO().WantTextInput) {
+        // Escape belongs to an open popup or a handle first; W, E and R fly while the right button is held.
+        const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        ui_.Shortcuts(!popup && !editor_camera_.IsFlying() && !ImGuizmo::IsUsing());
+    } else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S)) {  // command: level.save
+        ui_.Run("level.save");
+    } else if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_P)) {  // command: window.command_list
+        ui_.Run("window.command_list");
+    }
+    MenuBar();
+    StatusBar();
+    Layout();
+    if (BeginWindow("Scene")) {
+        SceneWindow(camera);
+    } else {
+        scene_hovered_ = false;
+    }
+    ImGui::End();
+    if (BeginWindow("Level")) {
+        LevelWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("Inspector")) {
+        InspectorWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("Land")) {
+        land_.Window();
+    }
+    ImGui::End();
+    if (BeginWindow("Files")) {
+        FilesWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("Console")) {
+        ConsoleWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("History")) {
+        HistoryWindow();
+    }
+    ImGui::End();
+    CommandList();
+    Dialogs();
+    focus_window_.clear();
+    if (focus_files_ > 0 && --focus_files_ == 0) {
+        focus_window_ = "Files";
+    }
+    // A drag of a slider or a handle is one step to undo, from its start to its end.
+    if (commands_.IsLive() && !ImGui::IsAnyItemActive() && !ImGuizmo::IsUsing()) {
+        commands_.EndLive();
+    }
+}
+
+// A window that can be closed and shown again (window.show). ImGui::End follows either way.
+bool EditorApp::BeginWindow(const char* name) {
+    if (focus_window_ == name) {
+        closed_windows_.erase(name);
+        ImGui::SetNextWindowFocus();
+    }
+    if (closed_windows_.count(name) != 0) {
+        // Dear ImGui wants its End all the same: an empty window out of the way.
+        ImGui::SetNextWindowSize(ImVec2(1.0f, 1.0f));
+        ImGui::SetNextWindowPos(ImVec2(-100.0f, -100.0f));
+        ImGui::Begin("##closed", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoFocusOnAppearing);
+        return false;
+    }
+    bool open = true;
+    const bool is_scene = std::strcmp(name, "Scene") == 0;
+    if (is_scene) {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    }
+    const bool visible = ImGui::Begin(name, &open, is_scene ? ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse : ImGuiWindowFlags_None);
+    if (is_scene) {
+        ImGui::PopStyleVar();
+    }
+    if (!open) {
+        closed_windows_.insert(name);
+    }
+    return visible;
+}
+
+// Where the windows are docked the first time, and after window.reset_layout.
+void EditorApp::Layout() {
+    const ImGuiID root = ImGui::GetID("poligon_dock");
+    ImGui::DockSpaceOverViewport(root, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
+    const ImGuiDockNode* node = ImGui::DockBuilderGetNode(root);
+    const bool empty = node == nullptr || node->IsEmpty();
+    const ImVec2 room = ImGui::GetMainViewport()->WorkSize;
+    if ((layout_made_ && !reset_layout_) || room.x <= 0.0f || room.y <= 0.0f) {  // a minimized window has no room
+        return;
+    }
+    if (empty || reset_layout_) {
+        ImGui::DockBuilderRemoveNode(root);
+        ImGui::DockBuilderAddNode(root, ImGuiDockNodeFlags_DockSpace);
+        ImGui::DockBuilderSetNodeSize(root, ImGui::GetMainViewport()->WorkSize);
+        ImGuiID middle = root;
+        const ImGuiID right = ImGui::DockBuilderSplitNode(middle, ImGuiDir_Right, 0.25f, nullptr, &middle);
+        const ImGuiID bottom = ImGui::DockBuilderSplitNode(middle, ImGuiDir_Down, 0.3f, nullptr, &middle);
+        const ImGuiID left = ImGui::DockBuilderSplitNode(middle, ImGuiDir_Left, 0.22f, nullptr, &middle);
+        ImGui::DockBuilderDockWindow("Scene", middle);
+        ImGui::DockBuilderDockWindow("Level", left);
+        ImGui::DockBuilderDockWindow("Inspector", right);
+        ImGui::DockBuilderDockWindow("Land", right);
+        ImGui::DockBuilderDockWindow("Files", bottom);
+        ImGui::DockBuilderDockWindow("Console", bottom);
+        ImGui::DockBuilderDockWindow("History", bottom);
+        ImGui::DockBuilderFinish(root);
+        closed_windows_.clear();
+        focus_files_ = 3;  // once the windows are docked
+    }
+    layout_made_ = true;
+    reset_layout_ = false;
+}
+
+void EditorApp::MenuBar() {
+    if (!ImGui::BeginMainMenuBar()) {
+        return;
+    }
+    if (ImGui::BeginMenu("File")) {
+        ui_.MenuItem("project.new", {}, "New project...");
+        ui_.MenuItem("project.open", {}, "Open project...");
+        ui_.MenuItem("project.cook", {}, nullptr, false, !project_.path.empty());
+        ImGui::Separator();
+        ui_.MenuItem("level.new");
+        ui_.MenuItem("level.open", {}, "Open level...");
+        ui_.MenuItem("level.save");
+        ui_.MenuItem("level.save_as", {}, "Save as...");
+        ImGui::Separator();
+        ui_.MenuItem("commands.run_script", {}, "Run commands from a file...");
+        ui_.MenuItem("history.save_commands", {}, "Save commands to a file...");
+        ImGui::Separator();
+        ui_.MenuItem("editor.quit");
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Edit")) {
+        ui_.MenuItem("history.undo", {}, nullptr, false, document_.CanUndo());
+        ui_.MenuItem("history.redo", {}, nullptr, false, document_.CanRedo());
+        ImGui::Separator();
+        ui_.MenuItem("selection.duplicate");
+        ui_.MenuItem("selection.delete");
+        ui_.MenuItem("entity.add");
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("View")) {
+        ui_.MenuItem("view.move", {}, nullptr, operation_ == ImGuizmo::TRANSLATE);
+        ui_.MenuItem("view.turn", {}, nullptr, operation_ == ImGuizmo::ROTATE);
+        ui_.MenuItem("view.scale", {}, nullptr, operation_ == ImGuizmo::SCALE);
+        ui_.MenuItem("view.handle_space", {{"space", mode_ == ImGuizmo::WORLD ? "entity" : "world"}}, "Handle in the world's axes", mode_ == ImGuizmo::WORLD);
+        ImGui::Separator();
+        ui_.MenuItem("view.focus");
+        ui_.MenuItem("view.go_to_start");
+        ui_.MenuItem("view.picture", {}, "Save a picture...");
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Windows")) {
+        for (const char* name : kWindows) {
+            ui_.MenuItem("window.show", {{"name", name}}, name, closed_windows_.count(name) == 0);
+        }
+        ImGui::Separator();
+        ui_.MenuItem("window.command_list");
+        ui_.MenuItem("window.reset_layout");
+        ImGui::EndMenu();
+    }
+    if (!config_.game_program.empty()) {
+        ui_.MenuItem("play.run", {}, "Play");
+    }
+    ImGui::EndMainMenuBar();
+}
+
+void EditorApp::StatusBar() {
+    const float height = ImGui::GetFrameHeight() + 4.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 2.0f));
+    if (ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down, height, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking)) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s%s   |   %s", document_.GetPath().empty() ? "(new level)" : document_.GetPath().c_str(), document_.IsDirty() ? " *" : "",
+                    message_.c_str());
+        ShowTooltip("Right mouse held over the scene: look around, W A S D fly, E and Q up and down, Shift faster. Wheel: forward and back. Ctrl+P: every command.");
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
+// --- The scene ---
+
+void EditorApp::SceneWindow(const Camera& camera) {
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+    ImVec2 size = ImGui::GetContentRegionAvail();
+    size.x = std::max(size.x, 16.0f);
+    size.y = std::max(size.y, 16.0f);
+    scene_size_ = size;
+    ImGui::SetNextItemAllowOverlap();
+    ImGui::Image(static_cast<ImTextureID>(renderer_.GetDebugUiTexture(renderer_.GetRenderTargetTexture(scene_target_))), size);
+    scene_hovered_ = ImGui::IsItemHovered();
+    const float aspect = size.x / size.y;
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const EditorRay ray = GetRay(camera, (mouse.x - corner.x) / size.x, (mouse.y - corner.y) / size.y, aspect);
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("poligon_item")) {
+            const std::string text(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize));
+            Item item;
+            item.kind = static_cast<ItemKind>(text[0] - 'a');
+            item.name = text.substr(1);
+            DropItem(item, FindPlace(ray));
+        }
+        ImGui::EndDragDropTarget();
+    }
+    Handles(camera, corner, size);
+    if (scene_hovered_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
+        const EditorSelection picked = document_.Pick(ray);
+        if (picked.entity) {
+            ui_.Run("selection.set", {{"entity", document_.GetEntityPath(picked.entity)}});
+        } else if (picked.object >= 0) {
+            ui_.Run("selection.set", {{"object", std::to_string(picked.object)}});
+        } else {
+            ui_.Run("selection.clear");
+        }
+    }
+}
+
+// The handles on what is selected.
+void EditorApp::Handles(const Camera& camera, const ImVec2& corner, const ImVec2& size) {
+    const glm::vec3 forward(glm::normalize(camera.target - camera.position));
+    const glm::vec3 right = glm::normalize(glm::cross(forward, camera.up));
+    const glm::vec3 up = glm::cross(right, forward);
+    const glm::mat4 view = glm::lookAt(glm::vec3(0.0f), forward, up);
+    const glm::mat4 projection = glm::perspective(glm::radians(camera.vertical_fov_degrees), size.x / size.y, camera.near_plane, camera.far_plane);
+    ImGuizmo::SetOrthographic(false);
+    ImGuizmo::SetDrawlist();
+    ImGuizmo::SetRect(corner.x, corner.y, size.x, size.y);
+
+    const EditorSelection selection = document_.GetSelection();
+    if (selection.entity && selection.entity.is_alive()) {
+        const WorldTransform place = document_.GetWorldTransform(selection.entity);
+        glm::mat4 matrix = glm::translate(glm::mat4(1.0f), glm::vec3(place.position - camera.position)) * glm::mat4_cast(place.rotation) *
+                           glm::scale(glm::mat4(1.0f), place.scale);
+        if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation_, mode_, &matrix[0][0])) {
+            if (selection.entity.has<AttachToJoint>()) {
+                return;  // placed by its joint: its Transform is changed in the inspector
+            }
+            glm::vec3 translation;
+            glm::vec3 degrees;
+            glm::vec3 scale;
+            ImGuizmo::DecomposeMatrixToComponents(&matrix[0][0], &translation.x, &degrees.x, &scale.x);
+            Transform local(camera.position + glm::dvec3(translation),
+                            glm::normalize(glm::quat_cast(glm::mat3(matrix) * glm::mat3(glm::scale(glm::mat4(1.0f), 1.0f / scale)))), scale);
+            const flecs::entity parent = selection.entity.parent();
+            if (parent && parent.has<Transform>()) {
+                const WorldTransform base = document_.GetWorldTransform(parent);
+                const glm::quat inverse = glm::inverse(base.rotation);
+                local.position = glm::dvec3((inverse * glm::vec3(local.position - base.position)) / base.scale);
+                local.rotation = glm::normalize(inverse * local.rotation);
+                local.scale = local.scale / base.scale;
+            }
+            const std::string path = document_.GetEntityPath(selection.entity);
+            commands_.BeginLive(path);
+            CommandCall call;
+            call.name = "entity.place";
+            call.arguments["entity"] = path;
+            // Only what the handle moves: the rest stays exactly as it is.
+            if (operation_ == ImGuizmo::TRANSLATE) {
+                call.arguments["position"] = FormatNumbers(&local.position.x, 3);
+            } else if (operation_ == ImGuizmo::ROTATE) {
+                const float rotation[4] = {local.rotation.x, local.rotation.y, local.rotation.z, local.rotation.w};
+                call.arguments["rotation"] = FormatNumbers(rotation, 4);
+            } else {
+                call.arguments["scale"] = FormatNumbers(&local.scale.x, 3);
+            }
+            commands_.RunLive(call);
+        }
+    } else if (selection.object >= 0) {
+        const Transform place = document_.GetObjectTransform(selection.object);
+        glm::mat4 matrix = glm::translate(glm::mat4(1.0f), glm::vec3(place.position - camera.position)) * glm::mat4_cast(place.rotation) *
+                           glm::scale(glm::mat4(1.0f), place.scale);
+        const ImGuizmo::OPERATION operation = operation_ == ImGuizmo::TRANSLATE ? ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Z
+                                              : operation_ == ImGuizmo::ROTATE  ? ImGuizmo::ROTATE_Y
+                                                                                : ImGuizmo::SCALE_XU;
+        if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation, ImGuizmo::WORLD, &matrix[0][0])) {
+            glm::vec3 translation;
+            glm::vec3 degrees;
+            glm::vec3 scale;
+            ImGuizmo::DecomposeMatrixToComponents(&matrix[0][0], &translation.x, &degrees.x, &scale.x);
+            const glm::dvec3 at = camera.position + glm::dvec3(translation);
+            const glm::vec3 axis = glm::mat3(matrix) * glm::vec3(0.0f, 0.0f, 1.0f);
+            const float turn = glm::degrees(std::atan2(axis.x, axis.z));
+            commands_.BeginLive();
+            CommandCall call;
+            call.name = "object.set";
+            call.arguments["object"] = std::to_string(selection.object);
+            if (operation_ == ImGuizmo::TRANSLATE) {
+                call.arguments["x"] = FormatNumbers(&at.x, 1);
+                call.arguments["z"] = FormatNumbers(&at.z, 1);
+            } else if (operation_ == ImGuizmo::ROTATE) {
+                call.arguments["turn"] = FormatNumbers(&turn, 1);
+            } else {
+                call.arguments["scale"] = FormatNumbers(&scale.x, 1);
+            }
+            commands_.RunLive(call);
+        }
+    }
+}
+
+// --- The level's tree ---
+
+void EditorApp::EntityNode(flecs::entity entity) {
+    const std::vector<flecs::entity> children = document_.GetScene().GetChildren(entity);
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth;
+    if (children.empty()) {
+        flags |= ImGuiTreeNodeFlags_Leaf;
+    }
+    if (document_.GetSelection().entity == entity) {
+        flags |= ImGuiTreeNodeFlags_Selected;
+    }
+    const std::string path = document_.GetEntityPath(entity);
+    std::string label = entity.name().c_str();
+    if (label.empty()) {
+        label = "(entity)";
+    }
+    const std::string prefab = document_.GetScene().GetPrefab(entity);
+    if (!prefab.empty()) {
+        label += "  [" + prefab + "]";
+    }
+    const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<std::uintptr_t>(entity.id())), flags, "%s", label.c_str());
+    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+        ui_.Run("selection.set", {{"entity", path}});
+    }
+    if (ImGui::BeginDragDropSource()) {
+        ImGui::SetDragDropPayload("poligon_entity", path.data(), path.size());
+        ImGui::TextUnformatted(label.c_str());
+        ImGui::EndDragDropSource();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("poligon_entity")) {
+            ui_.Run("entity.reparent", {{"entity", std::string(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize))}, {"parent", path}});
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (open) {
+        for (const flecs::entity child : children) {
+            if (child.is_alive()) {
+                EntityNode(child);
+            }
+        }
+        ImGui::TreePop();
+    }
+}
+
+void EditorApp::LevelWindow() {
+    ui_.SmallButton("entity.add", {}, "+ entity");
+    ImGui::SameLine();
+    ImGui::TextDisabled("(drop here: top level)");
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("poligon_entity")) {
+            ui_.Run("entity.reparent", {{"entity", std::string(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize))}, {"parent", ""}});
+        }
+        ImGui::EndDragDropTarget();
+    }
+    ImGui::SeparatorText("Entities");
+    for (const flecs::entity root : document_.GetScene().GetRoots()) {
+        if (root.is_alive()) {
+            EntityNode(root);
+        }
+    }
+    ImGui::SeparatorText("Things put by hand (objects)");
+    for (size_t i = 0; i < document_.GetLevel().objects.size(); ++i) {
+        const std::string label = document_.GetLevel().objects[i].asset + "##object" + std::to_string(i);
+        ui_.Selectable("selection.set", {{"object", std::to_string(i)}}, label.c_str(), document_.GetSelection().object == static_cast<int>(i));
+    }
+}
+
+// --- The inspector ---
+
+// One member of a component as a widget; changes are the command entity.set.
+void EditorApp::MemberWidget(flecs::entity entity, const std::string& entity_path, flecs::entity_t component, const ecs_member_t& member) {
+    flecs::world& world = document_.GetWorld();
+    const std::string component_name = ecs_get_name(world.c_ptr(), component);
+    const std::string path = component_name + "." + member.name;
+    const char* data = static_cast<const char*>(entity.get(component)) + member.offset;
+    const std::string label = std::string(member.name) + "##" + path;
+    const auto call = [&](const std::string& value) {
+        CommandCall set;
+        set.name = "entity.set";
+        set.arguments = {{"entity", entity_path}, {"member", path}, {"value", value}};
+        return set;
+    };
+    const auto set = [&](const std::string& value) {
+        commands_.BeginLive(entity_path);
+        const CommandResult result = commands_.RunLive(call(value));
+        if (!result.ok) {
+            Say(FormatCommandResult(result), true);
+        }
+    };
+    const auto activated = [&]() {
+        if (ImGui::IsItemActivated()) {
+            commands_.BeginLive(entity_path);
+        }
+    };
+    const MemberDescription* description = document_.GetScene().FindDescription(path);
+    float low = 0.0f;
+    float high = 0.0f;
+    if (description != nullptr && description->minimum < description->maximum) {
+        low = static_cast<float>(description->minimum);
+        high = static_cast<float>(description->maximum);
+    }
+    const ImGuiSliderFlags clamp = low < high ? ImGuiSliderFlags_AlwaysClamp : ImGuiSliderFlags_None;
+    const auto tooltip = [&]() {
+        std::string text = description != nullptr ? description->text + "\n" : std::string();
+        text += path;
+        if (low < high) {
+            char range[80];
+            std::snprintf(range, sizeof(range), "   (%g to %g)", static_cast<double>(low), static_cast<double>(high));
+            text += range;
+        }
+        ShowTooltip(text);
+    };
+    const flecs::entity_t type = member.type;
+    if (member.count > 1) {
+        ImGui::TextDisabled("%s: (array)", member.name);
+    } else if (type == world.component<float>().id()) {
+        float value;
+        std::memcpy(&value, data, sizeof(value));
+        if (ImGui::DragFloat(label.c_str(), &value, 0.01f, low, high, "%.3f", clamp)) {
+            set(FormatNumbers(&value, 1));
+        }
+        activated();
+    } else if (type == world.component<double>().id()) {
+        double value;
+        std::memcpy(&value, data, sizeof(value));
+        if (ImGui::DragScalar(label.c_str(), ImGuiDataType_Double, &value, 0.01f)) {
+            set(FormatNumbers(&value, 1));
+        }
+        activated();
+    } else if (type == world.component<bool>().id()) {
+        bool value;
+        std::memcpy(&value, data, sizeof(value));
+        if (ImGui::Checkbox(label.c_str(), &value)) {  // command: entity.set
+            set(value ? "1" : "0");
+        }
+    } else if (type == world.component<glm::vec3>().id()) {
+        glm::vec3 value;
+        std::memcpy(&value, data, sizeof(value));
+        if (ImGui::DragFloat3(label.c_str(), &value.x, 0.01f)) {
+            set(FormatNumbers(&value.x, 3));
+        }
+        activated();
+    } else if (type == world.component<glm::dvec3>().id()) {
+        glm::dvec3 value;
+        std::memcpy(&value, data, sizeof(value));
+        if (ImGui::DragScalarN(label.c_str(), ImGuiDataType_Double, &value.x, 3, 0.01f)) {
+            set(FormatNumbers(&value.x, 3));
+        }
+        activated();
+    } else if (type == world.component<glm::quat>().id()) {
+        glm::quat value;
+        std::memcpy(&value, data, sizeof(value));
+        glm::vec3 degrees = glm::degrees(glm::eulerAngles(value));
+        if (ImGui::DragFloat3((std::string(member.name) + " (degrees)##" + path).c_str(), &degrees.x, 0.5f)) {
+            const glm::quat turned = glm::normalize(glm::quat(glm::radians(degrees)));
+            const float rotation[4] = {turned.x, turned.y, turned.z, turned.w};
+            set(FormatNumbers(rotation, 4));
+        }
+        activated();
+    } else if (type == world.component<Color>().id()) {
+        Color value;
+        std::memcpy(&value, data, sizeof(value));
+        if (ImGui::ColorEdit4(label.c_str(), &value.r, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
+            set(FormatNumbers(&value.r, 4));
+        }
+        activated();
+    } else if (type == world.component<AssetRef>().id()) {
+        AssetRef value;
+        std::memcpy(&value, data, sizeof(value));
+        const std::string name = document_.GetScene().GetAssetName(value);
+        const bool is_sound = component == world.component<SoundSource>().id();
+        const std::vector<std::string>& choices = is_sound ? sounds_ : models_;
+        const bool open = ImGui::BeginCombo(label.c_str(), name.empty() ? "-" : name.c_str());
+        // A model or a sound dropped here from the files.
+        if (ImGui::BeginDragDropTarget()) {
+            const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("poligon_item");
+            if (payload != nullptr) {
+                const std::string text(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize));
+                if (static_cast<ItemKind>(text[0] - 'a') == (is_sound ? ItemKind::Sound : ItemKind::Model)) {
+                    ui_.Run(call(text.substr(1)));
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (open) {
+            ui_.Selectable("entity.set", call("-").arguments, "-", name.empty());
+            for (const std::string& choice : choices) {
+                ui_.Selectable("entity.set", call(choice).arguments, choice.c_str(), choice == name);
+            }
+            ImGui::EndCombo();
+        }
+    } else {
+        std::string now;
+        for (const std::string& line : document_.GetScene().GetComponentLines(entity, component, false)) {
+            if (line.rfind(path + " ", 0) == 0) {
+                now = line.substr(path.size() + 1);
+            }
+        }
+        if (ecs_has(world.c_ptr(), type, EcsEnum)) {
+            if (ImGui::BeginCombo(label.c_str(), now.c_str())) {
+                std::vector<std::string> names;
+                world.entity(type).children([&](flecs::entity constant) { names.push_back(constant.name().c_str()); });
+                for (const std::string& name : names) {
+                    ui_.Selectable("entity.set", call(name).arguments, name.c_str(), name == now);
+                }
+                ImGui::EndCombo();
+            }
+        } else {
+            // Anything else (whole numbers, clips and joints by name, structs of the game): as text.
+            char buffer[256];
+            std::snprintf(buffer, sizeof(buffer), "%s", now.c_str());
+            if (ImGui::InputText(label.c_str(), buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
+                ui_.Run(call(buffer));
+            }
+        }
+    }
+    tooltip();
+}
+
+void EditorApp::InspectorWindow() {
+    const EditorSelection selection = document_.GetSelection();
+    if (selection.entity && selection.entity.is_alive()) {
+        EntityInspector(selection.entity);
+    } else if (selection.object >= 0) {
+        ObjectInspector(selection.object);
+    } else {
+        ImGui::TextDisabled("Nothing selected. Click in the scene or in the Level window.");
+    }
+}
+
+void EditorApp::EntityInspector(flecs::entity entity) {
+    flecs::world& world = document_.GetWorld();
+    const std::string entity_path = document_.GetEntityPath(entity);
+    char name[128];
+    std::snprintf(name, sizeof(name), "%s", entity.name().c_str());
+    if (ImGui::InputText("name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        ui_.Run("entity.rename", {{"entity", entity_path}, {"name", name}});
+        return;
+    }
+    const std::string prefab = document_.GetScene().GetPrefab(entity);
+    if (!prefab.empty()) {
+        ImGui::TextDisabled("from prefab %s", prefab.c_str());
+    }
+    for (const flecs::entity_t component : document_.GetScene().GetComponents()) {
+        if (!entity.is_alive() || !entity.has(component)) {
+            continue;
+        }
+        const std::string component_name = ecs_get_name(world.c_ptr(), component);
+        bool keep = true;
+        const bool can_remove = component != world.component<Transform>().id();
+        const bool open = ImGui::CollapsingHeader(component_name.c_str(), can_remove ? &keep : nullptr, ImGuiTreeNodeFlags_DefaultOpen);
+        if (const MemberDescription* description = document_.GetScene().FindDescription(component_name)) {
+            ShowTooltip(description->text);
+        }
+        if (open) {
+            if (const EcsStruct* structure = ecs_get(world.c_ptr(), component, EcsStruct)) {
+                const int count = ecs_vec_count(&structure->members);
+                const ecs_member_t* members = ecs_vec_first_t(&structure->members, ecs_member_t);
+                for (int i = 0; i < count; ++i) {
+                    MemberWidget(entity, entity_path, component, members[i]);
+                }
+            }
+        }
+        if (!keep) {
+            ui_.Run("component.remove", {{"entity", entity_path}, {"component", component_name}});
+            return;
+        }
+    }
+    if (ImGui::BeginCombo("##add", "add a component")) {
+        for (const flecs::entity_t component : document_.GetScene().GetComponents()) {
+            const std::string component_name = ecs_get_name(world.c_ptr(), component);
+            if (!entity.has(component)) {
+                ui_.Selectable("component.add", {{"entity", entity_path}, {"component", component_name}}, component_name.c_str(), false);
+                if (const MemberDescription* description = document_.GetScene().FindDescription(component_name)) {
+                    ShowTooltip(description->text);
+                }
+            }
+        }
+        ImGui::EndCombo();
+    }
+}
+
+void EditorApp::ObjectInspector(int index) {
+    const LevelObject object = document_.GetLevel().objects[static_cast<size_t>(index)];
+    ImGui::Text("object %s", object.asset.c_str());
+    const auto set = [&](const std::map<std::string, std::string>& values) {
+        commands_.BeginLive();
+        CommandCall call;
+        call.name = "object.set";
+        call.arguments = values;
+        call.arguments["object"] = std::to_string(index);
+        commands_.RunLive(call);
+    };
+    const auto activated = [&]() {
+        if (ImGui::IsItemActivated()) {
+            commands_.BeginLive();
+        }
+    };
+    glm::dvec2 position = object.position;
+    if (ImGui::DragScalarN("x, z", ImGuiDataType_Double, &position.x, 2, 0.05f)) {
+        set({{"x", FormatNumbers(&position.x, 1)}, {"z", FormatNumbers(&position.y, 1)}});
+    }
+    activated();
+    float turn = object.turn_degrees;
+    if (ImGui::DragFloat("turn (degrees)", &turn, 0.5f)) {
+        set({{"turn", FormatNumbers(&turn, 1)}});
+    }
+    activated();
+    float scale = object.scale;
+    if (ImGui::DragFloat("scale", &scale, 0.01f, 0.01f, 100.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+        set({{"scale", FormatNumbers(&scale, 1)}});
+    }
+    activated();
+}
+
+} // namespace poligon

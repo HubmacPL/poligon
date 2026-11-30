@@ -6,13 +6,13 @@
 
 namespace poligon {
 
-void EditorCamera::Update(FreeCamera& camera) {
+void EditorCamera::Update(FreeCamera& camera, bool over_picture) {
     const ImGuiIO& io = ImGui::GetIO();
     // A button counts when it went down over the picture, until it is let go.
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && !io.WantCaptureMouse) {
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && over_picture) {
         flying_ = true;
     }
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) && !io.WantCaptureMouse) {
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) && over_picture) {
         looking_ = true;
     }
     flying_ = flying_ && ImGui::IsMouseDown(ImGuiMouseButton_Right);
@@ -21,7 +21,7 @@ void EditorCamera::Update(FreeCamera& camera) {
         camera.Turn(-io.MouseDelta.x * 0.2f, -io.MouseDelta.y * 0.2f);
     }
     const float faster = io.KeyShift ? 5.0f : 1.0f;
-    if (!io.WantCaptureMouse && io.MouseWheel != 0.0f) {
+    if (over_picture && io.MouseWheel != 0.0f) {
         camera.Move(io.MouseWheel * 2.0f * faster, 0.0f, 0.0f);
     }
     if (io.WantTextInput || io.KeyCtrl) {

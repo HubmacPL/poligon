@@ -140,6 +140,27 @@ void Renderer::DestroyRenderTarget(RenderTargetHandle handle) {
     impl.SwapView(target.view);
     impl.textures[target.texture.id - 1] = nullptr;
     target.alive = false;
+    if (impl.main_target == handle.id) {
+        impl.main_target = 0;
+    }
+}
+
+void Renderer::SetMainRenderTarget(RenderTargetHandle handle) {
+    if (impl_->in_frame) {
+        FatalError("Renderer::SetMainRenderTarget: called between BeginFrame and EndFrame");
+    }
+    if (handle.id != 0) {
+        FindTarget(impl_->render_targets, handle, "Renderer::SetMainRenderTarget");
+    }
+    impl_->main_target = handle.id;
+}
+
+void Renderer::CaptureRenderTarget(RenderTargetHandle handle, Image& image) {
+    if (impl_->in_frame || !impl_->has_finished_frame) {
+        FatalError("Renderer::CaptureRenderTarget: call it after EndFrame");
+    }
+    const RenderTargetData& target = FindTarget(impl_->render_targets, handle, "Renderer::CaptureRenderTarget");
+    impl_->DownloadPicture(target.view.output_target, target.view.width, target.view.height, image);
 }
 
 TextureHandle Renderer::GetRenderTargetTexture(RenderTargetHandle handle) const {

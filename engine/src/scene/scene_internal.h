@@ -29,6 +29,7 @@ struct Scene::Impl {
     flecs::world& world;
     SceneServices services;
     std::vector<flecs::entity_t> components;
+    std::map<std::string, MemberDescription> descriptions;
     std::map<std::uint64_t, std::string> asset_names;
     std::map<std::uint64_t, const LoadedModel*> models;
     std::map<std::uint64_t, SoundHandle> sounds;
@@ -61,6 +62,7 @@ struct Scene::Impl {
     flecs::query<Transform, CharacterController, const PhysicsLink> character_output_query;
 
     void CreateSystems(Scene& scene);
+    void DescribeOwnComponents();
     void Shutdown();
     flecs::entity MakeEntity(const std::string& name, flecs::entity parent);
     const LoadedModel* GetModel(AssetRef model, const std::string& name);

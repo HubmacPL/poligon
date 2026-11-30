@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include "poligon/assets/assets.h"
+#include "poligon/editor/commands.h"
 #include "poligon/editor/editor.h"
 #include "poligon/scene/scene_level.h"
 #include "poligon/world/level_land.h"
@@ -19,6 +20,7 @@ struct Snapshot {
     std::string text;
     int selected_entity = -1;  // index in Scene::ListEntities
     int selected_object = -1;
+    EditorStep step;  // what was done from here
 };
 
 // Ray against a box [low, high] in an entity's own space; the distance along the ray, or -1.
@@ -51,6 +53,14 @@ double HitBox(const EditorRay& ray, const glm::dvec3& position, const glm::quat&
     return std::max(near_t, 0.0f);
 }
 
+// The command that puts a whole level here.
+std::string MakeSetTextCommand(const std::string& text) {
+    CommandCall call;
+    call.name = "level.set_text";
+    call.arguments["text"] = text;
+    return FormatCommand(call);
+}
+
 WorldTransform ComposeTransform(const WorldTransform& parent, const Transform& local) {
     WorldTransform out;
     out.position = parent.position + glm::dvec3(parent.rotation * (parent.scale * glm::vec3(local.position)));
@@ -76,6 +86,7 @@ struct EditorDocument::Impl {
     EditorSelection selection;
     std::vector<Snapshot> undo;
     std::vector<Snapshot> redo;
+    std::vector<Snapshot> kept_redo;  // while a change goes on that may come to nothing
     int change_depth = 0;
     const LevelLand* land = nullptr;
     // The heights of things put by hand, found again only when the thing changes: asking the land
@@ -108,13 +119,17 @@ struct EditorDocument::Impl {
             return;
         }
         undo.push_back(Take());
-        redo.clear();
+        kept_redo.clear();
+        kept_redo.swap(redo);
     }
 
     // After a change that turned out to change nothing (or failed): forget the step.
     void ForgetIfSame() {
         if (change_depth == 0 && !undo.empty() && undo.back().text == Text()) {
             undo.pop_back();
+            if (redo.empty()) {
+                redo.swap(kept_redo);
+            }
         }
     }
 
@@ -321,6 +336,22 @@ std::string EditorDocument::GetText() const {
     return KeepLevelComments(impl_->source_text, impl_->Text());
 }
 
+std::string EditorDocument::GetLevelText() const {
+    return impl_->Text();
+}
+
+bool EditorDocument::ReplaceText(const std::string& text, std::string& error) {
+    Impl& impl = *impl_;
+    const Snapshot before = impl.Take();
+    impl.Remember();
+    if (!impl.Load(text, error)) {
+        impl.Restore(before);
+        impl.ForgetIfSame();
+        return false;
+    }
+    return true;
+}
+
 bool EditorDocument::IsChangedOnDisk() const {
     std::string text;
     return IsChangedOnDisk(text);
@@ -347,7 +378,9 @@ bool EditorDocument::Reload(std::string& error) {
         error = "nothing to read again";
         return false;
     }
-    const Snapshot before = impl.Take();
+    Snapshot before = impl.Take();
+    before.step.label = "level.reload";
+    before.step.author = "another program";
     const std::string selected = impl.selection.entity ? impl.selection.entity.name().c_str() : "";
     if (!impl.Load(text, error)) {
         impl.Restore(before);
@@ -357,6 +390,7 @@ bool EditorDocument::Reload(std::string& error) {
     impl.undo.push_back(before);
     impl.redo.clear();
     impl.saved_text = impl.Text();
+    impl.undo.back().step.commands = {MakeSetTextCommand(impl.saved_text)};
     impl.source_text = text;
     impl.file_text = text;
     if (!selected.empty()) {
@@ -391,6 +425,53 @@ flecs::world& EditorDocument::GetWorld() {
 
 Level& EditorDocument::GetLevel() {
     return impl_->level;
+}
+
+flecs::entity EditorDocument::FindEntity(const std::string& path) const {
+    const Impl& impl = *impl_;
+    std::vector<flecs::entity> siblings = impl.scene->GetRoots();
+    flecs::entity found;
+    size_t start = 0;
+    while (start <= path.size()) {
+        const size_t slash = std::min(path.find('/', start), path.size());
+        const std::string part = path.substr(start, slash - start);
+        found = flecs::entity();
+        int unnamed = 0;
+        for (const flecs::entity entity : siblings) {
+            const std::string name = entity.name().c_str();
+            if (name.empty() ? part == "#" + std::to_string(unnamed++) : part == name) {
+                found = entity;
+                break;
+            }
+        }
+        if (!found || slash == path.size()) {
+            return found;
+        }
+        siblings = impl.scene->GetChildren(found);
+        start = slash + 1;
+    }
+    return flecs::entity();
+}
+
+std::string EditorDocument::GetEntityPath(flecs::entity entity) const {
+    const Impl& impl = *impl_;
+    if (!entity || !entity.is_alive()) {
+        return std::string();
+    }
+    const flecs::entity parent = entity.parent();
+    const bool has_parent = parent && parent.has<SceneEntity>();
+    std::string name = entity.name().c_str();
+    if (name.empty()) {
+        int unnamed = 0;
+        for (const flecs::entity sibling : has_parent ? impl.scene->GetChildren(parent) : impl.scene->GetRoots()) {
+            if (sibling == entity) {
+                break;
+            }
+            unnamed += sibling.name().length() == 0 ? 1 : 0;
+        }
+        name = "#" + std::to_string(unnamed);
+    }
+    return has_parent ? GetEntityPath(parent) + "/" + name : name;
 }
 
 const EditorSelection& EditorDocument::GetSelection() const {
@@ -694,17 +775,49 @@ void EditorDocument::SetLand(const LevelLand* land) {
 }
 
 void EditorDocument::BeginChange() {
+    BeginChange(EditorStep{});
+}
+
+void EditorDocument::BeginChange(const EditorStep& step) {
     Impl& impl = *impl_;
     if (impl.change_depth++ == 0) {
         impl.undo.push_back(impl.Take());
-        impl.redo.clear();
+        impl.undo.back().step = step;
+        impl.kept_redo.clear();
+        impl.kept_redo.swap(impl.redo);
     }
+}
+
+void EditorDocument::CancelChange() {
+    Impl& impl = *impl_;
+    if (impl.change_depth == 0) {
+        return;
+    }
+    impl.change_depth = 0;
+    const Snapshot before = impl.undo.back();
+    impl.undo.pop_back();
+    impl.redo.swap(impl.kept_redo);
+    impl.kept_redo.clear();
+    if (impl.Text() != before.text) {
+        impl.Restore(before);
+    }
+}
+
+void EditorDocument::LabelChange(const EditorStep& step) {
+    if (impl_->change_depth > 0 && !impl_->undo.empty()) {
+        impl_->undo.back().step = step;
+    }
+}
+
+bool EditorDocument::IsChanging() const {
+    return impl_->change_depth > 0;
 }
 
 void EditorDocument::EndChange() {
     Impl& impl = *impl_;
     if (impl.change_depth > 0 && --impl.change_depth == 0) {
         impl.ForgetIfSame();
+        impl.kept_redo.clear();
     }
 }
 
@@ -724,26 +837,87 @@ bool EditorDocument::CanRedo() const {
 }
 
 bool EditorDocument::Undo() {
-    Impl& impl = *impl_;
-    if (impl.undo.empty() || impl.change_depth > 0) {
-        return false;
-    }
-    impl.redo.push_back(impl.Take());
-    const Snapshot snapshot = impl.undo.back();
-    impl.undo.pop_back();
-    impl.Restore(snapshot);
-    return true;
+    return UndoSteps(CountUndoSeries());
 }
 
 bool EditorDocument::Redo() {
+    return RedoSteps(CountRedoSeries());
+}
+
+std::vector<EditorStep> EditorDocument::GetHistory() const {
+    std::vector<EditorStep> steps;
+    for (const Snapshot& snapshot : impl_->undo) {
+        steps.push_back(snapshot.step);
+    }
+    return steps;
+}
+
+std::vector<EditorStep> EditorDocument::GetRedoHistory() const {
+    std::vector<EditorStep> steps;
+    for (auto snapshot = impl_->redo.rbegin(); snapshot != impl_->redo.rend(); ++snapshot) {
+        steps.push_back(snapshot->step);
+    }
+    return steps;
+}
+
+namespace {
+
+// How many at the end of the list belong to the last one's series.
+int CountSeries(const std::vector<Snapshot>& steps) {
+    if (steps.empty()) {
+        return 0;
+    }
+    const std::string& series = steps.back().step.series;
+    int count = 1;
+    while (!series.empty() && static_cast<size_t>(count) < steps.size() && steps[steps.size() - 1 - static_cast<size_t>(count)].step.series == series) {
+        ++count;
+    }
+    return count;
+}
+
+} // namespace
+
+int EditorDocument::CountUndoSeries() const {
+    return CountSeries(impl_->undo);
+}
+
+int EditorDocument::CountRedoSeries() const {
+    return CountSeries(impl_->redo);
+}
+
+// A snapshot in `undo` is the level before its step, one in `redo` the level after it; so a step that
+// moves over takes the level on its other side.
+bool EditorDocument::UndoSteps(int count) {
     Impl& impl = *impl_;
-    if (impl.redo.empty() || impl.change_depth > 0) {
+    if (count <= 0 || static_cast<size_t>(count) > impl.undo.size() || impl.change_depth > 0) {
         return false;
     }
-    impl.undo.push_back(impl.Take());
-    const Snapshot snapshot = impl.redo.back();
-    impl.redo.pop_back();
-    impl.Restore(snapshot);
+    Snapshot after = impl.Take();
+    for (int i = 0; i < count; ++i) {
+        Snapshot before = std::move(impl.undo.back());
+        impl.undo.pop_back();
+        after.step = before.step;
+        impl.redo.push_back(std::move(after));
+        after = std::move(before);
+    }
+    impl.Restore(after);
+    return true;
+}
+
+bool EditorDocument::RedoSteps(int count) {
+    Impl& impl = *impl_;
+    if (count <= 0 || static_cast<size_t>(count) > impl.redo.size() || impl.change_depth > 0) {
+        return false;
+    }
+    Snapshot before = impl.Take();
+    for (int i = 0; i < count; ++i) {
+        Snapshot after = std::move(impl.redo.back());
+        impl.redo.pop_back();
+        before.step = after.step;
+        impl.undo.push_back(std::move(before));
+        before = std::move(after);
+    }
+    impl.Restore(before);
     return true;
 }
 

@@ -2,11 +2,20 @@
 # ImGui, ImGuizmo). Tool side: a released game does not link it.
 find_package(imguizmo CONFIG REQUIRED)
 add_library(poligon_editor STATIC
+  commands.cpp
+  connection.cpp
+  document_commands.cpp
+  command_ui.cpp
   editor_document.cpp
   editor_app.cpp
+  app_commands.cpp
+  editor_windows.cpp
+  editor_tools.cpp
+  thumbnails.cpp
   editor_camera.cpp
   editor_land.cpp
   project_template.cpp
 )
 target_link_libraries(poligon_editor PUBLIC poligon_scene poligon_debug)
-target_link_libraries(poligon_editor PRIVATE poligon_build_options poligon_assets_cook imguizmo::imguizmo)
+# advapi32 (Windows): who may open the local connection.
+target_link_libraries(poligon_editor PRIVATE poligon_build_options poligon_assets_cook imguizmo::imguizmo SDL3::SDL3 advapi32)

@@ -1,0 +1,166 @@
+# Drives a running editor from another program, as an agent does (poligon editor-command): changes,
+# errors, pictures, a script, saving, a level changed on disk, a copy recovered after the editor was
+# killed, and who may connect. Once without a window and, with -Window, once with one.
+# Usage: editor_command_test.ps1 -Editor editor.exe -Tool poligon.exe -Folder FOLDER [-Window]
+param([string]$Editor, [string]$Tool, [string]$Folder, [switch]$Window)
+$ErrorActionPreference = 'Stop'
+$failures = 0
+function Expect([bool]$good, [string]$what) {
+    if (-not $good) { Write-Host "FAIL: $what"; $script:failures++ }
+}
+
+if (Test-Path $Folder) { Remove-Item -Recurse -Force $Folder }
+& $Tool new $Folder command_game | Out-Null
+Expect ($LASTEXITCODE -eq 0) 'a project is made'
+$level = Join-Path $Folder 'levels\start.level'
+# Without the game's own component: this is Poligon's editor, not the game's.
+[IO.File]::WriteAllText($level, ((Get-Content $level) -notmatch 'Spinner' -join "`n") + "`n")
+$project = Join-Path $Folder 'command_game.poligon'
+$data = Join-Path $Folder 'data'
+
+function Start-Editor {
+    $arguments = @("`"$project`"", '--data', "`"$data`"")
+    if (-not $Window) { $arguments += @('--headless', '--serve') }
+    $log = Join-Path $Folder 'editor.log'
+    $process = Start-Process -FilePath $Editor -ArgumentList $arguments -PassThru -WindowStyle Minimized -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $null = $process.Handle  # so that the exit code can be read
+    for ($i = 0; $i -lt 600; $i++) {
+        if ($process.HasExited) { break }
+        if ([IO.Directory]::GetFiles('\\.\pipe\') -contains "\\.\pipe\poligon-editor-$($process.Id)") { return $process }
+        Start-Sleep -Milliseconds 100
+    }
+    Write-Host (Get-Content $log, "$log.err" -Raw)
+    throw 'the editor did not start'
+}
+
+# Runs a command; gives its result as an object. $script:code is the exit code.
+function Send([string[]]$words) {
+    $text = & $Tool editor-command --pid $script:process.Id --json @words
+    $script:code = $LASTEXITCODE
+    return $text | ConvertFrom-Json
+}
+
+# For commands that fail with a message on the error stream, which Windows PowerShell takes for an exception.
+function Send-Quietly {
+    $ErrorActionPreference = "Continue"
+    $null = & $Tool editor-command @args 2>&1
+    $script:code = $LASTEXITCODE
+}
+
+$process = Start-Editor
+try {
+    $info = Send 'editor.info'
+    Expect ($info.ok -and $info.data.entities -eq 6 -and -not $info.data.unsaved -and $info.data.window -eq [bool]$Window) 'the editor says what is open'
+    $list = & $Tool editor-command --list
+    Expect (($list -join "`n") -match "$($process.Id) .*command_game.poligon") 'it is in the list of editors'
+    Expect ((& $Tool editor-command --project $project selection.get) -eq 'nothing') 'and found by its project'
+
+    $added = Send 'entity.add_prefab', 'prefab=crate', 'position=1 0.5 2'
+    Expect ($added.ok -and $added.changes.Count -eq 1 -and $added.changes[0].what -eq 'added' -and $added.data.path -eq 'crate') 'an entity is added'
+    $set = Send 'entity.set', 'entity=sign', 'member=Transform.position', 'value=-3 2.5 -8'
+    Expect ($set.changes[0].where -eq 'sign.Transform.position' -and $set.changes[0].before -eq '-3 1.5 -8' -and $set.changes[0].after -eq '-3 2.5 -8') 'a value with spaces is one argument'
+    $wrong = Send 'entity.set', 'entity=sign', 'member=RigidBody.kind', 'value=Floating'
+    Expect (-not $wrong.ok -and $code -eq 1 -and $wrong.error.argument -eq 'value' -and $wrong.error.allowed -contains 'Dynamic') 'an error says what is allowed'
+    $text = & $Tool editor-command --pid $process.Id history.list
+    Expect ($text[0] -match '^ai: entity.add_prefab' -and $text.Count -eq 2) 'the history names the author, as text for people'
+    Send-Quietly --pid $process.Id --author person entity.list
+    Expect ($code -eq 1) 'nobody is "person" from outside'
+    Send-Quietly --pid $process.Id entity.nothing
+    Expect ($code -eq 1) 'an unknown command is exit code 1'
+    Send-Quietly --pid 4 editor.info
+    Expect ($code -eq 2) 'no editor is exit code 2'
+    $undo = Send 'history.undo'
+    Expect ($undo.ok -and $undo.message -match '^2 steps' -and -not (Send 'editor.info').data.unsaved) 'one undo takes back what the AI did'
+    $null = Send 'history.redo'
+
+    # What is seen.
+    $picture = Join-Path $Folder 'picture.png'
+    $taken = Send 'view.picture', "path=$picture", 'width=320', 'height=180', 'position=0 2 6', 'turn=0', 'tilt=-5'
+    Expect ($taken.ok -and (Get-Item $picture).Length -gt 1000) 'a picture is taken from anywhere'
+    $pick = Send 'view.pick', 'x=0.5', 'y=0.5', 'position=6 5 6', 'turn=0', 'tilt=-89'
+    Expect ($pick.ok -and $pick.data.entity -eq 'ground') 'what is under a point of the picture'
+    $bad = Send 'view.picture', "path=$picture", 'width=9'
+    Expect (-not $bad.ok -and $bad.error.argument -eq 'width') 'a size out of its range is refused'
+    $describe = Send 'describe'
+    Expect ($describe.data.commands.Count -gt 60 -and $describe.data.components.Count -ge 11) 'describe lists everything'
+
+    # A script, and the commands saved: run again they give the same level.
+    $script = Join-Path $Folder 'script.txt'
+    [IO.File]::WriteAllText($script, "poligon-commands 1`n# two lamps`nentity.add name=lamp position=`"0 3 0`"`ncomponent.add component=Light`nselection.duplicate`n")
+    $ran = Send 'commands.run_script', "path=$script"
+    Expect ($ran.ok -and $ran.message -eq '3 commands run') 'a script is run'
+    [IO.File]::WriteAllText($script, "entity.add name=x`nentity.wrong`n")
+    $failed = Send 'commands.run_script', "path=$script"
+    Expect (-not $failed.ok -and $failed.error.line -eq 2 -and $failed.error.file -eq $script) 'a script that fails names its line'
+    $null = Send 'history.undo', 'steps=1'
+    $saved = Join-Path $Folder 'commands.txt'
+    Expect ((Send 'history.save_commands', "path=$saved").ok) 'the commands are saved'
+    $now = (Send 'level.text').data
+    & $Editor $project --headless --data "$Folder\data2" --commands $saved --ticks 1 | Out-Null
+    Expect ($LASTEXITCODE -eq 0) 'they run in an editor without a window'
+    $copy = Join-Path $Folder 'levels\copy.level'
+    [IO.File]::WriteAllText($saved, [IO.File]::ReadAllText($saved) + "level.save_as path=copy`n")
+    & $Editor $project --headless --data "$Folder\data2" --commands $saved --ticks 1 | Out-Null
+    Expect ([IO.File]::ReadAllText($copy) -ceq $now) 'and give the same level to the byte'
+
+    # Saving, and a level changed on disk.
+    Expect (-not (Send 'level.open', 'path=copy').ok) 'a level with unsaved changes is not left'
+    Expect ((Send 'level.save').ok -and [IO.File]::ReadAllText($level) -ceq $now) 'the level is saved'
+    Expect ((Send 'level.open', 'path=copy').ok -and (Send 'level.open', 'path=start').ok) 'another is opened, and the first again'
+    $missing = Send 'level.open', 'path=nowhere'
+    Expect (-not $missing.ok -and $missing.error.allowed -contains 'copy') 'a level that is not there: those that are'
+    $null = Send 'entity.add', 'name=mine'
+    [IO.File]::WriteAllText($level, $now + "entity from_outside`nend`n")
+    if (-not $Window) {  # with a window the editor sees it by itself and asks the person
+        Expect (-not (Send 'level.save').ok) 'a file another program changed is not written over'
+        Expect ((Send 'level.reload').ok -and (Send 'entity.list').message -match 'from_outside') 'it is read again'
+    } else {
+        Expect ((Send 'level.save', 'overwrite=1').ok) 'a file another program changed is written over when told to'
+    }
+    [IO.File]::WriteAllText((Join-Path $Folder 'levels\broken.level'), "poligon-level 1`nentity a`n    NoSuch.member 3`nend`n")
+    $before = (Send 'level.text').data
+    $broken = Send 'level.open', 'path=broken', 'discard=1'
+    Expect (-not $broken.ok -and $broken.error.line -eq 3 -and $broken.error.file -match 'broken.level' -and (Send 'level.text').data -ceq $before) 'a level that does not read is named with its line, and the open one stays'
+
+    # The editor killed with unsaved changes: the next one finds the copy.
+    Expect ((Send 'level.save', 'overwrite=1').ok) 'saved'
+    $null = Send 'entity.add', 'name=almost_lost'
+    $lost = (Send 'level.text').data
+    Expect ((Send 'level.autosave').ok) 'the copy is written'
+    $process.Kill(); $process.WaitForExit()
+    $process = Start-Editor
+    Expect ((Send 'editor.info').data.recoverable) 'the next editor says there is a copy'
+    Expect ((Send 'entity.list').message -notmatch 'almost_lost') 'the file is open, not the copy'
+    $restored = Send 'recovery.restore'
+    Expect ($restored.ok -and $restored.changes[0].where -eq 'almost_lost' -and (Send 'level.text').data -ceq $lost) 'the copy is taken, and what it adds is named'
+    Expect ((Send 'history.undo').ok -and -not (Send 'editor.info').data.unsaved -and -not (Send 'editor.info').data.recoverable) 'one undo goes back to the file'
+
+    # Nobody else on this machine may open the pipe, and nobody over the network.
+    $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', "poligon-editor-$($process.Id)", [IO.Pipes.PipeDirection]::InOut)
+    $pipe.Connect(2000)
+    $rules = $pipe.GetAccessControl().GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $allowed = @($rules | Where-Object { $_.AccessControlType -eq 'Allow' } | ForEach-Object { $_.IdentityReference.Value })
+    $denied = @($rules | Where-Object { $_.AccessControlType -eq 'Deny' } | ForEach-Object { $_.IdentityReference.Value })
+    Expect ($allowed.Count -eq 1 -and $allowed[0] -eq $me -and $denied -contains 'S-1-5-2') 'the pipe lets in this user alone, and nobody over the network'
+    # A request that is none, and a client that goes away in the middle: the editor answers the next.
+    $bytes = [Text.Encoding]::ASCII.GetBytes("nonsense`n")
+    $pipe.Write($bytes, 0, $bytes.Length)
+    $reader = New-Object IO.StreamReader($pipe)
+    Expect ($reader.ReadLine() -match '^failed') 'a request that is none is refused'
+    $bytes = [Text.Encoding]::ASCII.GetBytes('json entity.li')
+    $pipe.Write($bytes, 0, $bytes.Length)
+    $pipe.Dispose()
+    Expect ((Send 'editor.info').ok) 'a client that goes away does not stop the next'
+
+    $null = Send 'entity.add', 'name=unsaved'
+    Expect (-not (Send 'editor.quit').ok) 'the editor does not end with unsaved changes'
+    Expect ((Send 'editor.quit', 'discard=1').ok) 'unless told to'
+    Expect ($process.WaitForExit(20000) -and $process.ExitCode -eq 0) 'it ends cleanly'
+    Expect (@(Get-ChildItem (Join-Path $data 'autosave')).Count -eq 0) 'and leaves no copy'
+} finally {
+    if (-not $process.HasExited) { $process.Kill() }
+}
+if ($failures -gt 0) { Write-Host "$failures check(s) failed"; exit 1 }
+Write-Host 'the editor is driven from outside'
+exit 0

@@ -1,0 +1,914 @@
+// The commands that need nothing but a document: entities, components, things put by hand, the
+// selection, the history, the level's land settings, and "describe".
+#include "document_commands.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+
+#include "json_writer.h"
+#include "poligon/world/level_land.h"
+#include "poligon/world/water.h"
+
+namespace poligon {
+
+namespace {
+
+std::string FormatPosition(const glm::dvec3& value) {
+    char buffer[100];
+    std::snprintf(buffer, sizeof(buffer), "%.17g %.17g %.17g", value.x, value.y, value.z);
+    return buffer;
+}
+
+std::string FormatNumber(double value) {
+    char buffer[40];
+    std::snprintf(buffer, sizeof(buffer), "%.17g", value);
+    return buffer;
+}
+
+std::vector<double> ReadNumbers(const std::string& text) {
+    std::vector<double> values;
+    std::istringstream stream(text);
+    for (std::string word; stream >> word;) {
+        values.push_back(std::strtod(word.c_str(), nullptr));
+    }
+    return values;
+}
+
+std::string ComponentName(EditorDocument& document, flecs::entity_t component) {
+    const char* name = ecs_get_name(document.GetWorld().c_ptr(), component);
+    return name != nullptr ? name : "";
+}
+
+std::vector<std::string> ComponentNames(EditorDocument& document) {
+    std::vector<std::string> names;
+    for (const flecs::entity_t component : document.GetScene().GetComponents()) {
+        names.push_back(ComponentName(document, component));
+    }
+    return names;
+}
+
+flecs::entity_t FindComponent(EditorDocument& document, const std::string& name) {
+    for (const flecs::entity_t component : document.GetScene().GetComponents()) {
+        if (ComponentName(document, component) == name) {
+            return component;
+        }
+    }
+    return 0;
+}
+
+std::vector<std::string> EntityPaths(EditorDocument& document) {
+    std::vector<std::string> paths;
+    for (const flecs::entity entity : document.GetScene().ListEntities()) {
+        paths.push_back(document.GetEntityPath(entity));
+    }
+    return paths;
+}
+
+// The entity an argument names, or the selected one, whose path is then written into the call.
+bool GetEntity(EditorDocument& document, CommandCall& call, CommandResult& result, flecs::entity& entity) {
+    if (call.Has("entity")) {
+        entity = document.FindEntity(call.Get("entity"));
+        if (!entity) {
+            result.Fail("no entity \"" + call.Get("entity") + "\"", EntityPaths(document));
+            result.error.argument = "entity";
+            return false;
+        }
+        return true;
+    }
+    entity = document.GetSelection().entity;
+    if (!entity || !entity.is_alive()) {
+        result.Fail("no entity is named and none is selected", EntityPaths(document));
+        result.error.argument = "entity";
+        return false;
+    }
+    call.arguments["entity"] = document.GetEntityPath(entity);
+    return true;
+}
+
+bool GetObject(EditorDocument& document, CommandCall& call, CommandResult& result, int& index) {
+    const int count = static_cast<int>(document.GetLevel().objects.size());
+    index = call.Has("object") ? static_cast<int>(call.GetNumber("object")) : document.GetSelection().object;
+    if (index < 0 || index >= count) {
+        result.Fail(call.Has("object") ? "there is no thing put by hand number " + call.Get("object") : "no thing put by hand is named or selected",
+                    {count > 0 ? "0 to " + std::to_string(count - 1) : std::string("none")});
+        result.error.argument = "object";
+        return false;
+    }
+    call.arguments["object"] = std::to_string(index);
+    return true;
+}
+
+// The values of an enum type, or nothing.
+std::vector<std::string> EnumValues(EditorDocument& document, flecs::entity_t type) {
+    std::vector<std::string> values;
+    flecs::world& world = document.GetWorld();
+    if (ecs_has(world.c_ptr(), type, EcsEnum)) {
+        world.entity(type).children([&](flecs::entity constant) { values.push_back(constant.name().c_str()); });
+    }
+    return values;
+}
+
+const ecs_member_t* FindMember(EditorDocument& document, flecs::entity_t component, const std::string& name) {
+    const EcsStruct* structure = ecs_get(document.GetWorld().c_ptr(), component, EcsStruct);
+    if (structure == nullptr) {
+        return nullptr;
+    }
+    const int count = ecs_vec_count(&structure->members);
+    const ecs_member_t* members = ecs_vec_first_t(&structure->members, ecs_member_t);
+    for (int i = 0; i < count; ++i) {
+        if (name == members[i].name) {
+            return &members[i];
+        }
+    }
+    return nullptr;
+}
+
+std::vector<std::string> MemberNames(EditorDocument& document, flecs::entity_t component) {
+    std::vector<std::string> names;
+    const EcsStruct* structure = ecs_get(document.GetWorld().c_ptr(), component, EcsStruct);
+    if (structure != nullptr) {
+        const int count = ecs_vec_count(&structure->members);
+        const ecs_member_t* members = ecs_vec_first_t(&structure->members, ecs_member_t);
+        for (int i = 0; i < count; ++i) {
+            names.push_back(ComponentName(document, component) + "." + members[i].name);
+        }
+    }
+    return names;
+}
+
+// Sets one member, with what would have been right when it does not.
+bool SetMember(EditorDocument& document, flecs::entity entity, const std::string& path, const std::string& value, CommandResult& result) {
+    const size_t dot = path.find('.');
+    const flecs::entity_t component = FindComponent(document, path.substr(0, dot));
+    if (component == 0) {
+        result.Fail("no component \"" + path.substr(0, dot) + "\"", ComponentNames(document));
+        result.error.argument = "member";
+        return false;
+    }
+    const size_t second = dot == std::string::npos ? dot : path.find('.', dot + 1);
+    const std::string member_name = dot == std::string::npos ? std::string() : path.substr(dot + 1, second == std::string::npos ? second : second - dot - 1);
+    const ecs_member_t* member = FindMember(document, component, member_name);
+    if (member == nullptr) {
+        result.Fail("no member \"" + path + "\"", MemberNames(document, component));
+        result.error.argument = "member";
+        return false;
+    }
+    const MemberDescription* description = document.GetScene().FindDescription(path);
+    if (description != nullptr && description->minimum < description->maximum) {
+        for (const double number : ReadNumbers(value)) {
+            if (number < description->minimum || number > description->maximum) {
+                std::ostringstream range;
+                range << description->minimum << " to " << description->maximum;
+                result.Fail(value + " is out of the range of " + path + " (" + description->text + ")", {range.str()});
+                result.error.argument = "value";
+                return false;
+            }
+        }
+    }
+    std::string error;
+    if (!document.SetMember(entity, path, value, error)) {
+        std::vector<std::string> allowed = EnumValues(document, member->type);
+        if (allowed.empty()) {
+            for (const std::string& line : document.GetScene().GetDefaultLines(component)) {
+                if (line.rfind(path + " ", 0) == 0) {
+                    allowed.push_back("a value like \"" + line.substr(path.size() + 1) + "\"");
+                }
+            }
+        }
+        result.Fail(path + ": " + error, allowed);
+        result.error.argument = "value";
+        return false;
+    }
+    return true;
+}
+
+void WriteMember(JsonWriter& json, EditorDocument& document, flecs::entity_t component, const ecs_member_t& member, const std::string& initial) {
+    const std::string path = ComponentName(document, component) + "." + member.name;
+    json.BeginObject().Key("name").Text(path).Key("type").Text(ComponentName(document, member.type)).Key("default").Text(initial);
+    const std::vector<std::string> values = EnumValues(document, member.type);
+    if (!values.empty()) {
+        json.Key("values").Texts(values);
+    }
+    if (const MemberDescription* description = document.GetScene().FindDescription(path)) {
+        json.Key("description").Text(description->text);
+        if (description->minimum < description->maximum) {
+            json.Key("minimum").Number(description->minimum).Key("maximum").Number(description->maximum);
+        }
+    }
+    json.EndObject();
+}
+
+void WriteComponent(JsonWriter& json, EditorDocument& document, flecs::entity_t component) {
+    const std::string name = ComponentName(document, component);
+    json.BeginObject().Key("name").Text(name);
+    if (const MemberDescription* description = document.GetScene().FindDescription(name)) {
+        json.Key("description").Text(description->text);
+    }
+    json.Key("members").BeginArray();
+    const std::vector<std::string> defaults = document.GetScene().GetDefaultLines(component);
+    const EcsStruct* structure = ecs_get(document.GetWorld().c_ptr(), component, EcsStruct);
+    const int count = structure != nullptr ? ecs_vec_count(&structure->members) : 0;
+    const ecs_member_t* members = structure != nullptr ? ecs_vec_first_t(&structure->members, ecs_member_t) : nullptr;
+    for (int i = 0; i < count; ++i) {
+        const std::string& line = defaults[static_cast<size_t>(i)];
+        const size_t space = line.find(' ');
+        WriteMember(json, document, component, members[i], space == std::string::npos ? "" : line.substr(space + 1));
+    }
+    json.EndArray().EndObject();
+}
+
+void WriteCommand(JsonWriter& json, const Command& command) {
+    const char* const kinds[] = {"query", "change", "view", "file"};
+    json.BeginObject().Key("name").Text(command.name).Key("title").Text(command.title).Key("kind").Text(kinds[static_cast<int>(command.kind)]);
+    json.Key("description").Text(command.description);
+    if (!command.shortcut.empty()) {
+        json.Key("shortcut").Text(command.shortcut);
+    }
+    json.Key("arguments").BeginArray();
+    for (const CommandParameter& parameter : command.parameters) {
+        json.BeginObject().Key("name").Text(parameter.name).Key("type").Text(parameter.type).Key("required").Bool(parameter.required);
+        json.Key("description").Text(parameter.description);
+        if (!parameter.initial.empty()) {
+            json.Key("default").Text(parameter.initial);
+        }
+        if (!parameter.choices.empty()) {
+            json.Key("values").Texts(parameter.choices);
+        }
+        if (parameter.minimum < parameter.maximum) {
+            json.Key("minimum").Number(parameter.minimum).Key("maximum").Number(parameter.maximum);
+        }
+        json.EndObject();
+    }
+    json.EndArray().EndObject();
+}
+
+void WriteEntity(JsonWriter& json, EditorDocument& document, flecs::entity entity, bool with_values) {
+    json.BeginObject().Key("path").Text(document.GetEntityPath(entity));
+    const std::string prefab = document.GetScene().GetPrefab(entity);
+    if (!prefab.empty()) {
+        json.Key("prefab").Text(prefab);
+    }
+    const glm::dvec3 place = document.GetWorldTransform(entity).position;
+    json.Key("world_position").BeginArray().Number(place.x).Number(place.y).Number(place.z).EndArray();
+    json.Key("components");
+    if (with_values) {
+        json.BeginObject();
+    } else {
+        json.BeginArray();
+    }
+    for (const flecs::entity_t component : document.GetScene().GetComponents()) {
+        if (!entity.has(component)) {
+            continue;
+        }
+        const std::string name = ComponentName(document, component);
+        if (!with_values) {
+            json.Text(name);
+            continue;
+        }
+        json.Key(name).BeginObject();
+        for (const std::string& line : document.GetScene().GetComponentLines(entity, component, false)) {
+            const size_t space = line.find(' ');
+            if (line.size() > name.size() + 1 && line[name.size()] == '.') {
+                json.Key(line.substr(name.size() + 1, space - name.size() - 1)).Text(space == std::string::npos ? "" : line.substr(space + 1));
+            }
+        }
+        json.EndObject();
+    }
+    if (with_values) {
+        json.EndObject();
+    } else {
+        json.EndArray();
+    }
+    json.EndObject();
+}
+
+// A text of lines joined by line breaks, numbered from 1.
+std::vector<std::pair<int, std::string>> NumberLines(const std::string& text) {
+    std::vector<std::pair<int, std::string>> lines;
+    std::istringstream stream(text);
+    int number = 0;
+    for (std::string line; std::getline(stream, line);) {
+        lines.emplace_back(++number, line);
+    }
+    return lines;
+}
+
+std::vector<std::string> Names(const std::vector<std::pair<std::string, std::string>>& settings) {
+    std::vector<std::string> names;
+    for (const auto& [name, value] : settings) {
+        names.push_back(name);
+    }
+    return names;
+}
+
+CommandParameter Argument(const std::string& name, const std::string& type, const std::string& description, bool required = false,
+                          const std::string& initial = "") {
+    CommandParameter parameter;
+    parameter.name = name;
+    parameter.type = type;
+    parameter.description = description;
+    parameter.required = required;
+    parameter.initial = initial;
+    return parameter;
+}
+
+const CommandParameter kEntity = Argument("entity", "entity", "the entity's path", false, "the selected one");
+const CommandParameter kObject = Argument("object", "integer", "the number of the thing put by hand, from 0", false, "the selected one");
+
+void AddEntityCommands(EditorCommands& commands) {
+    EditorDocument& document = commands.GetDocument();
+    using R = CommandResult;
+
+    commands.Add({"entity.add", "Add entity", "Adds an empty entity, or one with a model, and selects it.", CommandKind::Change,
+                  {Argument("name", "text", "its name; a taken one gets _2, _3", false, "entity"),
+                   Argument("parent", "entity", "the entity it is put under", false, "none"),
+                   Argument("position", "position", "where, in meters (relative to the parent)", false, "0 0 0"),
+                   Argument("model", "text", "a model of the asset list it draws", false, "none"),
+                   Argument("sound", "text", "a sound of the asset list it plays", false, "none")},
+                  "", [&document](CommandCall& call, R& result) {
+                      flecs::entity parent;
+                      if (call.Has("parent") && !call.Get("parent").empty()) {
+                          parent = document.FindEntity(call.Get("parent"));
+                          if (!parent) {
+                              result.Fail("no entity \"" + call.Get("parent") + "\"", EntityPaths(document));
+                              result.error.argument = "parent";
+                              return;
+                          }
+                      }
+                      const std::string name = call.Get("name", "entity");
+                      if (name.empty() || name.find_first_of(" .:/#\"") != std::string::npos) {
+                          result.Fail("a name has no space and none of . : / # \"");
+                          result.error.argument = "name";
+                          return;
+                      }
+                      const flecs::entity entity = document.AddEntity(name, parent);
+                      if (call.Has("position")) {
+                          const std::vector<double> at = ReadNumbers(call.Get("position"));
+                          document.SetTransform(entity, Transform(glm::dvec3(at[0], at[1], at[2])));
+                      }
+                      if (call.Has("model") && !SetMember(document, entity, "ModelRenderer.model", call.Get("model"), result)) {
+                          result.error.argument = "model";
+                          return;
+                      }
+                      if (call.Has("sound") && !SetMember(document, entity, "SoundSource.sound", call.Get("sound"), result)) {
+                          result.error.argument = "sound";
+                          return;
+                      }
+                      result.message = "added " + document.GetEntityPath(entity);
+                      result.data = JsonWriter().BeginObject().Key("path").Text(document.GetEntityPath(entity)).EndObject().GetText();
+                  }});
+    commands.Add({"entity.add_prefab", "Add prefab", "Adds an entity made from a prefab and selects it.", CommandKind::Change,
+                  {Argument("prefab", "text", "the prefab's name", true), Argument("position", "position", "where, in meters", false, "0 0 0")}, "",
+                  [&document](CommandCall& call, R& result) {
+                      Transform place;
+                      if (call.Has("position")) {
+                          const std::vector<double> at = ReadNumbers(call.Get("position"));
+                          place.position = glm::dvec3(at[0], at[1], at[2]);
+                      }
+                      std::string error;
+                      const flecs::entity entity = document.AddPrefab(call.Get("prefab"), place, error);
+                      if (!entity) {
+                          result.Fail(error);
+                          result.error.argument = "prefab";
+                          return;
+                      }
+                      result.message = "added " + document.GetEntityPath(entity);
+                      result.data = JsonWriter().BeginObject().Key("path").Text(document.GetEntityPath(entity)).EndObject().GetText();
+                  }});
+    commands.Add({"entity.delete", "Delete entity", "Deletes an entity and what is under it.", CommandKind::Change, {kEntity}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (GetEntity(document, call, result, entity)) {
+                          document.Select(entity);
+                          document.DeleteSelection();
+                      }
+                  }});
+    commands.Add({"entity.duplicate", "Duplicate entity", "Copies an entity with what is under it, in the same place, and selects the copy.", CommandKind::Change, {kEntity}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (GetEntity(document, call, result, entity)) {
+                          document.Select(entity);
+                          document.DuplicateSelection();
+                          result.message = "copied to " + document.GetEntityPath(document.GetSelection().entity);
+                          result.data = JsonWriter().BeginObject().Key("path").Text(document.GetEntityPath(document.GetSelection().entity)).EndObject().GetText();
+                      }
+                  }});
+    commands.Add({"entity.rename", "Rename entity", "Gives an entity another name.", CommandKind::Change,
+                  {kEntity, Argument("name", "text", "its new name, free among its siblings, without spaces and . : / #", true)}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      if (call.Get("name").find_first_of("/#\"") != std::string::npos || !document.Rename(entity, call.Get("name"))) {
+                          result.Fail("\"" + call.Get("name") + "\" is taken by a sibling, is empty, or has a space or one of . : / #");
+                          result.error.argument = "name";
+                      }
+                  }});
+    commands.Add({"entity.reparent", "Move under another", "Puts an entity under another (or at the top), where it stays in the world.", CommandKind::Change,
+                  {kEntity, Argument("parent", "entity", "the new parent; empty: the top", false, "the top")}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      flecs::entity parent;
+                      if (!call.Get("parent").empty()) {
+                          parent = document.FindEntity(call.Get("parent"));
+                          if (!parent) {
+                              result.Fail("no entity \"" + call.Get("parent") + "\"", EntityPaths(document));
+                              result.error.argument = "parent";
+                              return;
+                          }
+                      }
+                      if (!document.Reparent(entity, parent)) {
+                          result.Fail("an entity cannot be put under itself");
+                          result.error.argument = "parent";
+                      }
+                  }});
+    commands.Add({"entity.set", "Set member", "Sets one member of a component; the component is added when the entity lacks it.", CommandKind::Change,
+                  {kEntity, Argument("member", "text", "Component.member", true), Argument("value", "text", "as in a level file", true)}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (GetEntity(document, call, result, entity)) {
+                          SetMember(document, entity, call.Get("member"), call.Get("value"), result);
+                      }
+                  }});
+    commands.Add({"entity.place", "Place entity", "Puts an entity somewhere, turned and scaled; what is left out stays.", CommandKind::Change,
+                  {kEntity, Argument("position", "position", "meters, relative to its parent"), Argument("rotation", "text", "a quaternion x y z w"),
+                   Argument("scale", "position", "in its own axes")},
+                  "", [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      for (const char* name : {"position", "rotation", "scale"}) {
+                          if (call.Has(name) && !SetMember(document, entity, std::string("Transform.") + name, call.Get(name), result)) {
+                              result.error.argument = name;
+                              return;
+                          }
+                      }
+                  }});
+    commands.Add({"entity.get", "Describe entity", "An entity's place, prefab and every value of its components.", CommandKind::Query, {kEntity}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (GetEntity(document, call, result, entity)) {
+                          JsonWriter json;
+                          WriteEntity(json, document, entity, true);
+                          result.data = json.GetText();
+                          result.message = call.Get("entity") + "\n" + document.GetScene().SaveEntity(entity);
+                      }
+                  }});
+    commands.Add({"entity.list", "List entities", "Every entity with its path, place and components.", CommandKind::Query,
+                  {Argument("component", "component", "only those with it", false, "all"), Argument("under", "entity", "only those under it", false, "all")}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity_t component = 0;
+                      if (call.Has("component")) {
+                          component = FindComponent(document, call.Get("component"));
+                          if (component == 0) {
+                              result.Fail("no component \"" + call.Get("component") + "\"", ComponentNames(document));
+                              result.error.argument = "component";
+                              return;
+                          }
+                      }
+                      const std::string under = call.Get("under");
+                      JsonWriter json;
+                      json.BeginArray();
+                      int count = 0;
+                      for (const flecs::entity entity : document.GetScene().ListEntities()) {
+                          const std::string path = document.GetEntityPath(entity);
+                          if ((component != 0 && !entity.has(component)) || (!under.empty() && path.rfind(under + "/", 0) != 0)) {
+                              continue;
+                          }
+                          WriteEntity(json, document, entity, false);
+                          result.message += (count++ > 0 ? "\n" : "") + path;
+                      }
+                      json.EndArray();
+                      result.data = json.GetText();
+                      if (count == 0) {
+                          result.message = "no entities";
+                      }
+                  }});
+
+    const CommandParameter component = Argument("component", "component", "the component's name", true);
+    commands.Add({"component.add", "Add component", "Gives an entity a component with its default values.", CommandKind::Change, {kEntity, component}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      const flecs::entity_t id = FindComponent(document, call.Get("component"));
+                      if (id == 0) {
+                          result.Fail("no component \"" + call.Get("component") + "\"", ComponentNames(document));
+                          result.error.argument = "component";
+                      } else if (entity.has(id)) {
+                          result.Fail(call.Get("entity") + " has a " + call.Get("component") + " already");
+                      } else {
+                          document.AddComponent(entity, id);
+                      }
+                  }});
+    commands.Add({"component.remove", "Remove component", "Takes a component from an entity (not the Transform).", CommandKind::Change, {kEntity, component}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      const flecs::entity_t id = FindComponent(document, call.Get("component"));
+                      if (id == 0 || !entity.has(id) || call.Get("component") == "Transform") {
+                          std::vector<std::string> has;
+                          for (const flecs::entity_t other : document.GetScene().GetComponents()) {
+                              if (entity.has(other) && ComponentName(document, other) != "Transform") {
+                                  has.push_back(ComponentName(document, other));
+                              }
+                          }
+                          result.Fail(call.Get("component") == "Transform" ? "every entity has a Transform" : call.Get("entity") + " has no " + call.Get("component"), has);
+                          result.error.argument = "component";
+                      } else {
+                          document.RemoveComponent(entity, id);
+                      }
+                  }});
+}
+
+void AddObjectCommands(EditorCommands& commands) {
+    EditorDocument& document = commands.GetDocument();
+    using R = CommandResult;
+    const std::vector<CommandParameter> place = {Argument("x", "number", "meters on the map"), Argument("z", "number", "meters on the map"),
+                                                 Argument("turn", "number", "degrees about the vertical"), Argument("scale", "number", "size")};
+    const auto set = [](const CommandCall& call, LevelObject& object, R& result) {
+        object.position.x = call.GetNumber("x", object.position.x);
+        object.position.y = call.GetNumber("z", object.position.y);
+        object.turn_degrees = static_cast<float>(call.GetNumber("turn", static_cast<double>(object.turn_degrees)));
+        object.scale = static_cast<float>(call.GetNumber("scale", static_cast<double>(object.scale)));
+        if (!(object.scale > 0.0f)) {
+            result.Fail("a scale is above zero");
+            result.error.argument = "scale";
+        }
+    };
+    std::vector<CommandParameter> add = place;
+    add.insert(add.begin(), Argument("asset", "text", "a model of the asset list", true));
+    commands.Add({"object.add", "Add thing by hand", "Adds a thing put by hand (a model that never moves and is no entity) and selects it.", CommandKind::Change, add, "",
+                  [&document, set](CommandCall& call, R& result) {
+                      LevelObject object;
+                      object.asset = call.Get("asset");
+                      if (object.asset.empty() || object.asset.find_first_of(" \t#") != std::string::npos) {
+                          result.Fail("\"" + object.asset + "\" is not a model's name");
+                          result.error.argument = "asset";
+                          return;
+                      }
+                      set(call, object, result);
+                      if (result.ok) {
+                          const int index = document.AddObject(object);
+                          result.message = "added thing " + std::to_string(index);
+                          result.data = JsonWriter().BeginObject().Key("object").Integer(index).EndObject().GetText();
+                      }
+                  }});
+    std::vector<CommandParameter> change = place;
+    change.insert(change.begin(), kObject);
+    commands.Add({"object.set", "Place thing by hand", "Moves, turns or scales a thing put by hand; what is left out stays.", CommandKind::Change, change, "",
+                  [&document, set](CommandCall& call, R& result) {
+                      int index = 0;
+                      if (!GetObject(document, call, result, index)) {
+                          return;
+                      }
+                      LevelObject object = document.GetLevel().objects[static_cast<size_t>(index)];
+                      set(call, object, result);
+                      if (result.ok) {
+                          document.SetObject(index, object);
+                      }
+                  }});
+    commands.Add({"object.delete", "Delete thing by hand", "Deletes a thing put by hand.", CommandKind::Change, {kObject}, "", [&document](CommandCall& call, R& result) {
+                      int index = 0;
+                      if (GetObject(document, call, result, index)) {
+                          document.SelectObject(index);
+                          document.DeleteSelection();
+                      }
+                  }});
+    commands.Add({"object.duplicate", "Duplicate thing by hand", "Copies a thing put by hand, 1 m beside, and selects the copy.", CommandKind::Change, {kObject}, "",
+                  [&document](CommandCall& call, R& result) {
+                      int index = 0;
+                      if (GetObject(document, call, result, index)) {
+                          document.SelectObject(index);
+                          document.DuplicateSelection();
+                      }
+                  }});
+    commands.Add({"object.list", "List things by hand", "Every thing put by hand with its place.", CommandKind::Query, {}, "", [&document](CommandCall&, R& result) {
+                      JsonWriter json;
+                      json.BeginArray();
+                      int index = 0;
+                      for (const LevelObject& object : document.GetLevel().objects) {
+                          const glm::dvec3 at = document.GetObjectTransform(index).position;
+                          json.BeginObject().Key("object").Integer(index).Key("asset").Text(object.asset);
+                          json.Key("world_position").BeginArray().Number(at.x).Number(at.y).Number(at.z).EndArray();
+                          json.Key("turn").Number(static_cast<double>(object.turn_degrees)).Key("scale").Number(static_cast<double>(object.scale)).EndObject();
+                          result.message += (index > 0 ? "\n" : "") + std::to_string(index) + "  " + object.asset + "  " + FormatPosition(at);
+                          ++index;
+                      }
+                      json.EndArray();
+                      result.data = json.GetText();
+                      if (index == 0) {
+                          result.message = "nothing put by hand";
+                      }
+                  }});
+}
+
+void AddSelectionCommands(EditorCommands& commands) {
+    EditorDocument& document = commands.GetDocument();
+    using R = CommandResult;
+    commands.Add({"selection.set", "Select", "Selects an entity or a thing put by hand.", CommandKind::View,
+                  {Argument("entity", "entity", "the entity's path"), Argument("object", "integer", "the number of a thing put by hand")}, "",
+                  [&document](CommandCall& call, R& result) {
+                      if (call.Has("entity") == call.Has("object")) {
+                          result.Fail("give entity or object", {"entity", "object"});
+                          return;
+                      }
+                      if (call.Has("entity")) {
+                          flecs::entity entity;
+                          if (GetEntity(document, call, result, entity)) {
+                              document.Select(entity);
+                          }
+                      } else {
+                          int index = 0;
+                          if (GetObject(document, call, result, index)) {
+                              document.SelectObject(index);
+                          }
+                      }
+                  }});
+    commands.Add({"selection.clear", "Select nothing", "Selects nothing.", CommandKind::View, {}, "Escape", [&document](CommandCall&, R&) { document.ClearSelection(); }});
+    commands.Add({"selection.get", "What is selected", "The selected entity's path, or the thing's number.", CommandKind::Query, {}, "", [&document](CommandCall&, R& result) {
+                      const EditorSelection& selection = document.GetSelection();
+                      JsonWriter json;
+                      json.BeginObject();
+                      if (selection.entity && selection.entity.is_alive()) {
+                          json.Key("entity").Text(document.GetEntityPath(selection.entity));
+                          result.message = document.GetEntityPath(selection.entity);
+                      } else if (selection.object >= 0) {
+                          json.Key("object").Integer(selection.object);
+                          result.message = "thing " + std::to_string(selection.object);
+                      } else {
+                          result.message = "nothing";
+                      }
+                      result.data = json.EndObject().GetText();
+                  }});
+    commands.Add({"selection.delete", "Delete", "Deletes what is selected.", CommandKind::Change, {}, "Delete", [&document, &commands](CommandCall& call, R& result) {
+                      const bool entity = static_cast<bool>(document.GetSelection().entity);
+                      if (document.GetSelection().IsEmpty()) {
+                          result.Fail("nothing is selected");
+                          return;
+                      }
+                      call.name = entity ? "entity.delete" : "object.delete";  // recorded as what it does
+                      commands.Find(call.name)->run(call, result);
+                  }});
+    commands.Add({"selection.duplicate", "Duplicate", "Copies what is selected and selects the copy.", CommandKind::Change, {}, "Ctrl+D",
+                  [&document, &commands](CommandCall& call, R& result) {
+                      if (document.GetSelection().IsEmpty()) {
+                          result.Fail("nothing is selected");
+                          return;
+                      }
+                      call.name = document.GetSelection().entity ? "entity.duplicate" : "object.duplicate";
+                      commands.Find(call.name)->run(call, result);
+                  }});
+}
+
+void AddHistoryCommands(EditorCommands& commands, std::map<std::string, int>& series_number) {
+    EditorDocument& document = commands.GetDocument();
+    using R = CommandResult;
+    const auto steps = Argument("steps", "integer", "how many steps", false, "the newest series");
+    const auto move = [&document, &commands](CommandCall& call, R& result, bool undo) {
+        if (document.IsChanging()) {
+            result.Fail("a person is changing something just now");
+            return;
+        }
+        const size_t there = undo ? document.GetHistory().size() : document.GetRedoHistory().size();
+        const int count = call.Has("steps") ? static_cast<int>(call.GetNumber("steps")) : undo ? document.CountUndoSeries() : document.CountRedoSeries();
+        if (count <= 0 || static_cast<size_t>(count) > there) {
+            result.Fail(there == 0 ? (undo ? "nothing to undo" : "nothing to do again") : "there are fewer steps", {"1 to " + std::to_string(there)});
+            return;
+        }
+        const std::string before = document.GetLevelText();
+        const bool moved = undo ? document.UndoSteps(count) : document.RedoSteps(count);
+        if (!moved) {
+            result.Fail("could not");
+            return;
+        }
+        result.changes = DiffLevels(before, document.GetLevelText());
+        call.arguments["steps"] = std::to_string(count);
+        result.message = std::to_string(count) + (count == 1 ? " step" : " steps") + (undo ? " taken back" : " done again");
+    };
+    commands.Add({"history.undo", "Undo", "Takes back the newest step, or all of its series (what one author did in a row).", CommandKind::View, {steps}, "Ctrl+Z",
+                  [move](CommandCall& call, R& result) { move(call, result, true); }});
+    commands.Add({"history.redo", "Redo", "Does the taken back steps again.", CommandKind::View, {steps}, "Ctrl+Y",
+                  [move](CommandCall& call, R& result) { move(call, result, false); }});
+    commands.Add({"history.list", "History", "The steps that can be undone, oldest first, and done again, with who made them.", CommandKind::Query, {}, "",
+                  [&document](CommandCall&, R& result) {
+                      JsonWriter json;
+                      json.BeginObject();
+                      const auto write = [&](const char* key, const std::vector<EditorStep>& list) {
+                          json.Key(key).BeginArray();
+                          for (const EditorStep& step : list) {
+                              json.BeginObject().Key("author").Text(step.author).Key("series").Text(step.series).Key("command").Text(step.label).EndObject();
+                              result.message += (result.message.empty() ? "" : "\n") + step.author + (std::string(key) == "redo" ? " (taken back)" : "") + ": " + step.label;
+                          }
+                          json.EndArray();
+                      };
+                      write("undo", document.GetHistory());
+                      write("redo", document.GetRedoHistory());
+                      result.data = json.EndObject().GetText();
+                  }});
+    commands.Add({"history.new_series", "New series", "What this author does next is undone apart from what they did before.", CommandKind::View, {}, "",
+                  [&series_number](CommandCall& call, R&) {
+                      int& number = series_number[call.author];
+                      number = std::max(number, 1) + 1;
+                  }});
+    commands.Add({"history.save_commands", "Save commands", "Writes the commands that changed the level since it was opened; run as a script they give the same level.", CommandKind::File,
+                  {Argument("path", "path", "the script's file", true)}, "", [&commands](CommandCall& call, R& result) {
+                      std::ofstream file(call.Get("path"), std::ios::binary);
+                      file << "poligon-commands 1\n";
+                      bool complete = true;
+                      const std::vector<std::string> record = commands.GetRecord(complete);
+                      for (const std::string& line : record) {
+                          file << line << "\n";
+                      }
+                      file.flush();
+                      if (!file) {
+                          result.Fail("cannot write " + call.Get("path"));
+                          result.error.argument = "path";
+                          return;
+                      }
+                      result.message = std::to_string(record.size()) + " commands written to " + call.Get("path");
+                      if (!complete) {
+                          result.message += " (some steps were not made by commands and are missing)";
+                      }
+                  }});
+}
+
+void AddLandCommands(EditorCommands& commands) {
+    EditorDocument& document = commands.GetDocument();
+    using R = CommandResult;
+    commands.Add({"terrain.set", "Terrain setting", "Sets one setting of the terrain generator (shown after land.build).", CommandKind::Change,
+                  {Argument("name", "text", "the setting", true), Argument("value", "text", "its value", true)}, "", [&document](CommandCall& call, R& result) {
+                      const std::vector<std::string> names = Names(GetTerrainGeneratorSettings(document.GetLevel().terrain));
+                      if (std::find(names.begin(), names.end(), call.Get("name")) == names.end()) {
+                          result.Fail("no terrain setting \"" + call.Get("name") + "\"", names);
+                          result.error.argument = "name";
+                          return;
+                      }
+                      std::string error;
+                      if (!document.SetTerrainSetting(call.Get("name"), call.Get("value"), error)) {
+                          result.Fail(error);
+                          result.error.argument = "value";
+                      }
+                  }});
+    commands.Add({"water.set", "Water setting", "Sets one setting of the lakes' look.", CommandKind::Change,
+                  {Argument("name", "text", "the setting", true), Argument("value", "text", "its value or values", true)}, "", [&document](CommandCall& call, R& result) {
+                      const std::vector<std::string> names = Names(GetWaterMaterialSettings(document.GetLevel().water));
+                      if (std::find(names.begin(), names.end(), call.Get("name")) == names.end()) {
+                          result.Fail("no water setting \"" + call.Get("name") + "\"", names);
+                          result.error.argument = "name";
+                          return;
+                      }
+                      std::string error;
+                      if (!document.SetWaterSetting(call.Get("name"), call.Get("value"), error)) {
+                          result.Fail(error);
+                          result.error.argument = "value";
+                      }
+                  }});
+    commands.Add({"world.set", "Land's name and patches", "Names the level's cooked land (empty: no land) and sets its patches.", CommandKind::Change,
+                  {Argument("name", "text", "the land's name"), Argument("patch_size", "number", "meters"), Argument("background_spacing", "number", "meters")}, "",
+                  [&document](CommandCall& call, R& result) {
+                      const Level& level = document.GetLevel();
+                      std::string error;
+                      if (!document.SetWorldSettings(call.Get("name", level.world), call.GetNumber("patch_size", level.world_patch_size),
+                                                     static_cast<float>(call.GetNumber("background_spacing", static_cast<double>(level.world_background_spacing))), error)) {
+                          result.Fail(error);
+                      }
+                  }});
+    commands.Add({"level.set_start", "Player's start", "Where the player starts on the map.", CommandKind::Change,
+                  {Argument("at_lake", "bool", "1: above the largest lake", false, "0"), Argument("x", "number", "meters on the map"), Argument("z", "number", "meters on the map"),
+                   Argument("turn", "number", "degrees")},
+                  "", [&document](CommandCall& call, R&) {
+                      const Level& level = document.GetLevel();
+                      document.SetPlayerStart(call.GetBool("at_lake"), glm::dvec2(call.GetNumber("x", level.start_position.x), call.GetNumber("z", level.start_position.y)),
+                                              static_cast<float>(call.GetNumber("turn", static_cast<double>(level.start_turn_degrees))));
+                  }});
+    const auto refused = [](R& result, const std::string& error) {
+        result.Fail(error);
+        result.error.argument = "lines";
+        const size_t at = error.find("line ");
+        result.error.line = at == std::string::npos ? 0 : std::atoi(error.c_str() + at + 5);
+    };
+    const auto lines = Argument("lines", "text", "the blocks as in a level file, lines joined by \\n", true);
+    commands.Add({"ground.set_layers", "Ground layers", "Replaces all ground layers (shown after land.build).", CommandKind::Change, {lines}, "",
+                  [&document, refused](CommandCall& call, R& result) {
+                      std::vector<GroundLayer> layers;
+                      std::string error;
+                      if (!ParseGroundLayers(NumberLines(call.Get("lines")), layers, error) || !document.SetGroundLayers(layers, error)) {
+                          refused(result, error);
+                      }
+                  }});
+    commands.Add({"plants.set_rules", "Plant rules", "Replaces all plant and cover rules.", CommandKind::Change, {lines}, "",
+                  [&document, refused](CommandCall& call, R& result) {
+                      std::vector<PlantRule> rules;
+                      std::string error;
+                      if (!ParsePlantRules(NumberLines(call.Get("lines")), rules, error) || !document.SetPlantRules(rules, error)) {
+                          refused(result, error);
+                      }
+                  }});
+    commands.Add({"land.get", "Land settings", "Every setting of the terrain, the water, the ground layers and the plant rules.", CommandKind::Query, {}, "",
+                  [&document](CommandCall&, R& result) {
+                      const Level& level = document.GetLevel();
+                      JsonWriter json;
+                      json.BeginObject().Key("world").Text(level.world).Key("patch_size").Number(level.world_patch_size);
+                      json.Key("background_spacing").Number(static_cast<double>(level.world_background_spacing));
+                      json.Key("start").BeginObject().Key("at_lake").Bool(level.start_at_lake).Key("x").Number(level.start_position.x);
+                      json.Key("z").Number(level.start_position.y).Key("turn").Number(static_cast<double>(level.start_turn_degrees)).EndObject();
+                      for (const auto& [key, settings] : {std::make_pair("terrain", GetTerrainGeneratorSettings(level.terrain)),
+                                                          std::make_pair("water", GetWaterMaterialSettings(level.water))}) {
+                          json.Key(key).BeginObject();
+                          for (const auto& [name, value] : settings) {
+                              json.Key(name).Text(value);
+                          }
+                          json.EndObject();
+                      }
+                      json.Key("ground_layers").Texts(WriteGroundLayers(document.GetGroundLayers()));
+                      json.Key("plant_rules").Texts(WritePlantRules(document.GetPlantRules())).EndObject();
+                      result.data = json.GetText();
+                  }});
+}
+
+} // namespace
+
+void AddDocumentCommands(EditorCommands& commands, std::map<std::string, int>& series_number) {
+    EditorDocument& document = commands.GetDocument();
+    commands.Add({"describe", "Describe", "Lists commands and components, or one of them: arguments, members, ranges, what they are.", CommandKind::Query,
+                  {Argument("name", "text", "a command, a beginning of commands (\"entity.\"), a component or Component.member", false, "everything")}, "",
+                  [&commands, &document](CommandCall& call, CommandResult& result) {
+                      const std::string name = call.Get("name");
+                      JsonWriter json;
+                      json.BeginObject().Key("commands").BeginArray();
+                      bool found = false;
+                      for (const Command& command : commands.GetCommands()) {
+                          if (name.empty() || command.name == name || (name.back() == '.' && command.name.rfind(name, 0) == 0)) {
+                              WriteCommand(json, command);
+                              result.message += (result.message.empty() ? "" : "\n") + command.name;
+                              for (const CommandParameter& parameter : command.parameters) {
+                                  result.message += parameter.required ? " " + parameter.name + "=" : " [" + parameter.name + "=]";
+                              }
+                              result.message += "  -  " + command.description;
+                              found = true;
+                          }
+                      }
+                      json.EndArray().Key("components").BeginArray();
+                      const std::string component_name = name.substr(0, name.find('.'));
+                      for (const flecs::entity_t component : document.GetScene().GetComponents()) {
+                          const std::string own = ComponentName(document, component);
+                          if (name.empty() || (own == component_name && (name == own || FindMember(document, component, name.substr(own.size() + 1)) != nullptr))) {
+                              WriteComponent(json, document, component);
+                              const MemberDescription* description = document.GetScene().FindDescription(own);
+                              result.message += (result.message.empty() ? "" : "\n") + own + (description != nullptr ? "  -  " + description->text : "");
+                              if (!name.empty()) {
+                                  for (const std::string& line : document.GetScene().GetDefaultLines(component)) {
+                                      const MemberDescription* member = document.GetScene().FindDescription(line.substr(0, line.find(' ')));
+                                      result.message += "\n  " + line + (member != nullptr ? "  -  " + member->text : "");
+                                  }
+                              }
+                              found = true;
+                          }
+                      }
+                      json.EndArray().EndObject();
+                      result.data = json.GetText();
+                      if (!found) {
+                          std::vector<std::string> names = ComponentNames(document);
+                          for (const Command& command : commands.GetCommands()) {
+                              names.push_back(command.name);
+                          }
+                          result.message.clear();
+                          result.data.clear();
+                          result.Fail("nothing named \"" + name + "\"", names);
+                          result.error.argument = "name";
+                      }
+                  }});
+    commands.Add({"level.text", "Level as text", "The whole level as its file would hold it.", CommandKind::Query, {}, "", [&document](CommandCall&, CommandResult& result) {
+                      result.message = document.GetText();
+                      result.data = JsonText(document.GetText());
+                  }});
+    commands.Add({"level.set_text", "Replace level", "Replaces the whole level by another text, as one step.", CommandKind::Change,
+                  {Argument("text", "text", "the level as its file holds it", true)}, "", [&document](CommandCall& call, CommandResult& result) {
+                      std::string error;
+                      if (!document.ReplaceText(call.Get("text"), error)) {
+                          result.Fail(error);
+                          result.error.argument = "text";
+                          const size_t at = error.find("line ");
+                          result.error.line = at == std::string::npos ? 0 : std::atoi(error.c_str() + at + 5);
+                      }
+                  }});
+    AddEntityCommands(commands);
+    AddObjectCommands(commands);
+    AddSelectionCommands(commands);
+    AddHistoryCommands(commands, series_number);
+    AddLandCommands(commands);
+}
+
+} // namespace poligon

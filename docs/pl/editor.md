@@ -1,56 +1,86 @@
 # Edytor poziomów
 
-Program, który otwiera plik poziomu, pokazuje jego encje ([scene.md](scene.md)) i rzeczy postawione ręcznie, pozwala je dodawać, przesuwać, obracać, skalować i zmieniać składowa po składowej, cofa i ponawia, i zapisuje poziom z powrotem jako ten sam tekst, który czyta i pisze agent. Każda operacja jego okien to funkcja `EditorDocument`, więc test albo agent robi z kodu to, co autor robi myszą, a wynikiem jest ten sam plik.
+Program, który otwiera plik poziomu, pokazuje jego encje ([scene.md](scene.md)) i rzeczy postawione ręcznie, pozwala je dodawać, przesuwać, obracać, skalować i zmieniać składowa po składowej, cofa i ponawia, i zapisuje poziom z powrotem jako ten sam tekst, który czyta i pisze agent. Wszystko, co robi, jest poleceniem: jego okna i agent uruchamiają te same polecenia, z tym samym wynikiem.
 
-Nagłówek: `poligon/editor/editor.h`. Biblioteka: `poligon_editor` (obszar `editor`, strona narzędzi: wydana gra go nie linkuje). Program: `tools/editor` (`editor.exe`). Przykład: `examples/editor/editor`. Test: `tests/editor/editor_test.cpp`; sam program jest uruchamiany bez okna przy każdym checku (`editor_runs_headless`).
+Nagłówki: `poligon/editor/editor.h` (dokument i program), `poligon/editor/commands.h` (polecenia), `poligon/editor/connection.h` (działający edytor sterowany przez inny program). Biblioteka: `poligon_editor` (obszar `editor`, strona narzędzi: wydana gra go nie linkuje). Programy: `tools/editor` (`editor.exe`), `tools/project_tool` (`poligon.exe`, z `editor-command`). Przykłady: `examples/editor/editor`, `examples/editor/commands`.
 
-**Stan (2026-11-17): zrobione** jako krok B planu autora. Uchwyty: ImGuizmo 1.10 (MIT, Cedric Guillemet; zależy tylko od Dear ImGui; z vcpkg), zatwierdzone przez autora 2026-11-17 zamiast własnych uchwytów.
+**Stan (2026-11-30): zrobione** jako krok B planu autora (2026-11-17) i etap 1 z [editor_roadmap.md](editor_roadmap.md): warstwa poleceń, połączenie lokalne, okna dokowane, pliki, konsola, historia, lista poleceń, odzyskiwanie po awarii. Uchwyty: ImGuizmo 1.10 (MIT, Cedric Guillemet; zależy tylko od Dear ImGui; z vcpkg), zatwierdzone przez autora 2026-11-17 zamiast własnych uchwytów. Okna dokowane: gałąź Dear ImGui z dokowaniem (MIT), zatwierdzona 2026-11-30.
 
 ## Program
 
 ```
 editor PROJEKT.poligon                                  (projekty gier: project.md)
 editor --level PATH --assets COOKED[;COOKED] --asset-list assets.txt --prefabs FOLDER --land FOLDER --game GRA.exe
+editor PROJEKT.poligon --headless --commands skrypt.txt --ticks 1        (skrypt, potem koniec)
+editor PROJEKT.poligon --headless --serve                                (odpowiada na poligon editor-command aż do editor.quit)
 ```
 
-- Okna: **Level** (encje jako drzewo: kliknięcie zaznacza, przeciągnięcie jednej na drugą wkłada ją pod nią, na „drop here: top level” wyjmuje na wierzch; poniżej rzeczy postawione ręcznie), **Inspector** (nazwa zaznaczonej encji, jej prefab, każdy komponent z kontrolką na składową: liczby i wektory się przeciąga, wartości logiczne zaznacza, wyliczenia i assety to listy, obroty są pokazane jako kąty w stopniach, kolory jako próbnik koloru, wszystko inne jako tekst; krzyżyk przy komponencie go usuwa, „add a component” dodaje; rzecz postawiona ręcznie ma x, z, obrót i skalę), **Assets** (prefaby z folderu i modele z listy assetów: kliknięcie dodaje encję, Shift+kliknięcie rzecz postawioną ręcznie, 6 m przed kamerą albo tam, gdzie wzrok trafia w ziemię), wiersz stanu z plikiem, `*` przy zmianach i ostatnim komunikatem.
-- **Land**: ląd poziomu ([assets.md](assets.md), Ląd poziomu). *Terrain*: nazwa świata (to ona daje poziomowi ląd), rozmiar łaty, start gracza, każde ustawienie generatora. *Ground*: warstwy podłoża. *Plants*: reguły roślin i pokrycia. *Water*: wygląd jezior. Woda i rośliny zmieniają się od razu (rośliny po puszczeniu myszy); teren i warstwy podłoża po naciśnięciu **Build**: ląd jest generowany na własnym wątku, a stary nadal widać, potem znika na czas cięcia nowego na łaty. Ustawienia, z których nie da się zrobić lądu, są odrzucane komunikatem. Poziom bez świata ma zamiast tego **Add land**: świat nazwany jak plik poziomu, 1 x 1 km wzgórz z zagłębieniem, trawą i kwiatami, budowany od razu, jako jeden krok do cofnięcia (najpierw zapisz poziom). Miejscem wypieku jest folder `land` projektu albo `--land`; bez obu wypieczony ląd jest tylko czytany, z `--assets`. Encje i rzeczy stawiane ręcznie trafiają tam, gdzie wzrok spotyka grunt.
-- Na obrazie: kliknięcie zaznacza to, co jest pod kursorem (prostopadłościan wokół modelu albo kształtu; encje, które same nic nie rysują, to małe niebieskie sześciany, zaznaczona żółta); uchwyt przesuwa (W), obraca (E) albo skaluje (R) zaznaczenie, w osiach świata albo encji (menu Handle). Rzecz postawiona ręcznie przesuwa się po x i z, obraca wokół y i skaluje równo.
-- Klawisze: z przytrzymanym nad obrazem prawym przyciskiem myszy mysz rozgląda się, a W/S/A/D latają, E i Q w górę i w dół; środkowy przycisk tylko rozgląda; kółko do przodu i do tyłu; strzałki (albo I/J/K/L, U i O) latają bez przycisku; Shift szybciej. Ctrl+Z cofnij, Ctrl+Y ponów, Ctrl+S zapisz, Ctrl+D powiel, Del usuń.
-- Plik: New project, Open project, Cook assets ([project.md](project.md)), New level, Open level, Save, Save as (ścieżka wpisywana; bez systemowego okna wyboru pliku). To, co zgubiłoby niezapisane zmiany, najpierw pyta, zamknięcie okna też. **Play** zapisuje poziom obok edytowanego jako `NAZWA.play.level` i uruchamia grę podaną w `--game` z `--level` tego pliku (i `--land`).
-- Poziom zmieniony na dysku przez inny program (agenta, edytor tekstu) jest zauważany w ciągu około sekundy: czytany od razu, gdy tu nic nie jest niezapisane (jeden krok, Ctrl+Z cofa), inaczej edytor pyta: wczytać plik czy zostawić to, co jest tutaj. Zapis na zmieniony plik też pyta. Plik, którego nie da się odczytać, niczego nie zmienia, a wiersz stanu mówi dlaczego.
-- Komentarze i puste wiersze pliku zostają przy zapisie: każdy przed wierszem, przed którym stał, odnalezionym po tym, czym ten wiersz jest (`KeepLevelComments`); te od wiersza, którego już nie ma, przechodzą do następnego.
-- `--camera X,Y,Z,OBRÓT,POCHYLENIE` ustawia widok (stopnie jak w wolnej kamerze: obrót 0 patrzy wzdłuż -Z, 90 wzdłuż -X); Y zaczęte od + to metry nad gruntem: `editor hunt.poligon --headless --ticks 2 --camera 512,+2,512,90,-5 --dump-frame view.png`.
+- Okna są dokowane, przesuwane i zamykane myszą; układ jest trzymany w `layout.ini` w folderze danych edytora (`--data FOLDER`; domyślnie `.poligon_editor` projektu, a bez projektu obok programu). Windows, Reset layout układa je od nowa.
+- **Scene**: obraz, rysowany do celu renderowania wielkości okna. Kliknięcie zaznacza to, co jest pod kursorem (prostopadłościan wokół modelu albo kształtu; encje, które same nic nie rysują, to małe niebieskie sześciany, zaznaczona żółta); uchwyt przesuwa (W), obraca (E) albo skaluje (R) zaznaczenie, w osiach świata albo encji (menu View). Rzecz postawiona ręcznie przesuwa się po x i z, obraca wokół y i skaluje równo.
+- **Level**: encje jako drzewo: kliknięcie zaznacza, przeciągnięcie jednej na drugą wkłada ją pod nią, na „drop here: top level” wyjmuje na wierzch; poniżej rzeczy postawione ręcznie.
+- **Inspector**: nazwa zaznaczonej encji, jej prefab, każdy komponent z kontrolką na składową (liczby i wektory się przeciąga, wartości logiczne zaznacza, wyliczenia i assety to listy, obroty to kąty w stopniach, kolory próbnik koloru, wszystko inne tekst), krzyżyk przy komponencie go usuwa, „add a component” dodaje. Opis i zakres składowej są jej podpowiedzią. Model albo dźwięk upuszczony na składową z assetem ją ustawia.
+- **Files**: poziomy, prefaby, modele i dźwięki projektu oraz jego folder, z małymi obrazkami prefabów, modeli i plików graficznych. Poziom otwiera się podwójnym kliknięciem; pozostałe przeciąga się na scenę (tam, gdzie kursor spotyka grunt) albo stawia w środku widoku podwójnym kliknięciem; z Shiftem model staje się rzeczą postawioną ręcznie.
+- **Console**: co polecenia zrobiły i co się nie udało, także te od innych programów, oraz wiersz do wpisania polecenia (strzałki w górę i w dół przywracają wpisane wcześniej). **History**: kroki z tym, kto je zrobił; kliknięcie cofa albo ponawia do danego. **Ctrl+P**: każde polecenie, szukane przez pisanie; o argumenty pyta.
+- **Land**: ląd poziomu ([assets.md](assets.md), Ląd poziomu). *Terrain*: nazwa świata (to ona daje poziomowi ląd), rozmiar łaty, start gracza, każde ustawienie generatora. *Ground*: warstwy podłoża. *Plants*: reguły roślin i pokrycia. *Water*: wygląd jezior. Woda i rośliny zmieniają się od razu (rośliny po puszczeniu myszy); teren i warstwy podłoża po naciśnięciu **Build**: ląd jest generowany na własnym wątku, a stary nadal widać, potem znika na czas cięcia nowego na łaty. Poziom bez świata ma zamiast tego **Add land**: świat nazwany jak plik poziomu, 1 x 1 km wzgórz z zagłębieniem, trawą i kwiatami, budowany od razu, jako jeden krok do cofnięcia. Miejscem wypieku jest folder `land` projektu albo `--land`; bez obu wypieczony ląd jest tylko czytany, z `--assets`.
+- Klawisze: z przytrzymanym nad sceną prawym przyciskiem myszy mysz rozgląda się, a W/S/A/D latają, E i Q w górę i w dół; środkowy przycisk tylko rozgląda; kółko do przodu i do tyłu; strzałki (albo I/J/K/L, U i O) latają bez przycisku; Shift szybciej. Skróty poleceń są w menu i pod Ctrl+P (Ctrl+Z, Ctrl+Y, Ctrl+S, Ctrl+D, Del, F, F5...).
+- To, co zgubiłoby niezapisane zmiany, najpierw pyta, zamknięcie okna też. Polecenie, które potrzebuje pliku, a go nie dostało, pyta o niego systemowym oknem. **Play** (`play.run`) zapisuje poziom obok edytowanego jako `NAZWA.play.level` i uruchamia grę podaną w `--game` z `--level` tego pliku (i `--land`).
+- Poziom zmieniony na dysku przez inny program jest zauważany w ciągu około sekundy: czytany od razu, gdy tu nic nie jest niezapisane (jeden krok, Ctrl+Z cofa), inaczej edytor pyta. Zapis na zmieniony plik też pyta. Plik, którego nie da się odczytać, niczego nie zmienia.
+- **Odzyskiwanie**: gdy są niezapisane zmiany, kopia poziomu jest zapisywana co 30 sekund w `autosave/` folderu danych (nie w trakcie przeciągania). Edytor, który kończy się normalnie albo zapisuje, ją usuwa. Następny edytor, który otworzy poziom i znajdzie kopię po edytorze już niedziałającym, pyta: wziąć kopię (jeden krok, Ctrl+Z wraca do pliku) czy ją wyrzucić.
+- Komentarze i puste wiersze pliku zostają przy zapisie: każdy przed wierszem, przed którym stał (`KeepLevelComments`).
+- `--camera X,Y,Z,OBRÓT,POCHYLENIE` ustawia widok (stopnie jak w wolnej kamerze: obrót 0 patrzy wzdłuż -Z, 90 wzdłuż -X); Y zaczęte od + to metry nad gruntem.
 - Edytor nie uruchamia systemów sceny ani gry: podczas edycji nic nie spada ani nie gra; modele skórowane stoją w pozie spoczynkowej, dzieci na kościach w miejscu kości w tej pozie.
-- Gra z własnymi komponentami buduje własny edytor: program, który woła `RunEditor` z `EditorConfig::register_components` (i `level_words` dla wierszy, które czyta sama).
+- Gra z własnymi komponentami buduje własny edytor: program, który woła `RunEditor` z `EditorConfig::register_components` (i `level_words` dla wierszy, które czyta sama). `Scene::Describe("Deer.speed", "Meters per second.", 0, 20)` daje składowej podpowiedź i zakres.
+
+## Polecenia
+
+```
+poligon editor-command entity.add_prefab prefab=crate position="3 0.5 2"
+poligon editor-command --json entity.set entity=sign member=Transform.position value="-3 2.5 -8"
+poligon editor-command describe name=entity.
+poligon editor-command view.picture path=shot.png position="0 +2 8" turn=0 tilt=-5
+```
+
+- Polecenie ma nazwę i nazwane argumenty, `NAZWA=WARTOŚĆ`; wartość ze spacjami stoi w cudzysłowie (w środku `\"`, `\\` i `\n`). Ten sam wiersz działa w konsoli, w skrypcie, z `poligon editor-command` i z kodu (`EditorCommands::Run`). Encje nazywa się ścieżką, `tower/flag`; encja bez nazwy to `#N` wśród rodzeństwa. Co pominięte, jest brane z zaznaczenia.
+- `describe` wypisuje polecenia z argumentami i komponenty ze składowymi, typami, wartościami domyślnymi, wartościami, zakresami i opisami; `describe name=Light` albo `name=entity.` tylko te. Opis polecenia jest też podpowiedzią jego przycisku.
+- Wynik mówi, co się zmieniło, składowa po składowej, przed i po. Błąd podaje powód, argument, plik i wiersz, jeśli są, oraz to, co byłoby dobre. Tekst dla ludzi; z `--json` jeden wiersz JSON: `ok`, `command`, `message`, `error` (`reason`, `argument`, `file`, `line`, `allowed`), `changes` (`what`, `where`, `before`, `after`), `data`. Polecenie, które się nie udało, niczego nie zmienia.
+- Rodzaje: *change* (krok historii, zapisywany), *view* (zaznaczenie, kamera, okna), *file*, *query*. Liczby spoza zakresu składowej odrzuca `entity.set` (poziomy mogą je zawierać).
+- **Autorzy i serie.** Historia pamięta, kto zrobił każdy krok: `person` (okna), `ai` (domyślnie z `editor-command`; inny przez `--author NAZWA`), `script`, `another program` (plik zmieniony na dysku). Kolejne kroki jednego autora, który nie jest człowiekiem, to jedna seria i jedno Ctrl+Z (`history.undo`) cofa ją całą; `history.new_series` albo `--series NAZWA` zaczyna następną; `history.undo steps=N` cofa N kroków. Z zewnątrz nikt nie może być `person`.
+- **Encja trzymana przez człowieka** (przeciągany suwak albo uchwyt) jest niedostępna dla wszystkich innych, razem z tym, co nad nią i pod nią. Inna encja jest dostępna: przeciągnięcie człowieka to wtedy dwa kroki, przed i po.
+- **Skrypty.** `history.save_commands path=PLIK` zapisuje polecenia kroków historii (`poligon-commands 1`, potem po jednym w wierszu); uruchomione na poziomie takim, jak po otwarciu (`commands.run_script` albo `--commands PLIK`), dają ten sam poziom co do bajtu. Przeciągnięcie jest zapisane jako miejsce, w którym się skończyło.
+- Co można zobaczyć: `view.picture` (PNG z widoku albo skądkolwiek, domyślnie po 8 klatkach, żeby ekspozycja się ustaliła), `view.pick` (encja albo rzecz pod punktem obrazu i grunt w tym miejscu), `window.picture` (całe okno), `entity.get`, `entity.list`, `object.list`, `land.get`, `land.status`, `level.text`, `editor.info`.
+- **Połączenie** to nazwany potok Windows, `\\.\pipe\poligon-editor-PROCES`, który może otworzyć tylko użytkownik uruchamiający edytor i który odmawia sieci. Edytor z oknem ma go zawsze, bez okna z `--serve`. Przy kilku edytorach wybiera `--pid` albo `--project`; `--list` je pokazuje. Kod wyjścia `editor-command`: 0 zrobione, 1 polecenie się nie udało, 2 brak edytora albo zła linia poleceń. Żądania są obsługiwane po jednym, na początku klatki.
+
+Dodawanie: `commands.Add({nazwa, tytuł, opis, rodzaj, parametry, skrót, run})` w `document_commands.cpp` (wystarcza dokument) albo `app_commands.cpp` (potrzebny program). Jego przycisk to `ui_.Button("nazwa", {argumenty})` (`command_ui.h`); test `editor_buttons_have_commands` nie przepuszcza zwykłego przycisku ImGui, pozycji listy ani klawisza, który nie mówi w swoim wierszu, jakie polecenie uruchamia, albo że zmienia tylko to, co widać.
 
 ## EditorDocument
 
 ```cpp
 poligon::EditorDocument document(services, poligon::MakePrefabFolderSource("prefabs"), register_game_components);
 document.Open("levels/reserve.level", error);
-const flecs::entity crate = document.AddPrefab("props/crate", poligon::Transform({3.0, 0.0, 2.0}), error);
-document.SetMember(crate, "Transform.position", "3 0.5 2", error);
-document.Undo();
-document.Save(error);
+poligon::EditorCommands commands(document);
+const poligon::CommandResult result = commands.Run("entity.add name=crate position=\"3 0.5 2\"", "script");
 ```
 
-- Plik: `New`, `Open`, `OpenText`, `Save`, `SaveAs`, `GetText` (cały plik tak, jak by się zapisał, z zachowanymi komentarzami), `IsDirty`, `IsChangedOnDisk`, `Reload` (zmieniony plik, jako jeden krok), `KeepOverDisk`; `Save` odmawia zapisu na plik zmieniony przez inny program, chyba że każe się nadpisać.
-- Zaznaczenie: `Select`, `SelectObject`, `ClearSelection`, `Pick(ray)` (najbliższa encja albo rzecz postawiona ręcznie, w którą trafia promień).
-- Zmiany, każda jako jeden krok do cofnięcia: `AddEntity`, `AddPrefab`, `DeleteSelection`, `DuplicateSelection` (w tym samym miejscu, pod tym samym rodzicem, z wolną nazwą), `SetMember` (tekst jak w pliku poziomu), `AddComponent`, `RemoveComponent` (nie `Transform`), `Rename` (odmowa, gdy rodzeństwo ma tę nazwę, albo dla spacji, kropki lub dwukropka), `Reparent` (zachowuje miejsce w świecie; odmowa pod samą siebie), `AddObject`, `SetObject`, `SetTransform`, `SetTerrainSetting`, `SetWaterSetting`, `SetWorldSettings`, `SetPlayerStart`, `SetGroundLayers`, `SetPlantRules`. `BeginChange` i `EndChange` robią ze wszystkich zmian między nimi jeden krok: przeciągnięcie suwaka albo uchwytu.
-- `Undo`, `Redo`, `CanUndo`, `CanRedo`. Krok trzyma cały poziom jako tekst (i to, co było zaznaczone): cofnięcie czyta ten tekst z powrotem, więc uchwyty encji wzięte przed cofnięciem albo ponowieniem należą do usuniętych encji (trzeba je znaleźć znów po nazwie albo przez zaznaczenie). Proste i dokładne; kosztuje odczyt poziomu na każde cofnięcie (dobre dla setek encji, wolne dla dziesiątek tysięcy).
+Polecenia stoją na funkcjach dokumentu, które można też wołać wprost (taki krok nie ma polecenia, a `history.save_commands` to mówi):
+
+- Plik: `New`, `Open`, `OpenText`, `Save`, `SaveAs`, `GetText` (cały plik tak, jak by się zapisał, z zachowanymi komentarzami), `GetLevelText`, `ReplaceText`, `IsDirty`, `IsChangedOnDisk`, `Reload` (zmieniony plik, jako jeden krok), `KeepOverDisk`; `Save` odmawia zapisu na plik zmieniony przez inny program, chyba że każe się nadpisać.
+- Encje po ścieżce: `FindEntity`, `GetEntityPath`. Zaznaczenie: `Select`, `SelectObject`, `ClearSelection`, `Pick(ray)` (najbliższa encja albo rzecz postawiona ręcznie, w którą trafia promień).
+- Zmiany, każda jako jeden krok do cofnięcia: `AddEntity`, `AddPrefab`, `DeleteSelection`, `DuplicateSelection` (w tym samym miejscu, pod tym samym rodzicem, z wolną nazwą), `SetMember` (tekst jak w pliku poziomu), `AddComponent`, `RemoveComponent` (nie `Transform`), `Rename` (odmowa, gdy rodzeństwo ma tę nazwę, albo dla spacji, kropki lub dwukropka), `Reparent` (zachowuje miejsce w świecie; odmowa pod samą siebie), `AddObject`, `SetObject`, `SetTransform`, `SetTerrainSetting`, `SetWaterSetting`, `SetWorldSettings`, `SetPlayerStart`, `SetGroundLayers`, `SetPlantRules`. `BeginChange` i `EndChange` robią ze wszystkich zmian między nimi jeden krok (`EditorStep`: opis, autor, seria, polecenia); `CancelChange` je wycofuje.
+- `Undo`, `Redo` (cała seria naraz), `UndoSteps`, `RedoSteps`, `GetHistory`, `GetRedoHistory`. Krok trzyma cały poziom jako tekst (i to, co było zaznaczone): cofnięcie czyta ten tekst z powrotem, więc uchwyty encji wzięte przed cofnięciem albo ponowieniem należą do usuniętych encji (trzeba je znaleźć znów po ścieżce albo przez zaznaczenie). Proste i dokładne; kosztuje odczyt poziomu na każde cofnięcie (dobre dla setek encji, wolne dla dziesiątek tysięcy).
 - `GetWorldTransform`, `UpdateWorldTransforms` (położenia bez uruchamiania systemów), `GetObjectTransform`.
 
 ## Sprawdzone
 
-- `editor_test`: poziom otwiera się bez zmian; prefab jest dodany i zaznaczony i zapisany ze swoim prefabem i dwiema zmienionymi składowymi (jedna z nich to własny komponent gry); zła wartość jest odrzucona; dwa cofnięcia dają tekst jak po otwarciu co do bajtu, dwa ponowienia przywracają go razem z zaznaczeniem; dziesięć przesunięć w jednej zmianie cofa się naraz; encja wyjęta na wierzch zostaje w swoim miejscu w świecie (z dokładnością 1e-9 m) i nie da się jej włożyć pod samą siebie; kopia dostaje `flag_2` w tym samym miejscu; usuwanie; promień prosto w dół wybiera flagę nad ziemią, obok niej ziemię, nad głazem głaz; rzecz postawiona ręcznie jest zmieniona i powielona 1 m obok; zapisany poziom wczytany do drugiego dokumentu daje ten sam tekst.
-- `editor_runs_headless`: program otwiera poziom przykładu sceny bez okna i go rysuje (`--headless --ticks 2 --dump-frame`).
-- `editor_shows_land`: poziom z lądem jest wypiekany i rysowany bez okna. `editor_runs_in_a_window`: z oknem przez kilka sekund (`--show-all`): każde okno i zakładka, uchwyty na encji i na rzeczy postawionej ręcznie oraz ląd budowany na swoim wątku. Powstał, bo krok B został zacommitowany z edytorem, który zatrzymywał się w pierwszej klatce z oknem (ImGuizmo użyte przed początkiem klatki): uruchomienia bez okna pomijają Dear ImGui.
-- `example_editor`: dokłada do poziomu przykładu sceny skrzynię i lampę pod nią, przesuwa znak i to cofa, zapisuje.
+- `editor_test`: poziom otwiera się bez zmian; dodanie, zmiana, dwa cofnięcia dają tekst jak po otwarciu co do bajtu, dwa ponowienia przywracają go razem z zaznaczeniem; dziesięć przesunięć w jednej zmianie cofa się naraz; encja wyjęta na wierzch zostaje w swoim miejscu w świecie (z dokładnością 1e-9 m); powielanie, usuwanie, wskazywanie, rzeczy postawione ręcznie; zapisany poziom wczytany do drugiego dokumentu daje ten sam tekst.
+- `commands_test`: polecenia jako tekst i z powrotem z dowolną wartością; co się zmieniło; każdy rodzaj błędu z tym, co dozwolone, żaden niczego nie zmienia; autorzy, serie, trzymana encja; 22 polecenia i przeciągnięcie zapisane i uruchomione ponownie dają ten sam poziom; każde polecenie, argument, komponent i składowa silnika mają opis.
+- `editor_command_headless`, `editor_command_window`: działający edytor sterowany przez `poligon editor-command` (zmiany, błędy, kody wyjścia, obraz, wskazywanie, skrypty, zapis, poziom zmieniony na dysku, poziom nie do odczytania), zabity z niezapisanymi zmianami i odzyskany przez następny, lista dostępu potoku, zepsute żądania. Drugi z oknem, które startuje zminimalizowane.
+- `editor_buttons_have_commands`: żadnego przycisku bez polecenia.
+- `editor_runs_headless`, `editor_shows_land`: poziom i poziom z lądem rysowane bez okna. `editor_runs_in_a_window`: z oknem przez kilka sekund (`--show-all`): każde okno i zakładka po kolei, lista poleceń, uchwyty na encji i na rzeczy postawionej ręcznie oraz ląd budowany na swoim wątku.
+- `editor_camera_test`: mysz i klawisze widoku. `example_editor`, `example_commands`.
+- Obejrzane na zrzutach okna (`window.picture`, 2026-11-30): układ, scena z uchwytem, inspektor, historia, lista poleceń, obrazki 23 modeli z `forest_scene` i pliku graficznego. Niesprawdzone testem: przeciąganie myszą i systemowe okna plików (to, do czego prowadzą, to polecenia, a te są sprawdzone).
 
 ## Uproszczenia (nazwane)
 
-- Bez systemowego okna wyboru pliku: ścieżki się wpisuje.
 - Zaznaczenie nie jest wyróżnione na obrazie poza uchwytem (i żółtym sześcianem encji bez kształtu).
 - Ciała nie są pokazane (bez obrysów kształtów kolizji).
 - Prefaby stawia się jako egzemplarze; pliku prefabu nie edytuje się w edytorze (to plik tekstowy).
@@ -59,4 +89,8 @@ document.Save(error);
 - Każdy zbudowany zestaw ustawień generatora zostawia swój plik w `FOLDER_cache` (około 360 MB dla 6 x 6 km); nic ich nie usuwa.
 - Komentarz przed encją, której zmieniono nazwę, przechodzi do następnego wiersza (z nazwy to już inna encja), a komentarze przed jednakowymi wierszami (dwie reguły jednego rodzaju) idą według ich kolejności.
 - Poziom jest zapisywany z każdym ustawieniem generatora, także tymi, których plik nie wymieniał.
-- Bez okna plik nie jest obserwowany.
+- Bez okna plik nie jest obserwowany (czyta go `level.reload`).
+- Historia i kroki cofania znikają po ponownym otwarciu poziomu albo zamknięciu edytora.
+- Obrazki modeli wczytują modele, które zostają na karcie; powstają po jednym na klatkę i nie są trzymane na dysku. Poziom i dźwięk nie mają obrazka.
+- To, które okna są zamknięte, nie jest pamiętane (przy następnym starcie są znów otwarte).
+- To, co `land.build` albo cofnięcie robi z plikami lądu, nie jest krokiem.

@@ -33,7 +33,7 @@ Entities are flecs entities ([ecs.md](ecs.md)), so the scene's state is in the s
 - What cannot be a value (a body, a character, an animation player, a voice) the scene keeps beside the world by entity; `PhysicsLink` shows the body and character ids in the dump. `Scene::Refresh(entity)` remakes them after a tool changed an entity by hand.
 - Systems: `PreUpdate` world places, then making what is missing (bodies, characters, players; models are loaded by name; sounds that start by themselves). The game's systems run in `OnUpdate`. `PostUpdate`: characters' input, the physics step (`SceneServices::step_physics`), dynamic bodies and characters back into `Transform`, the animation players, world places again, sound positions, the listener and `AudioSystem::Update`.
 - Bodies and characters only for entities without a scene parent. Dynamic bodies are moved through the scene (`SetBodyPosition`, `SetBodyVelocity`, `AddImpulse`, `SetCharacterPosition`), not by writing the components.
-- A game's own component joins levels, prefabs and the editor with `Scene::RegisterComponent<T>()` after its members are registered.
+- A game's own component joins levels, prefabs and the editor with `Scene::RegisterComponent<T>()` after its members are registered. `Scene::Describe("Deer.speed", text, minimum, maximum)` says what a component or a member is: the editor's tooltip and what its `describe` tells an agent; the scene's own are described in `scene_describe.cpp`. `GetDefaultLines` gives a component's members as they are when it is new.
 
 ## Levels and prefabs (text)
 

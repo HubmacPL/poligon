@@ -651,6 +651,35 @@ std::vector<std::string> Scene::GetComponentLines(flecs::entity entity, flecs::e
     return lines;
 }
 
+std::vector<std::string> Scene::GetDefaultLines(flecs::entity_t component) const {
+    std::vector<std::string> lines;
+    Scene& self = const_cast<Scene&>(*this);
+    const std::string name = ComponentName(world_, component);
+    const ecs_world_t* c_world = world_.c_ptr();
+    const EcsStruct* structure = ecs_get(c_world, component, EcsStruct);
+    if (structure == nullptr) {
+        return lines;
+    }
+    ComponentValue value(c_world, component);
+    const int count = ecs_vec_count(&structure->members);
+    const ecs_member_t* members = ecs_vec_first_t(&structure->members, ecs_member_t);
+    for (int i = 0; i < count; ++i) {
+        ValueContext context{&self, flecs::entity(), component, members[i].name};
+        const ecs_type_info_t* member_info = ecs_get_type_info(c_world, members[i].type);
+        std::vector<std::string> words;
+        for (int element = 0; element < std::max(1, members[i].count); ++element) {
+            FormatValue(context, members[i].type,
+                        static_cast<const char*>(value.Get()) + members[i].offset + element * member_info->size, words);
+        }
+        std::string line = name + "." + members[i].name;
+        for (const std::string& word : words) {
+            line += " " + word;
+        }
+        lines.push_back(line);
+    }
+    return lines;
+}
+
 static void AppendBlock(const Scene& scene, flecs::entity entity, int depth, std::string& out) {
     const std::string indent(static_cast<size_t>(depth) * 4, ' ');
     const std::string name = entity.name().c_str();

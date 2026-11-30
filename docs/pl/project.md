@@ -56,7 +56,7 @@ editor build/bin/hunt_editor.exe
 
 - `editor hunt.poligon` albo własny edytor gry bez argumentów. File, New project i Open project uruchamiają drugi edytor: własny edytor projektu, gdy jest zbudowany, inaczej ten sam program (wtedy poziomy z własnymi komponentami gry się nie otworzą, co powie).
 - Lista assetów jest pieczona na starcie, gdy zmieni się na dysku (sprawdzane mniej więcej co sekundę) i przez File, Cook assets. Model już wczytany pokaże zmianę po ponownym uruchomieniu edytora. Pieczenie zatrzymuje okno, aż się skończy.
-- Okno Assets wymienia poziomy projektu (kliknięcie otwiera); nazwy wpisane w Open i Save as są brane z folderu poziomów i dostają `.level`.
+- Okno Files pokazuje poziomy projektu (podwójne kliknięcie otwiera), prefaby, modele, dźwięki i jego folder; nazwy poziomów podane w `level.open` i `level.save_as` bez folderu są brane z folderu poziomów i dostają `.level`. Układ okien i kopie do odzyskania są w `.poligon_editor` projektu, nie do gita.
 - Ląd trafia do `land/` projektu, pod nazwą poziomu: **Add land** w oknie Land robi od razu ląd 1 x 1 km ([editor.md](editor.md)).
 - Play uruchamia grę projektu z tym poziomem; mówi, gdy gra nie jest jeszcze zbudowana. Sam jej nie buduje.
 - Otwarcie innego poziomu, nowego, innego projektu albo zamknięcie okna najpierw pyta, gdy coś jest niezapisane.
@@ -68,7 +68,6 @@ editor build/bin/hunt_editor.exe
 
 ## Uproszczenia (nazwane)
 
-- Ścieżki się wpisuje; bez systemowego okna wyboru pliku.
 - Edytor nie buduje kodu C++ gry.
 - Projekt nie pakuje jeszcze wydanej gry (wypieczone assety i ląd leżą w jego folderach).
 - Build nowego projektu z AddressSanitizerem wymaga paczki poligon-dev: foldery buildu repozytorium są paczkami tylko w zwykłych presetach.

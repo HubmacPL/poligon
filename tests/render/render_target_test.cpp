@@ -94,6 +94,29 @@ int main(int argc, char** argv) {
     Expect(middle[0] > 180 && middle[1] < 60, "the plane's middle shows the second camera's red cube");
     Expect(edge[1] > 180 && edge[0] < 60, "its edge shows the second camera's green floor");
 
+    // The target's own picture, and the target standing for the window (the level editor): its frames
+    // build the sky light map and are culled, the window's are not; the pictures stay right.
+    poligon::Image own;
+    renderer.CaptureRenderTarget(target, own);
+    middle = PixelAt(own, 128, 128);
+    Expect(own.width == 256 && middle[0] > 180 && middle[1] < 60, "the target's picture is read back");
+    renderer.SetMainRenderTarget(target);
+    environment.sky_light = true;
+    environment.occlusion_culling = true;
+    for (int frame = 0; frame < 12; ++frame) {
+        draw_both();
+    }
+    renderer.CaptureRenderTarget(target, own);
+    renderer.CaptureFrame(picture);
+    Expect(PixelAt(own, 128, 128)[0] > PixelAt(own, 128, 128)[1] && PixelAt(own, 8, 8)[1] > PixelAt(own, 8, 8)[0], "as the main view it still shows the cube on the floor");
+    Expect(PixelAt(picture, 128, 128)[0] > PixelAt(picture, 128, 128)[1], "and so does the window");
+    renderer.SetMainRenderTarget(poligon::RenderTargetHandle{});
+    environment.sky_light = false;
+    environment.occlusion_culling = false;
+    for (int frame = 0; frame < 4; ++frame) {
+        draw_both();
+    }
+
     // A smaller target (a scope drawn at lower resolution) still works.
     renderer.ResizeRenderTarget(target, 64, 64);
     screen.texture = renderer.GetRenderTargetTexture(target);

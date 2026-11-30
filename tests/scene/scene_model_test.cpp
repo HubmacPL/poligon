@@ -191,5 +191,17 @@ int main(int argc, char** argv) {
         renderer.CaptureFrame(frame);
         Expect(frame.width == 64, "the scene draws");
     }
+    // A scene frees what it made on the card (its two plain meshes): scenes made again and again, as the
+    // editor's thumbnails and a game's reloads do, take no more memory.
+    const std::uint64_t bytes = renderer.GetFrameStats().buffer_bytes;
+    for (int i = 0; i < 5; ++i) {
+        flecs::world world;
+        poligon::RegisterEngineTypes(world);
+        poligon::SceneServices services;
+        services.renderer = &renderer;
+        poligon::Scene scene(world, services);
+        Expect(renderer.GetFrameStats().buffer_bytes > bytes, "a scene has meshes on the card");
+    }
+    Expect(renderer.GetFrameStats().buffer_bytes == bytes, "and frees them");
     return test::ExitCode();
 }

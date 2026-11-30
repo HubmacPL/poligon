@@ -101,7 +101,7 @@ Wszystkie cztery są włączone, gdy Poligon jest budowanym projektem (`PROJECT_
 - Lista zależności jest w `vcpkg.json`. Pole `builtin-baseline` przypina katalog pakietów do jednego commita, więc wersje są powtarzalne.
 - Zainstalowane biblioteki trafiają do `vcpkg_installed/` w projekcie (wspólne dla wszystkich presetów). Pobrane źródła i zbudowane paczki vcpkg trzyma w swojej pamięci podręcznej w profilu użytkownika.
 - Przed dodaniem zależności: poszukać gotowej biblioteki (zasada „najpierw biblioteka"), sprawdzić licencję w źródle i uzyskać zgodę autora.
-- `imgui` z cechami `sdl3-binding` i `sdlgpu3-binding` (MIT; nie ciągnie nic poza SDL3): okna narzędzi.
+- `imgui` 1.92.9 z cechami `docking-experimental`, `sdl3-binding` i `sdlgpu3-binding` (MIT; nie ciągnie nic poza SDL3): okna narzędzi i edytora. Gałąź z dokowaniem (tag `v1.92.9b-docking`, to samo wydanie, MIT, zatwierdzona 2026-11-30) dodaje okna dokowane; włącza je tylko edytor.
 - `imguizmo` 1.10 (MIT, Cedric Guillemet; zależy tylko od Dear ImGui, biblioteka statyczna): uchwyty edytora poziomów ([editor.md](editor.md)), zatwierdzone 2026-11-17. Linkuje ją tylko `poligon_editor`, który jest po stronie narzędzi.
 - `ozz-animation` 0.17.0 (MIT; zależy tylko od biblioteki standardowej C++): animacja szkieletowa. Nie ma go w katalogu vcpkg, więc repozytorium niesie własny mały opis paczki w `ports/ozz-animation` (zarejestrowany w `vcpkg-configuration.json`), przypięty do wydania wersją i sumą kontrolną. Budowane są same biblioteki, jako DLL (jako statyczne nie dają się połączyć z budową AddressSanitizer): bez narzędzi, importerów i przykładów.
 - `joltphysics` 5.6.0 (MIT; zależy tylko od biblioteki standardowej C++): fizyka. Budowany z naszego portu nakładkowego w `ports/joltphysics`, tak jak ozz z `ports/ozz-animation`: kopia portu z katalogu vcpkg tego samego wydania z `DOUBLE_PRECISION=ON` (pozycje w świecie w double, patrz physics.md); kod Jolta bez zmian.
@@ -177,6 +177,7 @@ add_test(NAME my_game_runs COMMAND my_game --headless --ticks 60)
     {
       "name": "imgui",
       "features": [
+        "docking-experimental",
         "sdl3-binding",
         "sdlgpu3-binding"
       ]

@@ -10,11 +10,12 @@ namespace poligon {
 //   middle button held  looks around
 //   arrow keys, or I/K/J/L, U and O, Shift faster, without a button
 //   wheel               forward and back
-// Keys are left to the windows while text is typed, the mouse while it is over one.
+// Keys are left to the windows while text is typed, the mouse while it is not over the picture.
 class EditorCamera {
 public:
     // Every frame, between ImGui::NewFrame and ImGui::Render (Dear ImGui forgets the wheel after it).
-    void Update(FreeCamera& camera);
+    // `over_picture`: whether the mouse is over the picture the view is shown in.
+    void Update(FreeCamera& camera, bool over_picture);
     // While the right button is held W and E fly and are not shortcuts.
     bool IsFlying() const { return flying_; }
 

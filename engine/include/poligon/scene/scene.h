@@ -251,6 +251,14 @@ using PrefabSource = std::function<bool(const std::string& name, std::string& te
 // The prefab source that reads FOLDER/NAME.prefab.
 PrefabSource MakePrefabFolderSource(const std::string& folder);
 
+// What a component or a member is (Scene::Describe); for numbers the range they should lie in, when
+// minimum < maximum.
+struct MemberDescription {
+    std::string text;
+    double minimum = 0.0;
+    double maximum = 0.0;
+};
+
 class Scene {
 public:
     // Registers the scene's components and creates its systems, so make it right after the world
@@ -275,6 +283,10 @@ public:
     void RegisterComponentId(flecs::entity_t component);
     // The components levels and prefabs may hold, in the order they are written.
     const std::vector<flecs::entity_t>& GetComponents() const;
+    // Says what a component ("Deer") or a member ("Deer.speed") is: the editor's tooltips, and what an
+    // agent is told by its "describe". The editor refuses numbers out of the range; levels do not.
+    void Describe(const std::string& path, const std::string& text, double minimum = 0.0, double maximum = 0.0);
+    const MemberDescription* FindDescription(const std::string& path) const;  // nullptr: none
 
     // --- Entities ---
 
@@ -374,6 +386,8 @@ public:
     // Text of a component's members on `entity` that differ from `base` (its defaults or its
     // prefab's values), as lines "Component.member VALUE"; used by levels and the editor.
     std::vector<std::string> GetComponentLines(flecs::entity entity, flecs::entity_t component, bool only_changed) const;
+    // The same lines of a component as it is when it is new.
+    std::vector<std::string> GetDefaultLines(flecs::entity_t component) const;
     // Sets one member from text ("Transform.position", "1 2 3"); false and `error` when it is not
     // one or the value is wrong.
     bool SetMemberFromText(flecs::entity entity, const std::string& member_path, const std::string& value, std::string& error);

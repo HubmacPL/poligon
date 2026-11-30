@@ -372,7 +372,7 @@ void Renderer::BeginFrame(const Camera& camera, const DirectionalLight& light, c
     impl_->particles.cards.clear();
     impl_->instance_batches.clear();
     impl_->terrain_materials.clear();
-    if (impl_->debug_ui_active) {
+    if (impl_->debug_ui_active && impl_->active_target == 0) {
         ImGui_ImplSDLGPU3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
@@ -1173,27 +1173,30 @@ void Renderer::CaptureFrame(Image& image) {
     if (impl_->in_frame || !impl_->has_finished_frame) {
         FatalError("Renderer::CaptureFrame: call it after EndFrame");
     }
+    impl_->DownloadPicture(impl_->output_target, impl_->config.width, impl_->config.height, image);
+}
 
-    const Uint32 width = static_cast<Uint32>(impl_->config.width);
-    const Uint32 height = static_cast<Uint32>(impl_->config.height);
+void Renderer::Impl::DownloadPicture(SDL_GPUTexture* texture, int picture_width, int picture_height, Image& image) {
+    const Uint32 width = static_cast<Uint32>(picture_width);
+    const Uint32 height = static_cast<Uint32>(picture_height);
     const Uint32 byte_count = width * height * 4;
 
     SDL_GPUTransferBufferCreateInfo transfer_info{};
     transfer_info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
     transfer_info.size = byte_count;
-    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(impl_->device, &transfer_info);
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device, &transfer_info);
     if (transfer == nullptr) {
         FatalSdlError("cannot create download transfer buffer");
     }
 
-    impl_->SendUploads();
-    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(impl_->device);
+    SendUploads();
+    SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(device);
     if (commands == nullptr) {
         FatalSdlError("cannot acquire command buffer");
     }
     SDL_GPUCopyPass* copy_pass = SDL_BeginGPUCopyPass(commands);
     SDL_GPUTextureRegion source{};
-    source.texture = impl_->output_target;
+    source.texture = texture;
     source.w = width;
     source.h = height;
     source.d = 1;
@@ -1210,20 +1213,20 @@ void Renderer::CaptureFrame(Image& image) {
     if (fence == nullptr) {
         FatalSdlError("cannot submit frame download");
     }
-    if (!SDL_WaitForGPUFences(impl_->device, true, &fence, 1)) {
+    if (!SDL_WaitForGPUFences(device, true, &fence, 1)) {
         FatalSdlError("cannot wait for frame download");
     }
-    SDL_ReleaseGPUFence(impl_->device, fence);
+    SDL_ReleaseGPUFence(device, fence);
 
-    const std::uint8_t* pixels = static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(impl_->device, transfer, false));
+    const std::uint8_t* pixels = static_cast<const std::uint8_t*>(SDL_MapGPUTransferBuffer(device, transfer, false));
     if (pixels == nullptr) {
         FatalSdlError("cannot map download transfer buffer");
     }
-    image.width = impl_->config.width;
-    image.height = impl_->config.height;
+    image.width = picture_width;
+    image.height = picture_height;
     image.pixels.assign(pixels, pixels + byte_count);
-    SDL_UnmapGPUTransferBuffer(impl_->device, transfer);
-    SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+    SDL_UnmapGPUTransferBuffer(device, transfer);
+    SDL_ReleaseGPUTransferBuffer(device, transfer);
 }
 
 bool Renderer::SaveFrameToPng(const char* path) {
@@ -1246,7 +1249,14 @@ void Renderer::ResetTemporalHistory() {
 }
 
 bool Renderer::IsDebugUiActive() const {
-    return impl_->debug_ui_active;
+    return impl_->debug_ui_active && impl_->active_target == 0;
+}
+
+std::uint64_t Renderer::GetDebugUiTexture(TextureHandle texture) const {
+    if (texture.id == 0 || texture.id > impl_->textures.size() || impl_->textures[texture.id - 1] == nullptr) {
+        FatalError("Renderer::GetDebugUiTexture: invalid or destroyed texture handle");
+    }
+    return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(impl_->textures[texture.id - 1]));
 }
 
 glm::vec4 ComputeShadowCascadeEnds(float near_plane, float shadow_distance) {

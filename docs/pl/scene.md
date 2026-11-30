@@ -33,7 +33,7 @@ Encje to encje flecs ([ecs.md](ecs.md)), więc stan sceny jest w zrzucie stanu i
 - To, co nie może być wartością (ciało, postać, odtwarzacz animacji, głos), scena trzyma obok świata według encji; `PhysicsLink` pokazuje w zrzucie identyfikatory ciała i postaci. `Scene::Refresh(entity)` robi je od nowa, gdy narzędzie zmieniło encję ręcznie.
 - Systemy: w `PreUpdate` położenia w świecie, potem robienie tego, czego brakuje (ciała, postacie, odtwarzacze; modele wczytywane po nazwie; dźwięki, które startują same). Systemy gry działają w `OnUpdate`. W `PostUpdate`: wejście postaci, krok fizyki (`SceneServices::step_physics`), ciała dynamiczne i postacie z powrotem do `Transform`, odtwarzacze animacji, znów położenia w świecie, położenia dźwięków, słuchacz i `AudioSystem::Update`.
 - Ciała i postacie tylko dla encji bez rodzica w scenie. Ciała dynamiczne przesuwa się przez scenę (`SetBodyPosition`, `SetBodyVelocity`, `AddImpulse`, `SetCharacterPosition`), nie przez pisanie komponentów.
-- Własny komponent gry trafia do poziomów, prefabów i edytora przez `Scene::RegisterComponent<T>()` po zarejestrowaniu jego składowych.
+- Własny komponent gry trafia do poziomów, prefabów i edytora przez `Scene::RegisterComponent<T>()` po zarejestrowaniu jego składowych. `Scene::Describe("Deer.speed", tekst, minimum, maksimum)` mówi, czym jest komponent albo składowa: to podpowiedź w edytorze i to, co jego `describe` mówi agentowi; własne opisy sceny są w `scene_describe.cpp`. `GetDefaultLines` daje składowe komponentu takie, jakie są w nowym.
 
 ## Poziomy i prefaby (tekst)
 

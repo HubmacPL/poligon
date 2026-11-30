@@ -1151,6 +1151,15 @@ public:
     void ResizeRenderTarget(RenderTargetHandle target, int width, int height);
     void DestroyRenderTarget(RenderTargetHandle target);
     TextureHandle GetRenderTargetTexture(RenderTargetHandle target) const;
+    // Makes a target stand for the window: a program whose main picture is a target shown in one
+    // of its debug windows (the level editor). Its frames then build the sky light map and are
+    // culled by occlusion, and the window's own are not. id 0 = the window again. Outside
+    // BeginFrame and EndFrame.
+    void SetMainRenderTarget(RenderTargetHandle target);
+    // Copies a target's last finished picture from the graphics card into `image`.
+    void CaptureRenderTarget(RenderTargetHandle target, Image& image);
+    // A texture as Dear ImGui's ImGui::Image takes it (ImTextureID).
+    std::uint64_t GetDebugUiTexture(TextureHandle texture) const;
     // A frame drawn into `target` instead of the window; id 0 is the window.
     void BeginFrame(const Camera& camera, const DirectionalLight& light, const Environment& environment, RenderTargetHandle target);
     // `object_id`: any nonzero number that stays the same for this object from frame to
@@ -1318,8 +1327,8 @@ public:
     void ResetTemporalHistory();
 
     // True when debug windows can be drawn: RendererConfig::debug_ui was set and there is a
-    // window. Dear ImGui calls are only allowed between BeginFrame and EndFrame, and only
-    // when this is true.
+    // window. Dear ImGui calls are only allowed between BeginFrame and EndFrame of the window's
+    // frame, and only when this is true (it is false within a render target's frame).
     bool IsDebugUiActive() const;
 
     // Counts for the last finished frame.

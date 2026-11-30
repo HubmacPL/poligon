@@ -154,7 +154,7 @@ void Renderer::Impl::RenderOutputPass(FrameContext& frame) {
     impl.RunRenderPasses(frame, RenderPassPoint::AfterOverlay);
 
     // --- Pass 8: debug windows, drawn over the finished picture. ---
-    if (impl.debug_ui_active) {
+    if (impl.debug_ui_active && impl.active_target == 0) {
         ImGui::Render();
         ImDrawData* draw_data = ImGui::GetDrawData();
         ImGui_ImplSDLGPU3_PrepareDrawData(draw_data, commands);

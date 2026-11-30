@@ -56,7 +56,7 @@ Paths are relative to the file (or absolute) and may hold spaces; a line left ou
 
 - `editor hunt.poligon`, or the game's own editor without arguments. File, New project and Open project start another editor: the project's own when it is built, else the same program (then levels with the game's own components do not open, and it says so).
 - The asset list is cooked at start, when it changes on disk (looked at about once a second) and by File, Cook assets. A model that was loaded already shows its change after the editor is started again. Cooking stops the window until it is done.
-- The Assets window lists the project's levels (a click opens one); level names typed in Open and Save as are taken from its levels folder and get `.level`.
+- The Files window shows the project's levels (a double click opens one), prefabs, models, sounds and its folder; level names given to `level.open` and `level.save_as` without a folder are taken from its levels folder and get `.level`. The window layout and the copies for recovery are in `.poligon_editor` of the project, not for git.
 - Land goes to the project's `land/`, under the level's name: **Add land** in the Land window makes one of 1 x 1 km at once ([editor.md](editor.md)).
 - Play starts the project's game with the level; it says so when the game is not built yet. It does not build it.
 - Opening another level, a new one, another project or closing the window asks first when something is not saved.
@@ -68,7 +68,6 @@ Paths are relative to the file (or absolute) and may hold spaces; a line left ou
 
 ## Simplifications (named)
 
-- Paths are typed; no system file dialog.
 - The editor does not build the game's C++ code.
 - A released game is not packed by the project yet (cooked assets and land are in its folders).
 - AddressSanitizer builds of a new project need the poligon-dev package: build folders of the repository are packages in the plain presets only.

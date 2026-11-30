@@ -1,23 +1,38 @@
 # The level editor's document driven from code, without a window.
 poligon_add_test(editor_test)
 target_compile_definitions(editor_test PRIVATE POLIGON_FOREST_LEVEL="${PROJECT_SOURCE_DIR}/tools/forest_scene/forest.level")
+# The command layer driven from code, without a window.
+poligon_add_test(commands_test)
 # The editor's camera keys and mouse, simulated through Dear ImGui without a window.
 poligon_add_test(editor_camera_test)
 target_include_directories(editor_camera_test PRIVATE ${PROJECT_SOURCE_DIR}/engine/src/editor)
 # The editor program opens a level and draws it without a window.
 if(TARGET editor)
   add_test(NAME editor_runs_headless COMMAND editor --headless --ticks 2 --level ${CMAKE_CURRENT_SOURCE_DIR}/test.level
-           --prefabs ${PROJECT_SOURCE_DIR}/examples/scene/scene/prefabs --dump-frame ${CMAKE_BINARY_DIR}/test_output/editor_headless.png)
+           --prefabs ${PROJECT_SOURCE_DIR}/examples/scene/scene/prefabs --data ${CMAKE_BINARY_DIR}/test_output/editor_data_headless --dump-frame ${CMAKE_BINARY_DIR}/test_output/editor_headless.png)
   # A level with land, without a window: cooked and drawn.
   add_test(NAME editor_shows_land COMMAND editor --headless --ticks 2 --level ${CMAKE_CURRENT_SOURCE_DIR}/land.level
-           --land ${CMAKE_BINARY_DIR}/test_output/editor_land --camera 290,+4,355,212,-8
+           --land ${CMAKE_BINARY_DIR}/test_output/editor_land --data ${CMAKE_BINARY_DIR}/test_output/editor_data_land --camera 290,+4,355,212,-8
            --dump-frame ${CMAKE_BINARY_DIR}/test_output/editor_land.png)
   set_tests_properties(editor_shows_land PROPERTIES PASS_REGULAR_EXPRESSION "land: 16 patches")
   # With a window for some seconds: every window, the handles, and the land built on its thread (a
   # run without a window leaves all of Dear ImGui out).
   add_test(NAME editor_runs_in_a_window COMMAND editor --ticks 300 --show-all --level ${CMAKE_CURRENT_SOURCE_DIR}/land.level
-           --land ${CMAKE_BINARY_DIR}/test_output/editor_window_land)
+           --land ${CMAKE_BINARY_DIR}/test_output/editor_window_land
+           --data ${CMAKE_BINARY_DIR}/test_output/editor_data_window)
   set_tests_properties(editor_runs_in_a_window PROPERTIES PASS_REGULAR_EXPRESSION "land: 16 patches")
+endif()
+# No button without a command (docs/en/editor.md, Commands).
+add_test(NAME editor_buttons_have_commands COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+         -File ${CMAKE_CURRENT_SOURCE_DIR}/buttons_have_commands.ps1 -Sources ${PROJECT_SOURCE_DIR}/engine/src/editor)
+# A running editor driven by another program, without a window and with one.
+if(TARGET editor AND TARGET poligon_tool)
+  add_test(NAME editor_command_headless COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/editor_command_test.ps1
+           -Editor $<TARGET_FILE:editor> -Tool $<TARGET_FILE:poligon_tool> -Folder ${CMAKE_BINARY_DIR}/test_output/editor_command)
+  add_test(NAME editor_command_window COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/editor_command_test.ps1
+           -Editor $<TARGET_FILE:editor> -Tool $<TARGET_FILE:poligon_tool> -Folder ${CMAKE_BINARY_DIR}/test_output/editor_command_window -Window)
+  # One asks for the editor by its project while the other's is running too.
+  set_tests_properties(editor_command_headless editor_command_window PROPERTIES RESOURCE_LOCK editor_connection)
 endif()
 # A new project builds against this build folder and runs (docs/en/project.md). The build folder is a
 # package in the plain presets only.

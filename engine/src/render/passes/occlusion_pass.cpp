@@ -1,7 +1,8 @@
 // Pass 3b: occlusion culling's half on the graphics card (Environment::occlusion_culling): the
 // depth pass's image shrunk to 128 x 72 farthest depths (occlusion_depth.frag.hlsl) and copied
-// to a buffer the processor reads two submissions later (renderer/occlusion.cpp). Window
-// frames only; render targets are not culled this way.
+// to a buffer the processor reads two submissions later (renderer/occlusion.cpp). The
+// main view's frames only (the window's, or SetMainRenderTarget's); other render targets are not
+// culled this way.
 
 #include "../renderer/renderer_internal.h"
 #include "poligon_shaders/fullscreen_vert_dxil.h"
@@ -12,7 +13,7 @@
 namespace poligon {
 
 void Renderer::Impl::RenderOcclusionPass(FrameContext& frame) {
-    if (!environment.occlusion_culling || active_target != 0) {
+    if (!environment.occlusion_culling || !IsMainView()) {
         return;
     }
     if (occlusion.target == nullptr) {

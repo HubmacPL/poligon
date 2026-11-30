@@ -11,7 +11,7 @@ Headers: `poligon/debug/debug_ui.h`, `poligon/render/render_settings.h`, `poligo
 - **Headless mode has no debug windows.** `Renderer::IsDebugUiActive()` is then false, the ready-made windows do nothing, and your own `ImGui::` calls must be skipped with `if (renderer.IsDebugUiActive())`. A headless frame dump therefore never contains windows; a dump from a run with a window does.
 - While the mouse is over a window, or a text field is being typed into, `Input` reports mouse or keyboard as untouched, so dragging a slider does not also turn the camera. `ProcessPlatformEvents` passes window events on to Dear ImGui.
 - A captured mouse (`Renderer::SetMouseCaptured`, first-person look) is let go by the renderer while a window wants the mouse (`WantCaptureMouse`) or the game's window has no focus, and taken back after; checked once per frame in `BeginFrame`. A hidden cursor rarely hovers over a window, so a game that shows its debug windows should stop asking for the capture too (`forest_scene` does it with Tab).
-- No settings file is written (`imgui.ini`): windows open at the same place on every start.
+- No settings file is written (`imgui.ini`; the editor keeps its own layout, [editor.md](editor.md)): windows open at the same place on every start.
 
 Ready-made windows:
 

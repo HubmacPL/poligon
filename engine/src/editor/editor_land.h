@@ -7,6 +7,7 @@
 #include <thread>
 #include <vector>
 
+#include "command_ui.h"
 #include "poligon/editor/editor.h"
 #include "poligon/render/graphics_quality.h"
 #include "poligon/world/level_land.h"
@@ -18,7 +19,7 @@ namespace poligon {
 // its own) when asked.
 class EditorLand {
 public:
-    EditorLand(EditorDocument& document, Renderer& renderer, AssetLibrary* assets, const std::string& folder, bool synchronous);
+    EditorLand(const CommandUi& ui, Renderer& renderer, AssetLibrary* assets, const std::string& folder, bool synchronous);
     // Waits for a build that is running: it cannot be stopped half way.
     ~EditorLand();
 
@@ -31,8 +32,14 @@ public:
     // Every frame before the picture begins.
     void Update(const glm::dvec3& camera_position, const GraphicsQuality& quality, bool editing);
     void Draw(const Camera& camera);
-    // The window. `start_edit` begins a step to undo that lasts while a widget is held.
-    void Window(const std::function<void()>& start_edit);
+    // The window's inside. Everything in it runs a command.
+    void Window();
+
+    // The commands land.add and land.build.
+    void AddLand(CommandResult& result);
+    void StartBuild(CommandResult& result);
+    // What land.status says: "none", "shown", "not built", "changed", "generating" or "cooking".
+    std::string GetStatus() const;
 
     // For tests: the window's tabs in turn, with everything in them unfolded, and a build at the start.
     void ShowAll() { show_all_ = true; }
@@ -50,14 +57,13 @@ private:
 
     void Open(const Level& level, bool cook);
     void Close();
-    void AddLand();
-    void StartBuild();
     void RunBuildStep();
     void TerrainTab();
-    void GroundTab(const std::function<void()>& start_edit);
-    void PlantsTab(const std::function<void()>& start_edit);
+    void GroundTab();
+    void PlantsTab();
     void WaterTab();
 
+    const CommandUi& ui_;
     EditorDocument& document_;
     Renderer& renderer_;
     AssetLibrary* assets_;

@@ -68,7 +68,7 @@ void Renderer::Impl::RenderSkyLightPass(FrameContext& frame) {
     };
 
     // Render targets use the window's map: the cycle follows the window's frames only.
-    if (active_target != 0 && sky_radiance_ready) {
+    if (!IsMainView() && sky_radiance_ready) {
         return;
     }
     const bool continuing = sky_radiance_ready && sky_light_frame + 1 == frame_index;
@@ -101,7 +101,7 @@ void Renderer::Impl::RenderSkyMirrorPass(FrameContext& frame) {
     if (!frame.sky.separate || !frame.water_on) {
         return;
     }
-    if (active_target != 0 && sky_mirror_ready) {
+    if (!IsMainView() && sky_mirror_ready) {
         return;  // render targets use the window's map, as the sky light map
     }
     const bool clouds = frame.clouds_on;

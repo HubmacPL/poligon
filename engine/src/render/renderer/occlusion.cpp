@@ -24,7 +24,7 @@ void Renderer::Impl::WaitForSubmission(std::uint64_t submission) {
 
 void Renderer::Impl::PrepareCoverage(const glm::mat4& view_projection) {
     occlusion.ready = false;
-    if (!environment.occlusion_culling || active_target != 0 || occlusion.target == nullptr || submission_count < 2) {
+    if (!environment.occlusion_culling || !IsMainView() || occlusion.target == nullptr || submission_count < 2) {
         return;
     }
     // The newest copy of a frame at least two submissions back.

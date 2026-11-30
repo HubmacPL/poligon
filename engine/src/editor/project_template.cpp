@@ -206,6 +206,7 @@ const char* const kGitIgnore = R"(/build/
 /land/
 /land_cache/
 *.play.level
+/.poligon_editor/
 CMakeUserPresets.json
 imgui.ini
 *_crash.txt

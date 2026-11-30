@@ -157,6 +157,7 @@ Scene::Scene(flecs::world& world, const SceneServices& services) : world_(world)
         impl.components.push_back(component);
     }
 
+    impl.DescribeOwnComponents();
     if (services.renderer != nullptr) {
         impl.cube_mesh = services.renderer->CreateCubeMesh();
         impl.plane_mesh = services.renderer->CreatePlaneMesh();
@@ -458,6 +459,10 @@ void Scene::Impl::Shutdown() {
         system.destruct();
     }
     systems.clear();
+    if (services.renderer != nullptr) {
+        services.renderer->DestroyMesh(cube_mesh);
+        services.renderer->DestroyMesh(plane_mesh);
+    }
 }
 
 flecs::entity Scene::Impl::MakeEntity(const std::string& name, flecs::entity parent) {

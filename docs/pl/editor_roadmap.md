@@ -24,12 +24,10 @@ Przeczytane w kodzie 2026-11-30, poza dwoma oznaczonymi jako historia.
 ## Decyzje autora
 
 1. Skrypty na początek tylko w C++. Lua później.
-2. Dear ImGui z dokowaniem. Przed zmianą: sprawdzić licencję, opcję w vcpkg dla naszej przypiętej wersji i zgodność ImGuizmo, potem podać wynik.
-3. Silnik jako DLL tylko w buildach deweloperskich i tylko jeśli próba z etapu 0 się uda. Wydana gra zostaje linkowana statycznie.
+2. Dear ImGui z dokowaniem. (Zrobione 2026-11-30, [editor.md](editor.md).)
+3. Silnik jako DLL tylko w buildach deweloperskich. Wydana gra zostaje linkowana statycznie. (Próba z etapu 0 się udała i autor ją zatwierdził 2026-11-30: 21 przeładowań z rzędu bez okna, w oknie na obu backendach i pod ASan; ten sam hash stanu co gra linkowana statycznie; około 2,4 s budowania i 0,13 s podmiany małej gry w Debug. Świat flecs jest przy każdym przeładowaniu tworzony od nowa: zostawiony woła kod, którego już nie ma. Próba jest na lokalnej gałęzi `trial/hot-reload`.)
 4. Play w osobnym procesie zostaje obok Play w oknie.
 5. Poza planem: graf węzłów do shaderów, skrypty wizualne, edytor modelowania, wielu użytkowników, edytor interfejsu gry.
-
-Sprawdzone do decyzji 2 (2026-11-30): imgui 1.92.9 z przypiętego katalogu vcpkg ma opcję `docking-experimental` (tag `v1.92.9b-docking` tego samego wydania, MIT). ImGuizmo 1.10 (MIT) dołącza `imgui_internal.h` i ma kod dla gałęzi z dokowaniem (`IMGUI_HAS_VIEWPORT`); vcpkg przebuduje je na zmienionym Dear ImGui. Jeszcze nie budowane: najpierw trzeba pobrać archiwum źródeł.
 
 ## Zasady pracy człowieka i AI
 
@@ -43,11 +41,11 @@ Sprawdzone do decyzji 2 (2026-11-30): imgui 1.92.9 z przypiętego katalogu vcpkg
 8. Historia zmian podaje autora zmiany. Serię AI cofa jedno Ctrl+Z. Encja przeciągana przez człowieka jest zablokowana dla AI.
 9. Zapisany ciąg poleceń odtwarza ten sam poziom.
 
-## Etapy (godziny sesji, razem ok. 125-185)
+## Etapy (godziny sesji)
 
-0. Próba hot reloadu (4-6): mała gra jako DLL, silnik jako DLL, 20 przeładowań z rzędu, także po dodaniu, usunięciu i zmianie typu pola komponentu. Typy i id flecs, kontekst i alokatory Dear ImGui, Jolt, stan globalny, pliki PDB blokujące build, ASan. Poza zwykłym buildem i nie na `main`, dopóki autor nie zdecyduje. Potem stop: wynik, koszt, rekomendacja. Plan awaryjny: gra jako osobny proces, szybki restart z odtworzeniem sceny.
-1. Powłoka (12-16, plus 10-15 na warstwę dla AI w etapach 1-3 i 6): warstwa poleceń, połączenie lokalne, describe, historia zmian; dokowane okna z zapamiętanym układem, widok sceny w oknie, przeglądarka plików z miniaturami i przeciąganiem, konsola, systemowe okno plików, lista poleceń pod Ctrl+P, autozapis i odzyskiwanie po awarii.
-2. Skrypty i Build (6-9): „New script” tworzy plik z komponentem i systemem; przypisanie w inspektorze; Build w tle zainstalowanymi Build Tools, błędy jako dane i lista otwierająca plik na linii; Play sam buduje; szablon gry dostaje krótki CLAUDE.md.
+Etapy 0 (próba hot reloadu) i 1 (powłoka) są zrobione. Warstwa dla AI idzie dalej w etapach 2, 3 i 6.
+
+2. Skrypty i Build (6-9; razem z grą jako DLL w szablonie, przeniesioną tu z etapu 6 przez autora 2026-11-30): „New script” tworzy plik z komponentem i systemem; przypisanie w inspektorze; Build w tle zainstalowanymi Build Tools, błędy jako dane i lista otwierająca plik na linii; Play sam buduje; szablon gry dostaje krótki CLAUDE.md.
 3. Wygoda (10-14): poprawka Add land (encje na środek lądu i na jego wysokość, jeden krok cofania), wiele encji naraz, obrys, kopiuj i wklej, przyciąganie do siatki i ziemi, szukanie, podgląd kolizji, świateł i kamer, zrzuty z podpisami, pytania o scenę, sprawdzenie poziomu.
 4. Prefaby (8-12): zapis encji jako prefab, edycja, zagnieżdżanie, warianty, Apply i Revert, zmienione dzieci.
 5. Materiały i shadery (12-18): materiał jako asset, okno z podglądem na kuli, nadpisanie na encji, wybór shadera i parametrów, „New shader”, błędy kompilacji z linią.

@@ -1260,6 +1260,11 @@ struct Renderer::Impl {
     // Render targets (CreateRenderTarget), and the one this frame draws into (0 = the window).
     std::vector<RenderTargetData> render_targets;
     std::uint32_t active_target = 0;
+    // The view that builds the sky light map and is culled by occlusion (SetMainRenderTarget).
+    std::uint32_t main_target = 0;
+    bool IsMainView() const { return active_target == main_target; }
+    // Copies a picture of the output's format from the card.
+    void DownloadPicture(SDL_GPUTexture* texture, int width, int height, Image& image);
     // Exchanges the view the renderer draws with (its fields here) with `view`.
     void SwapView(ViewState& view);
     // Makes the images of the view now in the fields (CreateSizedTargets and the exposure pair).

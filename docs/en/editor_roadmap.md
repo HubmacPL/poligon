@@ -24,12 +24,10 @@ Read in the code on 2026-11-30, except the two marked as history.
 ## The author's decisions
 
 1. Scripts in C++ only to begin with. Lua later.
-2. Dear ImGui with docking. Before the change: check the license, the vcpkg option for our pinned version and ImGuizmo, and report.
-3. The engine as a DLL only in development builds, and only if the trial of stage 0 succeeds. A released game stays linked statically.
+2. Dear ImGui with docking. (Done 2026-11-30, [editor.md](editor.md).)
+3. The engine as a DLL only in development builds. A released game stays linked statically. (The trial of stage 0 succeeded and the author approved it on 2026-11-30: 21 reloads in a row without a window, in a window on both backends and under ASan; the same state hash as a game linked statically; about 2.4 s to build and 0.13 s to exchange a small game in Debug. The flecs world is made anew at every reload: one kept over it calls code that is gone. The trial is on the local branch `trial/hot-reload`.)
 4. Play in a separate process stays beside Play in the window.
 5. Outside the plan: a node graph for shaders, visual scripts, a modeling editor, many users at once, an editor of a game's user interface.
-
-Checked for decision 2 (2026-11-30): the pinned vcpkg catalog's imgui 1.92.9 has the feature `docking-experimental` (tag `v1.92.9b-docking` of the same release, MIT). ImGuizmo 1.10 (MIT) includes `imgui_internal.h` and has code for the docking branch (`IMGUI_HAS_VIEWPORT`); vcpkg rebuilds it against the changed Dear ImGui. Not built yet: the source archive must be downloaded first.
 
 ## Rules for people and AI working together
 
@@ -43,11 +41,11 @@ Checked for decision 2 (2026-11-30): the pinned vcpkg catalog's imgui 1.92.9 has
 8. The history names who made a change. One Ctrl+Z takes back a series of the AI's. An entity a person is dragging is locked for the AI.
 9. A recorded series of commands makes the same level again.
 
-## Stages (hours of our sessions, about 125 to 185 in all)
+## Stages (hours of our sessions)
 
-0. Hot reload trial (4 to 6): a small game as a DLL, the engine as a DLL, 20 reloads in a row, also after adding, removing and retyping a component's member. flecs types and ids, Dear ImGui's context and allocators, Jolt, global state, PDB files blocking a build, ASan. Outside the ordinary build and not on `main` until the author decides. Then stop: result, cost, recommendation. Fallback: the game as a separate process, restarted quickly with the scene restored.
-1. Shell (12 to 16, plus 10 to 15 for the AI's layer in stages 1 to 3 and 6): command layer, local connection, describe, history; docked windows with a remembered layout, the scene in a window, a file browser with thumbnails and dragging, a console, the system's file dialog, a command list on Ctrl+P, autosave and recovery after a crash.
-2. Scripts and Build (6 to 9): "New script" makes a file with a component and a system; assigned in the inspector; Build in the background with the installed Build Tools, errors as data and a list that opens the file at the line; Play builds by itself; the game template gets a short CLAUDE.md.
+Stages 0 (the hot reload trial) and 1 (the shell) are done. The AI's layer goes on in stages 2, 3 and 6.
+
+2. Scripts and Build (6 to 9; with the game as a DLL in the template, moved here from stage 6 by the author on 2026-11-30): "New script" makes a file with a component and a system; assigned in the inspector; Build in the background with the installed Build Tools, errors as data and a list that opens the file at the line; Play builds by itself; the game template gets a short CLAUDE.md.
 3. Convenience (10 to 14): Add land corrected (entities to the middle of the land and to its height, one undo step), many entities at once, outline, copy and paste, snapping to a grid and the ground, search, colliders, lights and cameras shown, labeled pictures, questions about the scene, the level check.
 4. Prefabs (8 to 12): an entity saved as a prefab, editing, nesting, variants, Apply and Revert, changed children.
 5. Materials and shaders (12 to 18): a material as an asset, a window with a preview on a sphere, an override on an entity, choosing the shader and its parameters, "New shader", compile errors with their line.
