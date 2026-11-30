@@ -143,6 +143,8 @@ private:
     void FinishBuild();
     void FillBuildResult(CommandResult& result) const;
     bool StartGame(std::string& error);
+    bool OpenFile(const std::string& file, int line_number, std::string& error) const;
+    std::string FindScript(const std::string& component) const;  // its .cpp, empty when there is none
     void AddBuildCommands();
 
     // --- editor_release.cpp ---

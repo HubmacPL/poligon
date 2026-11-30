@@ -33,7 +33,7 @@ hunt/
 
 ## Skrypty
 
-Skrypt to komponent (zwykłe wartości, zapisywane w poziomach, widoczne w edytorze) i system, który w każdym ticku działa na każdej encji z tym komponentem, w `src/scripts/NAZWA.h` i `.cpp`. `script.new name=BlackBear` (Build, New script; albo „a new script...” na liście komponentów w inspektorze, co od razu daje go encji) robi skrypt z komponentem o jednej składowej i systemem, który przesuwa encję, i dopisuje jego wiersze do `src/scripts.cpp`, który woła wszystkie skrypty w tej kolejności. Tylko C++ (decyzja 1 planu); zasady systemów są w [ecs.md](ecs.md).
+Skrypt to komponent (zwykłe wartości, zapisywane w poziomach, widoczne w edytorze) i system, który w każdym ticku działa na każdej encji z tym komponentem, w `src/scripts/NAZWA.h` i `.cpp`. `script.new name=BlackBear` (Build, New script; albo „a new script...” na liście komponentów w inspektorze, co od razu daje go encji) robi skrypt z komponentem o jednej składowej i systemem, który przesuwa encję, i dopisuje jego wiersze do `src/scripts.cpp`, który woła wszystkie skrypty w tej kolejności. Kod skryptu zrobionego w oknie od razu otwiera się w edytorze tekstu; później przez „open the code” w inspektorze (`script.open`) albo podwójnym kliknięciem pliku w Files, Project. Tylko C++ (decyzja 1 planu); zasady systemów są w [ecs.md](ecs.md).
 
 ## Kod gry jako moduł
 
@@ -104,7 +104,7 @@ Dopiero wtedy zastępowane jest poprzednie wydanie: nieudane zostawia je, jakie 
 
 ## W edytorze
 
-- **Build** (Ctrl+B, `build.run`) buduje w tle; okno działa dalej. Nieudany build niczego nie zmienia: zostaje stary kod. Błędy i ostrzeżenia kompilatora, linkera, CMake i kompilatora shaderów są danymi (`file`, `line`, `column`, `code`, `text`) w odpowiedzi `build.run` i w `build.status`, a w oknie Problems listą, w której kliknięcie otwiera plik na wierszu (`files.open`: VS Code, gdy jest na PATH, albo polecenie ze zmiennej `POLIGON_CODE_EDITOR` z `{file}` i `{line}`, inaczej Notatnik). Z innego programu `build.run` odpowiada po zakończeniu buildu (`wait=0`: od razu). `build.stop` go zatrzymuje, `build.output` to wszystko, co wypisał.
+- **Build** (Ctrl+B, `build.run`) buduje w tle; okno działa dalej. Nieudany build niczego nie zmienia: zostaje stary kod. Błędy i ostrzeżenia kompilatora, linkera, CMake i kompilatora shaderów są danymi (`file`, `line`, `column`, `code`, `text`) w odpowiedzi `build.run` i w `build.status`, a w oknie Problems listą, w której kliknięcie otwiera plik na wierszu (`files.open`: VS Code z folderem projektu, gdy jest na PATH, albo polecenie ze zmiennej `POLIGON_CODE_EDITOR` z `{file}` i `{line}`, inaczej Notatnik). Z innego programu `build.run` odpowiada po zakończeniu buildu (`wait=0`: od razu). `build.stop` go zatrzymuje, `build.output` to wszystko, co wypisał.
 - **Play** (F5, `play.run`) najpierw buduje, potem uruchamia moduł w osobnym programie (`poligon_game_host`) z poziomem takim, jaki jest w edytorze.
 - File, New project i Open project uruchamiają drugi edytor.
 - Lista assetów jest pieczona na starcie, gdy zmieni się na dysku (sprawdzane mniej więcej co sekundę) i przez File, Cook assets. Model już wczytany pokaże zmianę po ponownym uruchomieniu edytora. Pieczenie zatrzymuje okno, aż się skończy.

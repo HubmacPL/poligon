@@ -114,7 +114,7 @@ void EditorApp::ItemTile(const Item& item, float size) {
         break;
     }
     const ImVec2 corner = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("tile", ImVec2(size, size));  // command: level.open, entity.add_prefab, entity.add, material.show (by the double click and the drag below)
+    ImGui::InvisibleButton("tile", ImVec2(size, size));  // command: level.open, entity.add_prefab, entity.add, material.show, files.open (by the double click and the drag below)
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     const ImVec2 end(corner.x + size, corner.y + size);
@@ -136,6 +136,8 @@ void EditorApp::ItemTile(const Item& item, float size) {
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         if (item.kind == ItemKind::Folder) {
             browse_folder_ = item.name;
+        } else if (item.kind == ItemKind::File) {
+            ui_.Run("files.open", {{"path", item.path}});
         } else {
             DropItem(item, FindPlace(GetRay(GetViewCamera(), 0.5f, 0.5f, scene_size_.x / std::max(1.0f, scene_size_.y))));
         }
@@ -144,7 +146,7 @@ void EditorApp::ItemTile(const Item& item, float size) {
         ui_.MenuItem("prefab.open", {{"prefab", item.name}});
         ImGui::EndPopup();
     }
-    ShowTooltip(item.name + (draggable ? item.kind == ItemKind::Level ? "\ndouble click: open" : item.kind == ItemKind::Material ? "\ndrag onto an entity; double click: edit" : "\ndrag into the scene, or double click: in the middle of the view" : ""));
+    ShowTooltip(item.name + (item.kind == ItemKind::File ? "\ndouble click: open in a text editor" : draggable ? item.kind == ItemKind::Level ? "\ndouble click: open" : item.kind == ItemKind::Material ? "\ndrag onto an entity; double click: edit" : "\ndrag into the scene, or double click: in the middle of the view" : ""));
     std::string label = item.label;
     while (label.size() > 3 && ImGui::CalcTextSize(label.c_str()).x > size) {
         label = label.substr(0, label.size() - 3) + "..";

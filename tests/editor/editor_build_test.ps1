@@ -53,6 +53,12 @@ try {
     Expect ((Send 'entity.get', 'entity=crate_1').data.components.BlackBear.speed -eq '1') 'the entity has it'
     Expect ((Send 'history.list').data.undo[0].command -eq 'component.add component=BlackBear entity=crate_1') 'as a step of the history'
     Expect ((Send 'describe', 'name=BlackBear').data.components[0].members[0].maximum -eq 100) 'and it is described'
+    Expect (-not (Test-Path $opened)) 'nothing is opened for another program'
+    $open = Send 'script.open', 'name=BlackBear'
+    for ($i = 0; $i -lt 50 -and -not (Test-Path $opened); $i++) { Start-Sleep -Milliseconds 100 }
+    Expect ($open.ok -and (Get-Content $opened -Raw).Contains('black_bear.cpp:1')) 'it is opened by its name'
+    Remove-Item $opened -ErrorAction SilentlyContinue
+    Expect (-not (Send 'script.open', 'name=Transform').ok) 'a component of the engine is no script'
     Expect (-not (Send 'script.new', 'name=BlackBear').ok) 'not twice'
     Expect (-not (Send 'script.new', 'name=black bear').ok) 'nor with a name that is none'
     $null = Send 'entity.set', 'entity=crate_1', 'member=BlackBear.speed', 'value=2.5'

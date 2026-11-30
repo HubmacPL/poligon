@@ -64,6 +64,53 @@ std::string FindOnPath(const char* name) {
 
 } // namespace
 
+// --- The code in a text editor ---
+
+bool EditorApp::OpenFile(const std::string& file, int line_number, std::string& error) const {
+    const std::string path = fs::path(file).is_absolute() || project_.folder.empty() ? file : (fs::path(project_.folder) / file).string();
+    std::error_code ec;
+    if (!fs::is_regular_file(path, ec) || path.find('"') != std::string::npos) {
+        error = "there is no file " + path;
+        return false;
+    }
+    const std::string line = std::to_string(std::max(1, line_number));
+    char* given = nullptr;
+    size_t size = 0;
+    _dupenv_s(&given, &size, "POLIGON_CODE_EDITOR");
+    std::string command = given != nullptr ? given : "";
+    std::free(given);
+    if (command.empty()) {
+        const std::string code = FindOnPath("code.cmd");
+        // With the project's folder, or VS Code finds neither the headers nor the other scripts.
+        std::string folder = project_.folder.empty() ? "" : fs::absolute(project_.folder, ec).lexically_normal().generic_string();
+        if (folder.size() > 1 && folder.back() == '/') {
+            folder.pop_back();
+        }
+        command = code.empty() ? "notepad.exe \"{file}\"" : "cmd.exe /d /s /c \"\"" + code + "\" " + (folder.empty() ? "" : "\"" + folder + "\" ") + "-g \"{file}:{line}\"\"";
+    }
+    for (const auto& [mark, value] : {std::make_pair(std::string("{file}"), path), std::make_pair(std::string("{line}"), line)}) {
+        for (size_t at = command.find(mark); at != std::string::npos; at = command.find(mark, at + value.size())) {
+            command.replace(at, mark.size(), value);
+        }
+    }
+    STARTUPINFOA start{};
+    start.cb = sizeof(start);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessA(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process)) {
+        error = "cannot start " + command;
+        return false;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+}
+
+std::string EditorApp::FindScript(const std::string& component) const {
+    const std::string path = project_.folder.empty() ? "" : (fs::path(project_.folder) / "src" / "scripts" / (ScriptFileName(component) + ".cpp")).string();
+    std::error_code ec;
+    return fs::is_regular_file(path, ec) ? path : "";
+}
+
 // --- The module ---
 
 std::string EditorApp::GetModulePath() const {
@@ -374,6 +421,10 @@ void EditorApp::AddBuildCommands() {
                        }
                        result.message = "made " + source;
                        result.data = JsonWriter().BeginObject().Key("header").Text(header).Key("source").Text(source).EndObject().GetText();
+                       // Who sits at the editor goes on in the code.
+                       if (call.author == "person" && !OpenFile(source, 1, error)) {
+                           Say(error, true);
+                       }
                        if (!build) {
                            return;
                        }
@@ -393,39 +444,24 @@ void EditorApp::AddBuildCommands() {
                        }
                        finish(call, result);
                    }});
+    commands_.Add({"script.open", "Open the script", "Opens a script's code in a text editor, as files.open does.", CommandKind::View,
+                   {Argument("name", "text", "the component's name", true)}, "", [this](CommandCall& call, R& result) {
+                       const std::string path = FindScript(call.Get("name"));
+                       std::string error;
+                       if (path.empty()) {
+                           result.Fail("no script of the project is named \"" + call.Get("name") + "\"");
+                           result.error.argument = "name";
+                       } else if (!OpenFile(path, 1, error)) {
+                           result.Fail(error);
+                       }
+                   }});
     commands_.Add({"files.open", "Open file", "Opens a file in a text editor, at a line. VS Code when it is installed, or the command in POLIGON_CODE_EDITOR ({file} and {line} in it); else Notepad.",
                    CommandKind::View, {Argument("path", "path", "the file", true), Argument("line", "integer", "the line", false, "1")}, "", [this](CommandCall& call, R& result) {
-                       const std::string path = fs::path(call.Get("path")).is_absolute() || project_.folder.empty() ? call.Get("path") : (fs::path(project_.folder) / call.Get("path")).string();
-                       std::error_code ec;
-                       if (!fs::is_regular_file(path, ec) || path.find('"') != std::string::npos) {
-                           result.Fail("there is no file " + path);
+                       std::string error;
+                       if (!OpenFile(call.Get("path"), static_cast<int>(call.GetNumber("line", 1)), error)) {
+                           result.Fail(error);
                            result.error.argument = "path";
-                           return;
                        }
-                       const std::string line = std::to_string(std::max(1, static_cast<int>(call.GetNumber("line", 1))));
-                       char* given = nullptr;
-                       size_t size = 0;
-                       _dupenv_s(&given, &size, "POLIGON_CODE_EDITOR");
-                       std::string command = given != nullptr ? given : "";
-                       std::free(given);
-                       if (command.empty()) {
-                           const std::string code = FindOnPath("code.cmd");
-                           command = code.empty() ? "notepad.exe \"{file}\"" : "cmd.exe /d /s /c \"\"" + code + "\" -g \"{file}:{line}\"\"";
-                       }
-                       for (const auto& [mark, value] : {std::make_pair(std::string("{file}"), path), std::make_pair(std::string("{line}"), line)}) {
-                           for (size_t at = command.find(mark); at != std::string::npos; at = command.find(mark, at + value.size())) {
-                               command.replace(at, mark.size(), value);
-                           }
-                       }
-                       STARTUPINFOA start{};
-                       start.cb = sizeof(start);
-                       PROCESS_INFORMATION process{};
-                       if (!CreateProcessA(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &start, &process)) {
-                           result.Fail("cannot start " + command);
-                           return;
-                       }
-                       CloseHandle(process.hThread);
-                       CloseHandle(process.hProcess);
                    }});
     commands_.Add({"play.run", "Play in a window of its own", "Builds the game's code and starts the game as a program of its own with the level as it is here (saved beside it as NAME.play.level).", CommandKind::File, {wait}, "Ctrl+F5",
                    [this, finish](CommandCall& call, R& result) {

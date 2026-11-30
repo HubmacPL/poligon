@@ -33,7 +33,7 @@ hunt/
 
 ## Scripts
 
-A script is a component (plain values, saved in levels, shown in the editor) and the system that runs each tick on every entity that has it, in `src/scripts/NAME.h` and `.cpp`. `script.new name=BlackBear` (Build, New script; or "a new script..." in the inspector's list of components, which also gives it to the entity) makes one with a component of one member and a system that moves the entity, and adds its lines to `src/scripts.cpp`, which calls all scripts in that order. C++ only (decision 1 of the roadmap); the rules of systems are in [ecs.md](ecs.md).
+A script is a component (plain values, saved in levels, shown in the editor) and the system that runs each tick on every entity that has it, in `src/scripts/NAME.h` and `.cpp`. `script.new name=BlackBear` (Build, New script; or "a new script..." in the inspector's list of components, which also gives it to the entity) makes one with a component of one member and a system that moves the entity, and adds its lines to `src/scripts.cpp`, which calls all scripts in that order. Made in the window, its code opens in the text editor at once; later by "open the code" in the inspector (`script.open`) or a double click on the file in Files, Project. C++ only (decision 1 of the roadmap); the rules of systems are in [ecs.md](ecs.md).
 
 ## The game's code as a module
 
@@ -104,7 +104,7 @@ The release of before is replaced only then: a failure leaves it as it was, also
 
 ## In the editor
 
-- **Build** (Ctrl+B, `build.run`) builds in the background; the window goes on. A build that fails changes nothing: the old code stays. Errors and warnings of the compiler, the linker, CMake and the shader compiler are data (`file`, `line`, `column`, `code`, `text`) in `build.run`'s answer and `build.status`, and a list in the Problems window, where a click opens the file at the line (`files.open`: VS Code when it is on the PATH, or the command in the variable `POLIGON_CODE_EDITOR` with `{file}` and `{line}`, else Notepad). From another program `build.run` answers when the build has ended (`wait=0`: at once). `build.stop` stops it, `build.output` is all it wrote.
+- **Build** (Ctrl+B, `build.run`) builds in the background; the window goes on. A build that fails changes nothing: the old code stays. Errors and warnings of the compiler, the linker, CMake and the shader compiler are data (`file`, `line`, `column`, `code`, `text`) in `build.run`'s answer and `build.status`, and a list in the Problems window, where a click opens the file at the line (`files.open`: VS Code with the project's folder when it is on the PATH, or the command in the variable `POLIGON_CODE_EDITOR` with `{file}` and `{line}`, else Notepad). From another program `build.run` answers when the build has ended (`wait=0`: at once). `build.stop` stops it, `build.output` is all it wrote.
 - **Play** (F5, `play.run`) builds first and then starts the module in a program of its own (`poligon_game_host`) with the level as it is in the editor.
 - File, New project and Open project start another editor.
 - The asset list is cooked at start, when it changes on disk (looked at about once a second) and by File, Cook assets. A model that was loaded already shows its change after the editor is started again. Cooking stops the window until it is done.

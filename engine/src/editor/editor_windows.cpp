@@ -937,6 +937,11 @@ void EditorApp::EntityInspector(flecs::entity entity) {
         if (const MemberDescription* description = document_.GetScene().FindDescription(component_name)) {
             ShowTooltip(description->text);
         }
+        if (open && !FindScript(component_name).empty()) {
+            ImGui::PushID(component_name.c_str());
+            ui_.SmallButton("script.open", {{"name", component_name}}, "open the code");
+            ImGui::PopID();
+        }
         if (open) {
             if (const EcsStruct* structure = ecs_get(world.c_ptr(), component, EcsStruct)) {
                 const int count = ecs_vec_count(&structure->members);
