@@ -346,7 +346,13 @@ void EditorApp::HistoryWindow() {
 
 void EditorApp::CommandList() {
     if (command_list_ && !ImGui::IsPopupOpen("Commands")) {
+        if (command_list_open_) {  // closed by a click beside it
+            command_list_open_ = false;
+            command_list_ = false;
+            return;
+        }
         ImGui::OpenPopup("Commands");
+        command_list_open_ = true;
         command_filter_[0] = '\0';
         if (!show_all_) {
             command_chosen_.clear();
@@ -360,18 +366,23 @@ void EditorApp::CommandList() {
     }
     const ImVec2 middle = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(ImVec2(middle.x, 80.0f), ImGuiCond_Appearing, ImVec2(0.5f, 0.0f));
-    ImGui::SetNextWindowSize(ImVec2(620.0f, 420.0f), ImGuiCond_Appearing);
     if (!ImGui::BeginPopup("Commands")) {
+        command_list_open_ = false;
         command_list_ = false;
         return;
     }
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {  // view: closes the list
+        command_list_ = false;
+    }
     if (!command_list_) {
+        command_list_open_ = false;
         ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
     }
     const auto run = [this](const std::string& name, const std::map<std::string, std::string>& values) {
         command_list_ = false;
+        command_list_open_ = false;
         ImGui::CloseCurrentPopup();
         CommandCall call;
         call.name = name;
@@ -383,10 +394,14 @@ void EditorApp::CommandList() {
         if (ImGui::IsWindowAppearing()) {
             ImGui::SetKeyboardFocusHere();
         }
-        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::SetNextItemWidth(540.0f);
         const bool entered = ImGui::InputTextWithHint("##find", "a command's name or title", command_filter_, sizeof(command_filter_), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if (ImGui::Button("Close")) {  // view: closes the list
+            command_list_ = false;
+        }
         const Command* first = nullptr;
-        if (ImGui::BeginChild("list")) {
+        if (ImGui::BeginChild("list", ImVec2(600.0f, 380.0f))) {
             for (const Command& command : commands_.GetCommands()) {
                 if (!Matches(command.name + " " + command.title + " " + command.description, command_filter_)) {
                     continue;
@@ -452,6 +467,10 @@ void EditorApp::CommandList() {
         if (ImGui::SmallButton("back")) {  // view: to the list
             command_chosen_.clear();
         }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("close")) {  // view: closes the list
+            command_list_ = false;
+        }
     }
     ImGui::EndPopup();
 }
@@ -477,7 +496,7 @@ void EditorApp::Dialogs() {
                 close = true;
             }
             ImGui::SameLine();
-            if (ImGui::Button("Cancel")) {  // view: nothing is done
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {  // view: nothing is done
                 close = true;
             }
             if (close) {

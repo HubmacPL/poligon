@@ -12,6 +12,7 @@
 
 #include "document_commands.h"
 #include "poligon/assets/assets.h"
+#include "poligon/core/fatal_error.h"
 
 namespace poligon {
 
@@ -51,11 +52,29 @@ void EditorApp::Windows(const Camera& camera) {
             document_.Select(all[static_cast<size_t>(shown_frames_) % all.size()]);
         }
         // Every window in front in turn, every folder of the files, the command list now and then.
-        focus_window_ = kWindows[static_cast<size_t>(shown_frames_ / 6) % std::size(kWindows)];
+        const int frame = shown_frames_ % 50;
+        if (frame <= 40) {  // a window in front would close the command list
+            focus_window_ = kWindows[static_cast<size_t>(shown_frames_ / 6) % std::size(kWindows)];
+        }
         const char* const folders[] = {"Levels", "Prefabs", "Materials", "Models", "Sounds", "Project"};
         browse_ = folders[static_cast<size_t>(shown_frames_ / 42) % std::size(folders)];
-        command_list_ = shown_frames_ % 50 > 40;
-        command_chosen_ = shown_frames_ % 50 > 45 ? "entity.add" : "";
+        command_chosen_ = frame > 45 ? "entity.add" : "";
+        if (frame == 41) {
+            command_list_ = true;
+        } else if (frame == 47) {
+            if (!command_list_open_) {
+                FatalError("the command list did not open");
+            }
+            // Closed by Escape, and in other rounds as by a click beside it.
+            if (shown_frames_ % 100 < 50) {
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+            } else {
+                ImGui::ClosePopupToLevel(0, false);
+            }
+        } else if (frame == 0 && (command_list_ || command_list_open_)) {
+            FatalError("the command list did not close");
+        }
     }
     if (!ImGui::GetIO().WantTextInput) {
         // Escape belongs to an open popup or a handle first; W, E and R fly while the right button is held.

@@ -405,6 +405,7 @@ private:
     bool ask_unsaved_ = false;
     CommandCall asked_;
     bool command_list_ = false;
+    bool command_list_open_ = false;  // its popup was open in the last frame
     char command_filter_[128] = {};
     std::string command_chosen_;
     std::map<std::string, std::string> command_values_;
