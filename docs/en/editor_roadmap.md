@@ -14,7 +14,6 @@ Read in the code on 2026-11-30, except the two marked as history.
 - `ModelRenderer` has only `model` and `visible`. A material or shader cannot be set on an entity; the asset list gives the shader.
 - For hot reload of resources there are `UnloadModel`, `DestroyTexture`, `DestroyMaterialShader` and undo by reading the level's text. The scene keeps `LoadedModel` pointers by name, so an unloaded model must also be forgotten there.
 - The sun and the look of a new game are written in the template's `main.cpp`; the editor reads a `render_settings` file but does not edit it.
-- Add land sets the player's start to (512, 512), the middle of the 1 km land, and leaves the entities where they were: in the map's corner (0, 0).
 - A land's `_cache` folder grows (about 360 MB for each set of settings at 6 x 6 km) and nothing clears it.
 - History: `model_loading_test_d3d12` under ASan once hung for 12 hours, cause unknown ([building.md](building.md)).
 - History: the editor of step B passed its tests without a window and stopped with one ([editor.md](editor.md)).
@@ -35,16 +34,15 @@ Read in the code on 2026-11-30, except the two marked as history.
 3. Levels, prefabs, materials and brush strokes are text, written stably, with small differences in git. New formats in the style of the existing files; no mini-language.
 4. `describe` lists commands, components, members, ranges and descriptions; the same descriptions are the windows' tooltips.
 5. A result says what changed. An error gives the file, line, reason and allowed values. Console text for a person, JSON for an AI.
-6. The AI sees the scene: a picture from any camera, a picture with entities labeled, what is under a pixel, numbers, before and after compared.
-7. One command checks a level: missing assets, entities under the ground, overlapping colliders, wrong values.
+6. The AI sees the scene: a picture from any camera, a picture with entities labeled, what is under a pixel, numbers, before and after compared. (Done.)
+7. One command checks a level: missing assets, entities under the ground, overlapping colliders, wrong values. (Done: `level.check`.)
 8. The history names who made a change. One Ctrl+Z takes back a series of the AI's. An entity a person is dragging is locked for the AI.
 9. A recorded series of commands makes the same level again.
 
 ## Stages (hours of our sessions)
 
-Stages 0 (the hot reload trial), 1 (the shell, [editor.md](editor.md)) and 2 (scripts and Build, with the game as a DLL and its code exchanged in the editor, [project.md](project.md)) are done. The AI's layer goes on in stages 3 and 6.
+Stages 0 (the hot reload trial), 1 (the shell, [editor.md](editor.md)), 2 (scripts and Build, with the game as a DLL and its code exchanged in the editor, [project.md](project.md)) and 3 (convenience, [editor.md](editor.md)) are done. The AI's layer goes on in stage 6.
 
-3. Convenience (10 to 14): Add land corrected (entities to the middle of the land and to its height, one undo step), many entities at once, outline, copy and paste, snapping to a grid and the ground, search, colliders, lights and cameras shown, labeled pictures, questions about the scene, the level check.
 4. Prefabs (8 to 12): an entity saved as a prefab, editing, nesting, variants, Apply and Revert, changed children.
 5. Materials and shaders (12 to 18): a material as an asset, a window with a preview on a sphere, an override on an entity, choosing the shader and its parameters, "New shader", compile errors with their line.
 6. Hot reload and Play in the window (20 to 30): shaders, textures, models and prefabs (the game's code in the document is done); Play, pause, a step of one tick, choosing values to keep; driven by commands: start, N ticks, input, state and picture dumps.

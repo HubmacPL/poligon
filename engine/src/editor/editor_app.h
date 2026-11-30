@@ -17,6 +17,8 @@
 #include "command_ui.h"
 #include "editor_camera.h"
 #include "editor_land.h"
+#include "level_check.h"
+#include "outline.h"
 #include "poligon/debug/free_camera.h"
 #include "poligon/editor/connection.h"
 #include "poligon/editor/editor.h"
@@ -24,6 +26,7 @@
 #include "poligon/render/renderer.h"
 #include "poligon/scene/game_module.h"
 #include "poligon/scene/project.h"
+#include "scene_marks.h"
 #include "thumbnails.h"
 
 namespace poligon {
@@ -83,7 +86,8 @@ private:
     // --- editor_app.cpp ---
     void GoToStart();
     void LoadLookOfLevel();
-    void DrawScene(const Camera& camera, RenderTargetHandle target);
+    // `marks`: their texts are drawn into the picture.
+    void DrawScene(const Camera& camera, RenderTargetHandle target, bool outline, const Marks* marks = nullptr);
     void DrawObjectsAndMarkers();
     void LoadObjectModels();
     void DrawMarker(const glm::dvec3& position, Color color);
@@ -102,7 +106,9 @@ private:
     EditorRay GetRay(const Camera& camera, float x, float y, float aspect) const;
     // Where the ray meets the land, or height 0, or 6 m ahead.
     glm::dvec3 FindPlace(const EditorRay& ray);
-    bool TakePicture(const Camera& camera, int width, int height, int frames, const std::string& path, std::string& error);
+    bool TakePicture(const Camera& camera, int width, int height, int frames, const MarkSettings& marks, bool outline, const std::string& path,
+                     Marks& drawn, std::string& error);
+    std::vector<LevelProblem> CheckOpenLevel();
 
     // Autosave: the level as text in the data folder while it has unsaved changes, for the next start
     // after a crash.
@@ -116,6 +122,7 @@ private:
     void AddFileCommands();
     void AddViewCommands();
     void AddProgramCommands();
+    void AddSceneCommands();
 
     // --- editor_build.cpp ---
     std::string GetModulePath() const;
@@ -185,6 +192,18 @@ private:
     FreeCamera camera_;
     EditorCamera editor_camera_;
     MeshHandle marker_mesh_;
+    Outline outline_;
+    MarkSettings marks_;
+    // Steps the handle moves in, when `snap_` is on or Ctrl is held.
+    bool snap_ = false;
+    bool snap_to_ground_ = false;
+    float grid_step_ = 0.5f;
+    float turn_step_ = 15.0f;
+    int land_number_ = 0;
+    std::vector<LevelProblem> level_problems_;
+    bool level_checked_ = false;
+    char level_filter_[64] = {};
+    std::string clipboard_;
     RenderTargetHandle scene_target_;
     RenderTargetHandle picture_target_;
     ImVec2 scene_size_{640.0f, 360.0f};  // of the scene window's inside, at the last frame

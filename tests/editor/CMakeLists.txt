@@ -3,6 +3,9 @@ poligon_add_test(editor_test)
 target_compile_definitions(editor_test PRIVATE POLIGON_FOREST_LEVEL="${PROJECT_SOURCE_DIR}/tools/forest_scene/forest.level")
 # The command layer driven from code, without a window.
 poligon_add_test(commands_test)
+# Commands on many entities, questions about the scene, what is drawn over it, the level check.
+poligon_add_test(scene_commands_test)
+target_include_directories(scene_commands_test PRIVATE ${PROJECT_SOURCE_DIR}/engine/src/editor)
 # The editor's camera keys and mouse, simulated through Dear ImGui without a window.
 poligon_add_test(editor_camera_test)
 target_include_directories(editor_camera_test PRIVATE ${PROJECT_SOURCE_DIR}/engine/src/editor)
@@ -21,6 +24,13 @@ if(TARGET editor)
            --land ${CMAKE_BINARY_DIR}/test_output/editor_window_land
            --data ${CMAKE_BINARY_DIR}/test_output/editor_data_window)
   set_tests_properties(editor_runs_in_a_window PROPERTIES PASS_REGULAR_EXPRESSION "land: 16 patches")
+endif()
+# Add land: the entities go to its middle and onto it, as one step; nothing is then under the ground.
+if(TARGET editor)
+  add_test(NAME editor_adds_land COMMAND editor --headless --ticks 1 --level ${CMAKE_CURRENT_SOURCE_DIR}/test.level
+           --prefabs ${PROJECT_SOURCE_DIR}/examples/scene/scene/prefabs --land ${CMAKE_BINARY_DIR}/test_output/editor_added_land
+           --data ${CMAKE_BINARY_DIR}/test_output/editor_data_added --commands ${CMAKE_CURRENT_SOURCE_DIR}/add_land.txt)
+  set_tests_properties(editor_adds_land PROPERTIES PASS_REGULAR_EXPRESSION "0 errors.*1 step taken back")
 endif()
 # What a build wrote, read as data.
 poligon_add_test(build_output_test)

@@ -113,8 +113,16 @@ public:
 
     // --- Selection ---
 
+    // The entity or thing selected last: the one the inspector and the handle show.
     const EditorSelection& GetSelection() const;
+    // Every selected entity (the one above among them), in the level's order.
+    std::vector<flecs::entity> GetSelectedEntities() const;
+    bool IsSelected(flecs::entity entity) const;
     void Select(flecs::entity entity);
+    // Several at once; the last one is the one shown.
+    void SelectEntities(const std::vector<flecs::entity>& entities);
+    // Selects it too, or not any more.
+    void ToggleSelection(flecs::entity entity);
     void SelectObject(int index);
     void ClearSelection();
     // The nearest entity or object the ray hits (by the box around its model or shape; entities
@@ -125,10 +133,15 @@ public:
 
     flecs::entity AddEntity(const std::string& name, flecs::entity parent = flecs::entity());
     flecs::entity AddPrefab(const std::string& prefab, const Transform& transform, std::string& error);
-    // Deletes the selected entity (with its children) or object.
+    // Deletes the selected entities (with their children) or object.
     void DeleteSelection();
-    // A copy of the selected entity (with its children) or object, next to it, and selects it.
+    // A copy of each selected entity (with its children) in its place, or of the object, next to it, and
+    // selects the copies.
     void DuplicateSelection();
+    // Entities as text, where they are in the world, and entities made from such text at the top of
+    // the level (and selected): copy and paste, also between levels and editors.
+    std::string CopyText(const std::vector<flecs::entity>& entities) const;
+    std::vector<flecs::entity> Paste(const std::string& text, std::string& error);
     bool SetMember(flecs::entity entity, const std::string& member_path, const std::string& value, std::string& error);
     void AddComponent(flecs::entity entity, flecs::entity_t component);
     void RemoveComponent(flecs::entity entity, flecs::entity_t component);
@@ -188,6 +201,16 @@ public:
     void SetLand(const LevelLand* land);
     // Where a level object stands.
     Transform GetObjectTransform(int index) const;
+    // The box around what an entity draws, in its own space; false for one that draws nothing.
+    bool GetDrawnBounds(flecs::entity entity, glm::vec3& low, glm::vec3& high) const;
+    // The box around an entity (with what is under it) in the world, aligned with its axes; false when
+    // nothing of it is drawn (it is then the entity's place).
+    bool GetWorldBounds(flecs::entity entity, glm::dvec3& low, glm::dvec3& high) const;
+    // The land's height at a place of the map; 0 without a land shown.
+    double GetGroundHeight(double x, double z) const;
+    // The height of the highest thing under a place: the land (or height 0 without one) and the boxes
+    // around entities, those of `without` left out.
+    double FindSurface(const glm::dvec3& place, const std::vector<flecs::entity>& without) const;
 
 private:
     struct Impl;

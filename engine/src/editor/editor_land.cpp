@@ -330,6 +330,17 @@ void EditorLand::AddLand(CommandResult& result) {
         grass.seed = 1;
         good = document_.SetPlantRules({grass, flowers}, error);
     }
+    // The entities to the middle of the land; land.settle puts them on it once it is there.
+    for (const flecs::entity root : document_.GetScene().GetRoots()) {
+        Transform transform = root.get<Transform>();
+        transform.position += glm::dvec3(512.0, 0.0, 512.0);
+        document_.SetTransform(root, transform);
+    }
+    for (size_t i = 0; i < document_.GetLevel().objects.size(); ++i) {
+        LevelObject object = document_.GetLevel().objects[i];
+        object.position += glm::dvec2(512.0, 512.0);
+        document_.SetObject(static_cast<int>(i), object);
+    }
     if (!good) {
         result.Fail(error);
         return;
@@ -366,7 +377,9 @@ void EditorLand::StartBuild(CommandResult& result) {
             return;
         }
         Open(build_level_, false);
-        added_ = adding_ && land_;
+        if (adding_ && land_) {
+            SettleEntities();
+        }
         adding_ = false;
         result.message = "built";
         return;
@@ -374,6 +387,31 @@ void EditorLand::StartBuild(CommandResult& result) {
     build_ = Build::Generating;
     RunBuildStep();
     result.message = "building (land.status says when it is done)";
+}
+
+// Every entity raised by one height, so that they stay as they are to each other: the land's highest under
+// any of them. Nothing is then in the ground, though on a slope some stand above it (entity.drop).
+void EditorLand::SettleEntities() {
+    if (!land_) {
+        return;
+    }
+    const std::vector<flecs::entity> roots = document_.GetScene().GetRoots();
+    double height = -1.0e30;
+    for (const flecs::entity root : roots) {
+        glm::dvec3 low;
+        glm::dvec3 high;
+        document_.GetWorldBounds(root, low, high);
+        for (int i = 0; i < 9; ++i) {
+            const double x = low.x + (high.x - low.x) * 0.5 * (i % 3);
+            const double z = low.z + (high.z - low.z) * 0.5 * (i / 3);
+            height = std::max(height, land_->GetHeight(x, z));
+        }
+    }
+    for (const flecs::entity root : roots) {
+        Transform transform = root.get<Transform>();
+        transform.position.y += height;
+        document_.SetTransform(root, transform);
+    }
 }
 
 std::string EditorLand::GetStatus() const {

@@ -3,6 +3,8 @@
 #include "document_commands.h"
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -86,6 +88,57 @@ bool GetEntity(EditorDocument& document, CommandCall& call, CommandResult& resul
     }
     call.arguments["entity"] = document.GetEntityPath(entity);
     return true;
+}
+
+// The entities an argument names (paths separated by spaces), or the selected ones, whose paths are then
+// written into the call.
+bool GetEntities(EditorDocument& document, CommandCall& call, CommandResult& result, std::vector<flecs::entity>& entities) {
+    entities.clear();
+    if (!call.Has("entity")) {
+        std::string paths;
+        for (const flecs::entity selected : document.GetSelectedEntities()) {
+            entities.push_back(selected);
+            paths += (paths.empty() ? "" : " ") + document.GetEntityPath(selected);
+        }
+        if (entities.empty()) {
+            result.Fail("no entity is named and none is selected", EntityPaths(document));
+            result.error.argument = "entity";
+            return false;
+        }
+        call.arguments["entity"] = paths;
+        return true;
+    }
+    std::istringstream stream(call.Get("entity"));
+    for (std::string path; stream >> path;) {
+        const flecs::entity entity = document.FindEntity(path);
+        if (!entity) {
+            result.Fail("no entity \"" + path + "\"", EntityPaths(document));
+            result.error.argument = "entity";
+            return false;
+        }
+        if (std::find(entities.begin(), entities.end(), entity) == entities.end()) {
+            entities.push_back(entity);
+        }
+    }
+    if (entities.empty()) {
+        result.Fail("no entity is named", EntityPaths(document));
+        result.error.argument = "entity";
+    }
+    return !entities.empty();
+}
+
+// Moves an entity to a place in the world, under whatever parent it has.
+void SetWorldPlace(EditorDocument& document, flecs::entity entity, const WorldTransform& place) {
+    Transform local(place.position, place.rotation, place.scale);
+    const flecs::entity parent = entity.parent();
+    if (parent && parent.has<Transform>()) {
+        const WorldTransform base = document.GetWorldTransform(parent);
+        const glm::quat inverse = glm::inverse(base.rotation);
+        local.position = glm::dvec3(inverse * glm::vec3(place.position - base.position)) / glm::dvec3(base.scale);
+        local.rotation = glm::normalize(inverse * place.rotation);
+        local.scale = place.scale / base.scale;
+    }
+    document.SetTransform(entity, local);
 }
 
 bool GetObject(EditorDocument& document, CommandCall& call, CommandResult& result, int& index) {
@@ -316,6 +369,7 @@ CommandParameter Argument(const std::string& name, const std::string& type, cons
 }
 
 const CommandParameter kEntity = Argument("entity", "entity", "the entity's path", false, "the selected one");
+const CommandParameter kEntities = Argument("entity", "entities", "paths separated by spaces", false, "the selected ones");
 const CommandParameter kObject = Argument("object", "integer", "the number of the thing put by hand, from 0", false, "the selected one");
 
 void AddEntityCommands(EditorCommands& commands) {
@@ -378,22 +432,166 @@ void AddEntityCommands(EditorCommands& commands) {
                       result.message = "added " + document.GetEntityPath(entity);
                       result.data = JsonWriter().BeginObject().Key("path").Text(document.GetEntityPath(entity)).EndObject().GetText();
                   }});
-    commands.Add({"entity.delete", "Delete entity", "Deletes an entity and what is under it.", CommandKind::Change, {kEntity}, "",
+    // The selected entities' paths, as a command that made or chose them gives them.
+    const auto give_selected = [&document](R& result, const char* what) {
+        JsonWriter json;
+        json.BeginObject().Key("paths").BeginArray();
+        std::string text;
+        for (const flecs::entity entity : document.GetSelectedEntities()) {
+            json.Text(document.GetEntityPath(entity));
+            text += " " + document.GetEntityPath(entity);
+        }
+        json.EndArray();
+        if (document.GetSelection().entity) {
+            json.Key("path").Text(document.GetEntityPath(document.GetSelection().entity));
+        }
+        result.data = json.EndObject().GetText();
+        result.message = what + text;
+    };
+    commands.Add({"entity.delete", "Delete entities", "Deletes entities and what is under them.", CommandKind::Change, {kEntities}, "",
                   [&document](CommandCall& call, R& result) {
-                      flecs::entity entity;
-                      if (GetEntity(document, call, result, entity)) {
-                          document.Select(entity);
+                      std::vector<flecs::entity> entities;
+                      if (GetEntities(document, call, result, entities)) {
+                          document.SelectEntities(entities);
                           document.DeleteSelection();
                       }
                   }});
-    commands.Add({"entity.duplicate", "Duplicate entity", "Copies an entity with what is under it, in the same place, and selects the copy.", CommandKind::Change, {kEntity}, "",
-                  [&document](CommandCall& call, R& result) {
-                      flecs::entity entity;
-                      if (GetEntity(document, call, result, entity)) {
-                          document.Select(entity);
+    commands.Add({"entity.duplicate", "Duplicate entities", "Copies entities with what is under them, in the same place, and selects the copies.", CommandKind::Change, {kEntities}, "",
+                  [&document, give_selected](CommandCall& call, R& result) {
+                      std::vector<flecs::entity> entities;
+                      if (GetEntities(document, call, result, entities)) {
+                          document.SelectEntities(entities);
                           document.DuplicateSelection();
-                          result.message = "copied to " + document.GetEntityPath(document.GetSelection().entity);
-                          result.data = JsonWriter().BeginObject().Key("path").Text(document.GetEntityPath(document.GetSelection().entity)).EndObject().GetText();
+                          give_selected(result, "copied to");
+                      }
+                  }});
+    commands.Add({"entity.copy_text", "Entities as text", "Entities with what is under them as text, where they are in the world.", CommandKind::Query, {kEntities}, "",
+                  [&document](CommandCall& call, R& result) {
+                      std::vector<flecs::entity> entities;
+                      if (GetEntities(document, call, result, entities)) {
+                          result.message = document.CopyText(entities);
+                          result.data = JsonText(result.message);
+                      }
+                  }});
+    commands.Add({"entity.paste_text", "Paste entities", "Makes entities from text (entity.copy_text) at the top of the level and selects them.", CommandKind::Change,
+                  {Argument("text", "text", "entity blocks as in a level file", true), Argument("position", "position", "where the first of them goes, the others with it", false, "where they were")}, "",
+                  [&document, give_selected](CommandCall& call, R& result) {
+                      std::string error;
+                      const std::vector<flecs::entity> made = document.Paste(call.Get("text"), error);
+                      if (made.empty()) {
+                          result.Fail(error.empty() ? "there are no entities in the text" : error);
+                          result.error.argument = "text";
+                          return;
+                      }
+                      if (call.Has("position")) {
+                          const std::vector<double> at = ReadNumbers(call.Get("position"));
+                          const glm::dvec3 shift = glm::dvec3(at[0], at[1], at[2]) - made[0].get<Transform>().position;
+                          for (const flecs::entity entity : made) {
+                              Transform transform = entity.get<Transform>();
+                              transform.position += shift;
+                              document.SetTransform(entity, transform);
+                          }
+                      }
+                      give_selected(result, "pasted");
+                  }});
+    commands.Add({"entity.move", "Move", "Moves entities by a distance in the world.", CommandKind::Change,
+                  {kEntities, Argument("by", "position", "meters along x, y, z", true)}, "", [&document](CommandCall& call, R& result) {
+                      std::vector<flecs::entity> entities;
+                      if (!GetEntities(document, call, result, entities)) {
+                          return;
+                      }
+                      const std::vector<double> by = ReadNumbers(call.Get("by"));
+                      std::vector<WorldTransform> places;
+                      for (const flecs::entity entity : entities) {
+                          places.push_back(document.GetWorldTransform(entity));
+                      }
+                      for (size_t i = 0; i < entities.size(); ++i) {  // one under another is moved once
+                          places[i].position += glm::dvec3(by[0], by[1], by[2]);
+                          SetWorldPlace(document, entities[i], places[i]);
+                      }
+                  }});
+    CommandParameter axis = Argument("axis", "text", "about which axis of the world", false, "y");
+    axis.choices = {"x", "y", "z"};
+    commands.Add({"entity.turn", "Turn", "Turns entities about an axis through the middle of them all.", CommandKind::Change,
+                  {kEntities, Argument("degrees", "number", "how far", true), axis}, "", [&document](CommandCall& call, R& result) {
+                      std::vector<flecs::entity> entities;
+                      if (!GetEntities(document, call, result, entities)) {
+                          return;
+                      }
+                      const std::string about = call.Get("axis", "y");
+                      const glm::quat turn = glm::angleAxis(glm::radians(static_cast<float>(call.GetNumber("degrees"))),
+                                                            glm::vec3(about == "x" ? 1.0f : 0.0f, about == "y" ? 1.0f : 0.0f, about == "z" ? 1.0f : 0.0f));
+                      std::vector<WorldTransform> places;
+                      glm::dvec3 middle(0.0);
+                      for (const flecs::entity entity : entities) {
+                          places.push_back(document.GetWorldTransform(entity));
+                          middle += places.back().position / static_cast<double>(entities.size());
+                      }
+                      for (size_t i = 0; i < entities.size(); ++i) {
+                          if (entities.size() > 1) {
+                              places[i].position = middle + glm::dvec3(turn * glm::vec3(places[i].position - middle));
+                          }
+                          places[i].rotation = glm::normalize(turn * places[i].rotation);
+                          SetWorldPlace(document, entities[i], places[i]);
+                      }
+                  }});
+    commands.Add({"entity.drop", "Put on the ground", "Puts entities, as high as they are, on the highest thing under their middle: the land, or another entity.", CommandKind::Change, {kEntities}, "End",
+                  [&document](CommandCall& call, R& result) {
+                      std::vector<flecs::entity> entities;
+                      if (!GetEntities(document, call, result, entities)) {
+                          return;
+                      }
+                      // From the lowest up, so that a pile stays one.
+                      std::vector<std::pair<double, flecs::entity>> order;
+                      for (const flecs::entity entity : entities) {
+                          glm::dvec3 low;
+                          glm::dvec3 high;
+                          document.GetWorldBounds(entity, low, high);
+                          order.emplace_back(low.y, entity);
+                      }
+                      std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                      for (size_t i = 0; i < order.size(); ++i) {
+                          std::vector<flecs::entity> above;  // and itself: not what it may stand on
+                          for (size_t j = i; j < order.size(); ++j) {
+                              above.push_back(order[j].second);
+                          }
+                          glm::dvec3 low;
+                          glm::dvec3 high;
+                          document.GetWorldBounds(order[i].second, low, high);
+                          WorldTransform place = document.GetWorldTransform(order[i].second);
+                          // A character stands by its feet, whatever is drawn of it.
+                          const double bottom = order[i].second.has<CharacterController>() ? place.position.y : low.y;
+                          const glm::dvec3 from(0.5 * (low.x + high.x), std::max(high.y, place.position.y), 0.5 * (low.z + high.z));
+                          const double ground = document.GetGroundHeight(from.x, from.z);
+                          const double surface = document.FindSurface(glm::dvec3(from.x, std::max(from.y, ground), from.z), above);
+                          place.position.y += surface - bottom;
+                          SetWorldPlace(document, order[i].second, place);
+                      }
+                  }});
+    commands.Add({"entity.snap", "Snap to the grid", "Rounds entities' places in the world to a grid, and their turn about the vertical to steps.", CommandKind::Change,
+                  {kEntities, Argument("step", "number", "meters", false, "0.5"), Argument("degrees", "number", "steps of the turn; 0: leaves it", false, "0")}, "",
+                  [&document](CommandCall& call, R& result) {
+                      std::vector<flecs::entity> entities;
+                      if (!GetEntities(document, call, result, entities)) {
+                          return;
+                      }
+                      const double step = call.GetNumber("step", 0.5);
+                      const double degrees = call.GetNumber("degrees", 0.0);
+                      if (!(step > 0.0) || degrees < 0.0) {
+                          result.Fail("a step is above zero");
+                          result.error.argument = "step";
+                          return;
+                      }
+                      for (const flecs::entity entity : entities) {
+                          WorldTransform place = document.GetWorldTransform(entity);
+                          place.position = glm::round(place.position / step) * step;
+                          if (degrees > 0.0) {
+                              const glm::vec3 ahead = place.GetForward();
+                              const double turn = glm::degrees(std::atan2(-static_cast<double>(ahead.x), -static_cast<double>(ahead.z)));
+                              const double rounded = std::round(turn / degrees) * degrees;
+                              place.rotation = glm::normalize(glm::angleAxis(glm::radians(static_cast<float>(rounded - turn)), glm::vec3(0.0f, 1.0f, 0.0f)) * place.rotation);
+                          }
+                          SetWorldPlace(document, entity, place);
                       }
                   }});
     commands.Add({"entity.rename", "Rename entity", "Gives an entity another name.", CommandKind::Change,
@@ -409,10 +607,10 @@ void AddEntityCommands(EditorCommands& commands) {
                       }
                   }});
     commands.Add({"entity.reparent", "Move under another", "Puts an entity under another (or at the top), where it stays in the world.", CommandKind::Change,
-                  {kEntity, Argument("parent", "entity", "the new parent; empty: the top", false, "the top")}, "",
+                  {kEntities, Argument("parent", "entity", "the new parent; empty: the top", false, "the top")}, "",
                   [&document](CommandCall& call, R& result) {
-                      flecs::entity entity;
-                      if (!GetEntity(document, call, result, entity)) {
+                      std::vector<flecs::entity> entities;
+                      if (!GetEntities(document, call, result, entities)) {
                           return;
                       }
                       flecs::entity parent;
@@ -424,17 +622,24 @@ void AddEntityCommands(EditorCommands& commands) {
                               return;
                           }
                       }
-                      if (!document.Reparent(entity, parent)) {
-                          result.Fail("an entity cannot be put under itself");
-                          result.error.argument = "parent";
+                      for (const flecs::entity entity : entities) {
+                          if (!document.Reparent(entity, parent)) {
+                              result.Fail("an entity cannot be put under itself");
+                              result.error.argument = "parent";
+                              return;
+                          }
                       }
                   }});
     commands.Add({"entity.set", "Set member", "Sets one member of a component; the component is added when the entity lacks it.", CommandKind::Change,
-                  {kEntity, Argument("member", "text", "Component.member", true), Argument("value", "text", "as in a level file", true)}, "",
+                  {kEntities, Argument("member", "text", "Component.member", true), Argument("value", "text", "as in a level file", true)}, "",
                   [&document](CommandCall& call, R& result) {
-                      flecs::entity entity;
-                      if (GetEntity(document, call, result, entity)) {
-                          SetMember(document, entity, call.Get("member"), call.Get("value"), result);
+                      std::vector<flecs::entity> entities;
+                      if (GetEntities(document, call, result, entities)) {
+                          for (const flecs::entity entity : entities) {
+                              if (!SetMember(document, entity, call.Get("member"), call.Get("value"), result)) {
+                                  return;
+                              }
+                          }
                       }
                   }});
     commands.Add({"entity.place", "Place entity", "Puts an entity somewhere, turned and scaled; what is left out stays.", CommandKind::Change,
@@ -494,30 +699,36 @@ void AddEntityCommands(EditorCommands& commands) {
                   }});
 
     const CommandParameter component = Argument("component", "component", "the component's name", true);
-    commands.Add({"component.add", "Add component", "Gives an entity a component with its default values.", CommandKind::Change, {kEntity, component}, "",
+    commands.Add({"component.add", "Add component", "Gives entities a component with its default values; those that have it keep theirs.", CommandKind::Change, {kEntities, component}, "",
                   [&document](CommandCall& call, R& result) {
-                      flecs::entity entity;
-                      if (!GetEntity(document, call, result, entity)) {
+                      std::vector<flecs::entity> entities;
+                      if (!GetEntities(document, call, result, entities)) {
                           return;
                       }
                       const flecs::entity_t id = FindComponent(document, call.Get("component"));
                       if (id == 0) {
                           result.Fail("no component \"" + call.Get("component") + "\"", ComponentNames(document));
                           result.error.argument = "component";
-                      } else if (entity.has(id)) {
+                      } else if (std::all_of(entities.begin(), entities.end(), [id](flecs::entity entity) { return entity.has(id); })) {
                           result.Fail(call.Get("entity") + " has a " + call.Get("component") + " already");
                       } else {
-                          document.AddComponent(entity, id);
+                          for (const flecs::entity entity : entities) {
+                              if (!entity.has(id)) {
+                                  document.AddComponent(entity, id);
+                              }
+                          }
                       }
                   }});
-    commands.Add({"component.remove", "Remove component", "Takes a component from an entity (not the Transform).", CommandKind::Change, {kEntity, component}, "",
+    commands.Add({"component.remove", "Remove component", "Takes a component from entities (not the Transform).", CommandKind::Change, {kEntities, component}, "",
                   [&document](CommandCall& call, R& result) {
-                      flecs::entity entity;
-                      if (!GetEntity(document, call, result, entity)) {
+                      std::vector<flecs::entity> entities;
+                      if (!GetEntities(document, call, result, entities)) {
                           return;
                       }
+                      const flecs::entity entity = entities[0];
                       const flecs::entity_t id = FindComponent(document, call.Get("component"));
-                      if (id == 0 || !entity.has(id) || call.Get("component") == "Transform") {
+                      const bool none = std::none_of(entities.begin(), entities.end(), [id](flecs::entity one) { return id != 0 && one.has(id); });
+                      if (none || call.Get("component") == "Transform") {
                           std::vector<std::string> has;
                           for (const flecs::entity_t other : document.GetScene().GetComponents()) {
                               if (entity.has(other) && ComponentName(document, other) != "Transform") {
@@ -527,8 +738,188 @@ void AddEntityCommands(EditorCommands& commands) {
                           result.Fail(call.Get("component") == "Transform" ? "every entity has a Transform" : call.Get("entity") + " has no " + call.Get("component"), has);
                           result.error.argument = "component";
                       } else {
-                          document.RemoveComponent(entity, id);
+                          for (const flecs::entity one : entities) {
+                              if (one.has(id)) {
+                                  document.RemoveComponent(one, id);
+                              }
+                          }
                       }
+                  }});
+}
+
+// --- Questions about the scene, in numbers ---
+
+void WritePosition(JsonWriter& json, const char* key, const glm::dvec3& value) {
+    json.Key(key).BeginArray().Number(value.x).Number(value.y).Number(value.z).EndArray();
+}
+
+std::string Lower(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return text;
+}
+
+void AddQuestionCommands(EditorCommands& commands) {
+    EditorDocument& document = commands.GetDocument();
+    using R = CommandResult;
+    commands.Add({"entity.find", "Find entities", "Entities whose name, prefab, components or values hold a text.", CommandKind::Query,
+                  {Argument("text", "text", "what to look for, letters large or small", true)}, "", [&document](CommandCall& call, R& result) {
+                      JsonWriter json;
+                      json.BeginArray();
+                      int count = 0;
+                      for (const flecs::entity entity : FindEntities(document, call.Get("text"))) {
+                          json.Text(document.GetEntityPath(entity));
+                          result.message += (count++ > 0 ? "\n" : "") + document.GetEntityPath(entity);
+                      }
+                      result.data = json.EndArray().GetText();
+                      if (count == 0) {
+                          result.message = "none";
+                      }
+                  }});
+    commands.Add({"entity.bounds", "Size", "The box around an entity with what is under it, in the world, and how high it is above the ground.", CommandKind::Query, {kEntity}, "",
+                  [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      glm::dvec3 low;
+                      glm::dvec3 high;
+                      const bool drawn = document.GetWorldBounds(entity, low, high);
+                      const glm::dvec3 place = document.GetWorldTransform(entity).position;
+                      JsonWriter json;
+                      json.BeginObject().Key("drawn").Bool(drawn);
+                      WritePosition(json, "low", low);
+                      WritePosition(json, "high", high);
+                      WritePosition(json, "size", high - low);
+                      json.Key("above_ground").Number(low.y - document.GetGroundHeight(place.x, place.z)).EndObject();
+                      result.data = json.GetText();
+                      result.message = "from " + FormatPosition(low) + " to " + FormatPosition(high);
+                  }});
+    commands.Add({"entity.distance", "Distance", "How far two entities are from each other: their places, and the boxes around them.", CommandKind::Query,
+                  {kEntity, Argument("other", "entity", "the other's path", true)}, "", [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (!GetEntity(document, call, result, entity)) {
+                          return;
+                      }
+                      const flecs::entity other = document.FindEntity(call.Get("other"));
+                      if (!other) {
+                          result.Fail("no entity \"" + call.Get("other") + "\"", EntityPaths(document));
+                          result.error.argument = "other";
+                          return;
+                      }
+                      glm::dvec3 low[2];
+                      glm::dvec3 high[2];
+                      document.GetWorldBounds(entity, low[0], high[0]);
+                      document.GetWorldBounds(other, low[1], high[1]);
+                      const glm::dvec3 gap = glm::max(glm::dvec3(0.0), glm::max(low[0] - high[1], low[1] - high[0]));
+                      const double places = glm::length(document.GetWorldTransform(entity).position - document.GetWorldTransform(other).position);
+                      result.data = JsonWriter().BeginObject().Key("places").Number(places).Key("boxes").Number(glm::length(gap)).EndObject().GetText();
+                      result.message = FormatNumber(places) + " m between their places, " + FormatNumber(glm::length(gap)) + " m between their boxes";
+                  }});
+    commands.Add({"scene.near", "What is near", "Entities within a distance of a place, the nearest first.", CommandKind::Query,
+                  {Argument("position", "position", "where", true), Argument("radius", "number", "meters", false, "10"),
+                   Argument("component", "component", "only those with it", false, "all")},
+                  "", [&document](CommandCall& call, R& result) {
+                      flecs::entity_t component = 0;
+                      if (call.Has("component")) {
+                          component = FindComponent(document, call.Get("component"));
+                          if (component == 0) {
+                              result.Fail("no component \"" + call.Get("component") + "\"", ComponentNames(document));
+                              result.error.argument = "component";
+                              return;
+                          }
+                      }
+                      const std::vector<double> at = ReadNumbers(call.Get("position"));
+                      const double radius = call.GetNumber("radius", 10.0);
+                      std::vector<std::pair<double, std::string>> found;
+                      for (const flecs::entity entity : document.GetScene().ListEntities()) {
+                          const double distance = glm::length(document.GetWorldTransform(entity).position - glm::dvec3(at[0], at[1], at[2]));
+                          if (distance <= radius && (component == 0 || entity.has(component))) {
+                              found.emplace_back(distance, document.GetEntityPath(entity));
+                          }
+                      }
+                      std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                      JsonWriter json;
+                      json.BeginArray();
+                      for (const auto& [distance, path] : found) {
+                          json.BeginObject().Key("entity").Text(path).Key("distance").Number(distance).EndObject();
+                          result.message += (result.message.empty() ? "" : "\n") + path + "  " + FormatNumber(distance) + " m";
+                      }
+                      result.data = json.EndArray().GetText();
+                      if (found.empty()) {
+                          result.message = "nothing";
+                      }
+                  }});
+    commands.Add({"scene.ray", "What a ray hits", "The first entity or thing put by hand a ray meets (by the boxes around them).", CommandKind::Query,
+                  {Argument("from", "position", "where it begins", true), Argument("direction", "position", "where it goes", true)}, "", [&document](CommandCall& call, R& result) {
+                      const std::vector<double> from = ReadNumbers(call.Get("from"));
+                      const std::vector<double> direction = ReadNumbers(call.Get("direction"));
+                      const glm::dvec3 along(direction[0], direction[1], direction[2]);
+                      if (!(glm::length(along) > 0.0)) {
+                          result.Fail("a direction is not zero");
+                          result.error.argument = "direction";
+                          return;
+                      }
+                      EditorRay ray;
+                      ray.origin = glm::dvec3(from[0], from[1], from[2]);
+                      ray.direction = glm::vec3(glm::normalize(along));
+                      const EditorSelection hit = document.Pick(ray);
+                      JsonWriter json;
+                      json.BeginObject();
+                      result.message = "nothing";
+                      if (hit.entity) {
+                          json.Key("entity").Text(document.GetEntityPath(hit.entity));
+                          result.message = document.GetEntityPath(hit.entity);
+                      } else if (hit.object >= 0) {
+                          json.Key("object").Integer(hit.object);
+                          result.message = "thing " + std::to_string(hit.object);
+                      }
+                      result.data = json.EndObject().GetText();
+                  }});
+    commands.Add({"scene.ground", "Ground height", "How high the land is at a place (0 without one), and the highest thing there.", CommandKind::Query,
+                  {Argument("x", "number", "meters", true), Argument("z", "number", "meters", true)}, "", [&document](CommandCall& call, R& result) {
+                      const double x = call.GetNumber("x");
+                      const double z = call.GetNumber("z");
+                      const double ground = document.GetGroundHeight(x, z);
+                      // From just above everything: a ray from far up would lose its millimeters.
+                      double above = ground;
+                      for (const flecs::entity root : document.GetScene().GetRoots()) {
+                          glm::dvec3 low;
+                          glm::dvec3 high;
+                          document.GetWorldBounds(root, low, high);
+                          above = std::max(above, high.y);
+                      }
+                      const double top = document.FindSurface(glm::dvec3(x, above + 1.0, z), {});
+                      result.data = JsonWriter().BeginObject().Key("ground").Number(ground).Key("highest").Number(top).EndObject().GetText();
+                      result.message = "the ground is at " + FormatNumber(ground) + ", the highest thing at " + FormatNumber(top);
+                  }});
+    commands.Add({"scene.statistics", "Scene in numbers", "How many entities have each component, and the box around them all.", CommandKind::Query, {}, "", [&document](CommandCall&, R& result) {
+                      const std::vector<flecs::entity> entities = document.GetScene().ListEntities();
+                      JsonWriter json;
+                      json.BeginObject().Key("entities").Integer(static_cast<long long>(entities.size())).Key("objects").Integer(static_cast<long long>(document.GetLevel().objects.size()));
+                      json.Key("components").BeginObject();
+                      result.message = std::to_string(entities.size()) + " entities";
+                      for (const flecs::entity_t component : document.GetScene().GetComponents()) {
+                          const long long count = std::count_if(entities.begin(), entities.end(), [component](flecs::entity entity) { return entity.has(component); });
+                          if (count > 0) {
+                              json.Key(ComponentName(document, component)).Integer(count);
+                              result.message += "\n" + std::to_string(count) + " " + ComponentName(document, component);
+                          }
+                      }
+                      json.EndObject();
+                      glm::dvec3 low(0.0);
+                      glm::dvec3 high(0.0);
+                      bool first = true;
+                      for (const flecs::entity root : document.GetScene().GetRoots()) {
+                          glm::dvec3 a;
+                          glm::dvec3 b;
+                          document.GetWorldBounds(root, a, b);
+                          low = first ? a : glm::min(low, a);
+                          high = first ? b : glm::max(high, b);
+                          first = false;
+                      }
+                      WritePosition(json, "low", low);
+                      WritePosition(json, "high", high);
+                      result.data = json.EndObject().GetText();
                   }});
 }
 
@@ -617,17 +1008,17 @@ void AddObjectCommands(EditorCommands& commands) {
 void AddSelectionCommands(EditorCommands& commands) {
     EditorDocument& document = commands.GetDocument();
     using R = CommandResult;
-    commands.Add({"selection.set", "Select", "Selects an entity or a thing put by hand.", CommandKind::View,
-                  {Argument("entity", "entity", "the entity's path"), Argument("object", "integer", "the number of a thing put by hand")}, "",
+    commands.Add({"selection.set", "Select", "Selects entities, or a thing put by hand.", CommandKind::View,
+                  {Argument("entity", "entities", "paths separated by spaces"), Argument("object", "integer", "the number of a thing put by hand")}, "",
                   [&document](CommandCall& call, R& result) {
                       if (call.Has("entity") == call.Has("object")) {
                           result.Fail("give entity or object", {"entity", "object"});
                           return;
                       }
                       if (call.Has("entity")) {
-                          flecs::entity entity;
-                          if (GetEntity(document, call, result, entity)) {
-                              document.Select(entity);
+                          std::vector<flecs::entity> entities;
+                          if (GetEntities(document, call, result, entities)) {
+                              document.SelectEntities(entities);
                           }
                       } else {
                           int index = 0;
@@ -636,14 +1027,27 @@ void AddSelectionCommands(EditorCommands& commands) {
                           }
                       }
                   }});
+    commands.Add({"selection.toggle", "Select too", "Selects an entity besides those that are, or not any more.", CommandKind::View,
+                  {Argument("entity", "entity", "the entity's path", true)}, "", [&document](CommandCall& call, R& result) {
+                      flecs::entity entity;
+                      if (GetEntity(document, call, result, entity)) {
+                          document.ToggleSelection(entity);
+                      }
+                  }});
+    commands.Add({"selection.all", "Select all", "Selects every entity at the top of the level.", CommandKind::View, {}, "Ctrl+A",
+                  [&document](CommandCall&, R&) { document.SelectEntities(document.GetScene().GetRoots()); }});
     commands.Add({"selection.clear", "Select nothing", "Selects nothing.", CommandKind::View, {}, "Escape", [&document](CommandCall&, R&) { document.ClearSelection(); }});
     commands.Add({"selection.get", "What is selected", "The selected entity's path, or the thing's number.", CommandKind::Query, {}, "", [&document](CommandCall&, R& result) {
                       const EditorSelection& selection = document.GetSelection();
                       JsonWriter json;
                       json.BeginObject();
                       if (selection.entity && selection.entity.is_alive()) {
-                          json.Key("entity").Text(document.GetEntityPath(selection.entity));
-                          result.message = document.GetEntityPath(selection.entity);
+                          json.Key("entity").Text(document.GetEntityPath(selection.entity)).Key("entities").BeginArray();
+                          for (const flecs::entity entity : document.GetSelectedEntities()) {
+                              json.Text(document.GetEntityPath(entity));
+                              result.message += (result.message.empty() ? "" : " ") + document.GetEntityPath(entity);
+                          }
+                          json.EndArray();
                       } else if (selection.object >= 0) {
                           json.Key("object").Integer(selection.object);
                           result.message = "thing " + std::to_string(selection.object);
@@ -840,6 +1244,32 @@ void AddLandCommands(EditorCommands& commands) {
 
 } // namespace
 
+std::vector<flecs::entity> FindEntities(EditorDocument& document, const std::string& text) {
+    std::vector<flecs::entity> found;
+    const std::string wanted = Lower(text);
+    for (const flecs::entity entity : document.GetScene().ListEntities()) {
+        bool holds = Lower(entity.name().c_str()).find(wanted) != std::string::npos || Lower(document.GetScene().GetPrefab(entity)).find(wanted) != std::string::npos;
+        for (const flecs::entity_t component : document.GetScene().GetComponents()) {
+            if (holds || !entity.has(component)) {
+                continue;
+            }
+            if (Lower(ComponentName(document, component)).find(wanted) != std::string::npos) {
+                holds = true;
+                continue;
+            }
+            // Values, not the members' names, which every entity of a kind has.
+            for (const std::string& line : document.GetScene().GetComponentLines(entity, component, true)) {
+                const size_t space = line.find(' ');
+                holds = holds || (space != std::string::npos && Lower(line.substr(space)).find(wanted) != std::string::npos);
+            }
+        }
+        if (holds) {
+            found.push_back(entity);
+        }
+    }
+    return found;
+}
+
 void AddDocumentCommands(EditorCommands& commands, std::map<std::string, int>& series_number) {
     EditorDocument& document = commands.GetDocument();
     commands.Add({"describe", "Describe", "Lists commands and components, or one of them: arguments, members, ranges, what they are.", CommandKind::Query,
@@ -905,6 +1335,7 @@ void AddDocumentCommands(EditorCommands& commands, std::map<std::string, int>& s
                       }
                   }});
     AddEntityCommands(commands);
+    AddQuestionCommands(commands);
     AddObjectCommands(commands);
     AddSelectionCommands(commands);
     AddHistoryCommands(commands, series_number);

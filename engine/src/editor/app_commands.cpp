@@ -2,6 +2,7 @@
 #include "editor_app.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -55,6 +56,7 @@ void EditorApp::AddCommands() {
     AddViewCommands();
     AddProgramCommands();
     AddBuildCommands();
+    AddSceneCommands();
 }
 
 void EditorApp::AddFileCommands() {
@@ -285,8 +287,20 @@ void EditorApp::AddFileCommands() {
                        }
                        result.data = json.EndObject().GetText();
                    }});
-    commands_.Add({"land.add", "Add land", "Gives the level a land of 1 x 1 km (hills with a hollow, grass, flowers) and builds it.", CommandKind::Change, {}, "",
-                   [this](CommandCall&, R& result) { land_.AddLand(result); }});
+    commands_.Add({"land.add", "Add land", "Gives the level a land of 1 x 1 km (hills with a hollow, grass, flowers), moves the entities to its middle and builds it.", CommandKind::Change, {}, "",
+                   [this](CommandCall& call, R& result) {
+                       land_.AddLand(result);
+                       // One undo with the step that puts the entities on it when it is built.
+                       call.series = "land.add " + std::to_string(++land_number_);
+                   }});
+    commands_.Add({"land.settle", "Put entities on the land", "Raises all entities by one height, so that none is in the ground and they stay as they are to each other.", CommandKind::Change, {}, "",
+                   [this](CommandCall&, R& result) {
+                       if (land_.GetLand() == nullptr) {
+                           result.Fail("no land is shown");
+                           return;
+                       }
+                       land_.SettleEntities();
+                   }});
     commands_.Add({"land.build", "Build", "Builds the land with the settings as they are.", CommandKind::File, {}, "", [this](CommandCall&, R& result) { land_.StartBuild(result); }});
     commands_.Add({"land.status", "Land's state", "none, shown, not built, changed (since it was built), generating or cooking.", CommandKind::Query, {}, "",
                    [this](CommandCall&, R& result) {
@@ -374,6 +388,13 @@ void EditorApp::AddViewCommands() {
     frames.minimum = 1;
     frames.maximum = 240;
     picture.insert(picture.end(), {width, height, frames});
+    picture.push_back(Argument("camera", "entity", "seen from an entity with a CameraComponent"));
+    picture.push_back(Argument("labels", "bool", "1: names over the entities; the answer then has their boxes in pixels", false, "0"));
+    for (const char* what : {"colliders", "lights", "cameras"}) {
+        picture.push_back(Argument(what, "bool", std::string("1: ") + what + " drawn as lines", false, "0"));
+    }
+    picture.push_back(Argument("outline", "bool", "1: what is selected has a line around it", false, "0"));
+    picture.push_back(Argument("selected_only", "bool", "1: labels and lines of the selected entities only", false, "0"));
     commands_.Add({"view.picture", "Save a picture", "Draws the scene as seen from the view, or from elsewhere, into a PNG file.", CommandKind::File, picture, "",
                    [this, set_view](CommandCall& call, R& result) {
                        FreeCamera view = camera_;
@@ -383,15 +404,55 @@ void EditorApp::AddViewCommands() {
                        }
                        Camera camera = view.ToCamera(Camera{});
                        camera.far_plane = GetViewCamera().far_plane;
+                       if (call.Has("camera")) {
+                           const flecs::entity entity = document_.FindEntity(call.Get("camera"));
+                           if (!entity || !entity.has<CameraComponent>()) {
+                               std::vector<std::string> cameras;
+                               for (const flecs::entity other : document_.GetScene().ListEntities()) {
+                                   if (other.has<CameraComponent>()) {
+                                       cameras.push_back(document_.GetEntityPath(other));
+                                   }
+                               }
+                               result.Fail("no entity with a CameraComponent \"" + call.Get("camera") + "\"", cameras);
+                               result.error.argument = "camera";
+                               return;
+                           }
+                           const CameraComponent& lens = entity.get<CameraComponent>();
+                           const WorldTransform at = document_.GetWorldTransform(entity);
+                           camera.position = at.position;
+                           camera.target = at.position + glm::dvec3(at.GetForward());
+                           camera.up = at.GetUp();
+                           camera.vertical_fov_degrees = lens.vertical_fov_degrees;
+                           camera.near_plane = lens.near_plane;
+                           camera.far_plane = lens.far_plane;
+                       }
+                       MarkSettings marks;
+                       marks.labels = call.GetBool("labels");
+                       marks.colliders = call.GetBool("colliders");
+                       marks.lights = call.GetBool("lights");
+                       marks.cameras = call.GetBool("cameras");
+                       marks.selected_only = call.GetBool("selected_only");
+                       Marks drawn;
                        const std::string path = fs::path(call.Get("path")).has_extension() ? call.Get("path") : call.Get("path") + ".png";
                        std::string error;
                        if (!TakePicture(camera, static_cast<int>(call.GetNumber("width", 1280)), static_cast<int>(call.GetNumber("height", 720)),
-                                        static_cast<int>(call.GetNumber("frames", 8)), path, error)) {
+                                        static_cast<int>(call.GetNumber("frames", 8)), marks, call.GetBool("outline"), path, drawn, error)) {
                            result.Fail(error);
                            result.error.argument = "path";
                            return;
                        }
                        result.message = "saved " + path;
+                       JsonWriter json;
+                       json.BeginObject().Key("path").Text(path);
+                       if (marks.labels) {
+                           json.Key("labels").BeginArray();
+                           for (const MarkText& text : drawn.texts) {
+                               json.BeginObject().Key("entity").Text(text.entity).Key("distance").Number(static_cast<double>(text.distance));
+                               json.Key("box").BeginArray().Integer(std::lround(text.low.x)).Integer(std::lround(text.low.y)).Integer(std::lround(text.high.x)).Integer(std::lround(text.high.y)).EndArray().EndObject();
+                           }
+                           json.EndArray();
+                       }
+                       result.data = json.EndObject().GetText();
                    }});
     CommandParameter across = Argument("x", "number", "across the picture, 0 left to 1 right", true);
     across.maximum = 1.0;
@@ -424,6 +485,165 @@ void EditorApp::AddViewCommands() {
                        json.Key("ground").BeginArray().Number(ground.x).Number(ground.y).Number(ground.z).EndArray().EndObject();
                        result.message += ", ground at " + FormatVector(ground);
                        result.data = json.GetText();
+                   }});
+}
+
+std::vector<LevelProblem> EditorApp::CheckOpenLevel() {
+    ReadAssetNames();
+    const auto set = [](const std::vector<std::string>& names) { return std::set<std::string>(names.begin(), names.end()); };
+    const std::set<std::string> models = set(models_);
+    const std::set<std::string> sounds = set(sounds_);
+    const std::set<std::string> prefabs = set(prefabs_);
+    const std::set<std::string> ground = set(ground_textures_);
+    LevelCheckContext context;
+    if (!config_.asset_list.empty()) {
+        context.models = &models;
+        context.sounds = &sounds;
+        context.ground_textures = &ground;
+    }
+    if (!config_.prefab_folder.empty()) {
+        context.prefabs = &prefabs;
+    }
+    context.land = land_.GetLand();
+    return CheckLevel(document_, context);
+}
+
+void EditorApp::AddSceneCommands() {
+    commands_.Add({"level.check", "Check level", "Looks for missing assets, entities under the ground, bodies inside one another, wrong values and what keeps the scene from playing.",
+                   CommandKind::Query, {}, "", [this](CommandCall& call, R& result) {
+                       level_problems_ = CheckOpenLevel();
+                       level_checked_ = true;
+                       int errors = 0;
+                       JsonWriter json;
+                       json.BeginArray();
+                       for (const LevelProblem& problem : level_problems_) {
+                           errors += problem.is_error ? 1 : 0;
+                           json.BeginObject().Key("error").Bool(problem.is_error).Key("kind").Text(problem.kind).Key("where").Text(problem.where).Key("text").Text(problem.text).EndObject();
+                       }
+                       result.data = json.EndArray().GetText();
+                       result.message = std::to_string(errors) + (errors == 1 ? " error, " : " errors, ") + std::to_string(level_problems_.size() - static_cast<size_t>(errors)) + " warnings";
+                       for (const LevelProblem& problem : level_problems_) {
+                           result.message += std::string("\n") + (problem.is_error ? "error " : "warning ") + problem.where + ": " + problem.text;
+                       }
+                       if (call.author == "person") {
+                           closed_windows_.erase("Problems");
+                           focus_window_ = "Problems";
+                       }
+                   }});
+    commands_.Add({"view.show", "Show in the scene", "What is drawn over the scene: colliders, lights, cameras, names. What is left out stays.", CommandKind::View,
+                   {Argument("colliders", "bool", "shapes of bodies and characters"), Argument("lights", "bool", "how far lights reach"), Argument("cameras", "bool", "what cameras see"),
+                    Argument("labels", "bool", "names"), Argument("selected_only", "bool", "of the selected entities only")},
+                   "", [this](CommandCall& call, R&) {
+                       marks_.colliders = call.GetBool("colliders", marks_.colliders);
+                       marks_.lights = call.GetBool("lights", marks_.lights);
+                       marks_.cameras = call.GetBool("cameras", marks_.cameras);
+                       marks_.labels = call.GetBool("labels", marks_.labels);
+                       marks_.selected_only = call.GetBool("selected_only", marks_.selected_only);
+                   }});
+    CommandParameter grid = Argument("grid", "number", "meters a move goes in");
+    grid.minimum = 0.001;
+    grid.maximum = 1000.0;
+    CommandParameter degrees = Argument("degrees", "number", "degrees a turn goes in");
+    degrees.minimum = 0.1;
+    degrees.maximum = 180.0;
+    commands_.Add({"view.snap", "Snapping", "Whether the handle moves in steps (also while Ctrl is held), and whether what it moves stays on the ground.", CommandKind::View,
+                   {Argument("on", "bool", "in steps"), Argument("ground", "bool", "on the ground"), grid, degrees}, "", [this](CommandCall& call, R&) {
+                       snap_ = call.GetBool("on", snap_);
+                       snap_to_ground_ = call.GetBool("ground", snap_to_ground_);
+                       grid_step_ = static_cast<float>(call.GetNumber("grid", static_cast<double>(grid_step_)));
+                       turn_step_ = static_cast<float>(call.GetNumber("degrees", static_cast<double>(turn_step_)));
+                   }});
+    // The clipboard is the window system's; without a window entity.copy_text and entity.paste_text do it.
+    const auto copy = [this](R& result) {
+        const std::vector<flecs::entity> selected = document_.GetSelectedEntities();
+        if (selected.empty()) {
+            result.Fail("no entity is selected");
+            return;
+        }
+        clipboard_ = document_.CopyText(selected);
+        if (!headless_) {
+            ImGui::SetClipboardText(clipboard_.c_str());
+        }
+        result.message = std::to_string(selected.size()) + " copied";
+    };
+    commands_.Add({"selection.copy", "Copy", "Copies the selected entities as text to the clipboard.", CommandKind::View, {}, "Ctrl+C", [copy](CommandCall&, R& result) { copy(result); }});
+    commands_.Add({"selection.cut", "Cut", "Copies the selected entities as text to the clipboard and deletes them.", CommandKind::Change, {}, "Ctrl+X", [this, copy](CommandCall& call, R& result) {
+                       copy(result);
+                       if (result.ok) {
+                           call.name = "entity.delete";  // recorded as what it does to the level
+                           commands_.Find(call.name)->run(call, result);
+                       }
+                   }});
+    commands_.Add({"selection.paste", "Paste", "Makes the entities of the clipboard, where they were, and selects them.", CommandKind::Change, {}, "Ctrl+V", [this](CommandCall& call, R& result) {
+                       const char* text = headless_ ? nullptr : ImGui::GetClipboardText();
+                       call.name = "entity.paste_text";
+                       call.arguments["text"] = text != nullptr && text[0] != '\0' ? text : clipboard_;
+                       commands_.Find(call.name)->run(call, result);
+                   }});
+    CommandParameter tolerance = Argument("tolerance", "integer", "how much a color may differ, of 255", false, "4");
+    tolerance.maximum = 255;
+    commands_.Add({"picture.compare", "Compare pictures", "How two pictures differ: how many pixels, where, and by how much; optionally a picture of the differences.", CommandKind::Query,
+                   {Argument("a", "path", "a PNG file", true), Argument("b", "path", "another", true), Argument("difference", "path", "a PNG file to write: what differs in red"), tolerance}, "",
+                   [](CommandCall& call, R& result) {
+                       Image a;
+                       Image b;
+                       std::string error;
+                       for (const auto& [name, image] : {std::make_pair("a", &a), std::make_pair("b", &b)}) {
+                           if (!LoadImageFromFile(call.Get(name).c_str(), *image, error)) {
+                               result.Fail(error);
+                               result.error.argument = name;
+                               return;
+                           }
+                       }
+                       if (a.width != b.width || a.height != b.height) {
+                           result.Fail("one is " + std::to_string(a.width) + " x " + std::to_string(a.height) + ", the other " + std::to_string(b.width) + " x " + std::to_string(b.height));
+                           return;
+                       }
+                       const int allowed = static_cast<int>(call.GetNumber("tolerance", 4));
+                       long long different = 0;
+                       int largest = 0;
+                       int low_x = a.width;
+                       int low_y = a.height;
+                       int high_x = -1;
+                       int high_y = -1;
+                       Image shown = a;
+                       for (int y = 0; y < a.height; ++y) {
+                           for (int x = 0; x < a.width; ++x) {
+                               const size_t at = static_cast<size_t>(y * a.width + x) * 4;
+                               int difference = 0;
+                               for (size_t channel = 0; channel < 4; ++channel) {
+                                   difference = std::max(difference, std::abs(static_cast<int>(a.pixels[at + channel]) - static_cast<int>(b.pixels[at + channel])));
+                               }
+                               largest = std::max(largest, difference);
+                               const bool counts = difference > allowed;
+                               if (counts) {
+                                   ++different;
+                                   low_x = std::min(low_x, x);
+                                   low_y = std::min(low_y, y);
+                                   high_x = std::max(high_x, x);
+                                   high_y = std::max(high_y, y);
+                               }
+                               const int gray = (a.pixels[at] + a.pixels[at + 1] + a.pixels[at + 2]) / 6;
+                               shown.pixels[at] = static_cast<std::uint8_t>(counts ? 255 : gray);
+                               shown.pixels[at + 1] = static_cast<std::uint8_t>(counts ? 0 : gray);
+                               shown.pixels[at + 2] = static_cast<std::uint8_t>(counts ? 0 : gray);
+                               shown.pixels[at + 3] = 255;
+                           }
+                       }
+                       const double percent = 100.0 * static_cast<double>(different) / static_cast<double>(a.width * a.height);
+                       JsonWriter json;
+                       json.BeginObject().Key("different_pixels").Integer(different).Key("percent").Number(percent).Key("largest").Integer(largest);
+                       if (different > 0) {
+                           json.Key("box").BeginArray().Integer(low_x).Integer(low_y).Integer(high_x).Integer(high_y).EndArray();
+                       }
+                       result.data = json.EndObject().GetText();
+                       char text[160];
+                       std::snprintf(text, sizeof(text), "%lld pixels differ (%.3f %%), by at most %d", different, percent, largest);
+                       result.message = text;
+                       if (call.Has("difference") && !SaveImageToPng(call.Get("difference").c_str(), shown)) {
+                           result.Fail("cannot write " + call.Get("difference"));
+                           result.error.argument = "difference";
+                       }
                    }});
 }
 

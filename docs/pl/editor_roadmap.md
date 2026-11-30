@@ -14,7 +14,6 @@ Przeczytane w kodzie 2026-11-30, poza dwoma oznaczonymi jako historia.
 - `ModelRenderer` ma tylko `model` i `visible`. Materiału i shadera nie da się ustawić na encji; shader przypisuje lista assetów.
 - Do hot reloadu zasobów istnieją `UnloadModel`, `DestroyTexture`, `DestroyMaterialShader` i cofanie przez odczyt tekstu poziomu. Scena trzyma wskaźniki `LoadedModel` po nazwie, więc zwolniony model trzeba zapomnieć także tam.
 - Słońce i wygląd nowej gry są wpisane w `main.cpp` szablonu; edytor czyta plik `render_settings`, ale go nie edytuje.
-- Add land ustawia start gracza na (512, 512), środek 1 km lądu, a encje zostawia tam, gdzie były: w rogu mapy (0, 0).
 - Folder `_cache` lądu rośnie (ok. 360 MB na komplet ustawień 6 x 6 km) i nic go nie czyści.
 - Historia: `model_loading_test_d3d12` pod ASan raz zawisł na 12 h, przyczyna nieznana ([building.md](building.md)).
 - Historia: edytor z etapu B przechodził testy bez okna, a w oknie padał ([editor.md](editor.md)).
@@ -35,16 +34,15 @@ Przeczytane w kodzie 2026-11-30, poza dwoma oznaczonymi jako historia.
 3. Poziomy, prefaby, materiały i pociągnięcia pędzla to tekst o stabilnym zapisie i małych różnicach w git. Nowe formaty w stylu istniejących plików; bez minijęzyka.
 4. `describe` wypisuje polecenia, komponenty, pola, zakresy i opisy; te same opisy są podpowiedziami w oknach.
 5. Wynik mówi, co się zmieniło. Błąd podaje plik, linię, powód i dozwolone wartości. Konsola dla człowieka, JSON dla AI.
-6. AI widzi scenę: zrzut z dowolnej kamery, zrzut z podpisami encji, co jest pod pikselem, liczby, porównanie przed i po.
-7. Jedno polecenie sprawdza poziom: brakujące assety, encje pod ziemią, nachodzące kolizje, błędne wartości.
+6. AI widzi scenę: zrzut z dowolnej kamery, zrzut z podpisami encji, co jest pod pikselem, liczby, porównanie przed i po. (Zrobione.)
+7. Jedno polecenie sprawdza poziom: brakujące assety, encje pod ziemią, nachodzące kolizje, błędne wartości. (Zrobione: `level.check`.)
 8. Historia zmian podaje autora zmiany. Serię AI cofa jedno Ctrl+Z. Encja przeciągana przez człowieka jest zablokowana dla AI.
 9. Zapisany ciąg poleceń odtwarza ten sam poziom.
 
 ## Etapy (godziny sesji)
 
-Etapy 0 (próba hot reloadu), 1 (powłoka, [editor.md](editor.md)) i 2 (skrypty i Build, z grą jako DLL i wymianą jej kodu w edytorze, [project.md](project.md)) są zrobione. Warstwa dla AI idzie dalej w etapach 3 i 6.
+Etapy 0 (próba hot reloadu), 1 (powłoka, [editor.md](editor.md)), 2 (skrypty i Build, z grą jako DLL i wymianą jej kodu w edytorze, [project.md](project.md)) i 3 (wygoda, [editor.md](editor.md)) są zrobione. Warstwa dla AI idzie dalej w etapie 6.
 
-3. Wygoda (10-14): poprawka Add land (encje na środek lądu i na jego wysokość, jeden krok cofania), wiele encji naraz, obrys, kopiuj i wklej, przyciąganie do siatki i ziemi, szukanie, podgląd kolizji, świateł i kamer, zrzuty z podpisami, pytania o scenę, sprawdzenie poziomu.
 4. Prefaby (8-12): zapis encji jako prefab, edycja, zagnieżdżanie, warianty, Apply i Revert, zmienione dzieci.
 5. Materiały i shadery (12-18): materiał jako asset, okno z podglądem na kuli, nadpisanie na encji, wybór shadera i parametrów, „New shader”, błędy kompilacji z linią.
 6. Hot reload i Play w oknie (20-30): shadery, tekstury, modele i prefaby (kod gry w dokumencie jest zrobiony); Play, pauza, krok o tick, wybór wartości do zachowania; sterowanie poleceniami: uruchom, N ticków, wejście, zrzut stanu i obrazu.

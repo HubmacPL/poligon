@@ -86,6 +86,32 @@ try {
     $describe = Send 'describe'
     Expect ($describe.data.commands.Count -gt 60 -and $describe.data.components.Count -ge 11) 'describe lists everything'
 
+    # Labels, a picture before and after, seen from an entity's camera, and the level check.
+    $labeled = Send 'view.picture', "path=$picture", 'width=320', 'height=180', 'position=0 2 6', 'turn=0', 'tilt=-5', 'labels=1', 'colliders=1'
+    $sign = $labeled.data.labels | Where-Object { $_.entity -eq 'sign' }
+    Expect ($labeled.ok -and $sign -and $sign.box.Count -eq 4 -and $sign.box[0] -lt $sign.box[2]) 'a picture with names gives their boxes'
+    $eyes = Send 'view.picture', "path=$Folder\a.png", 'width=320', 'height=180', 'camera=player/eyes'
+    Expect ($eyes.ok) 'a picture from an entity''s camera'
+    Expect ((Send 'view.picture', "path=$Folder\b.png", 'camera=sign').error.allowed -contains 'player/eyes') 'an entity without one: those with'
+    $null = Send 'entity.place', 'entity=crate_1', 'position=3 0.5 -6'
+    $null = Send 'view.picture', "path=$Folder\b.png", 'width=320', 'height=180', 'camera=player/eyes'
+    $null = Send 'history.undo', 'steps=1'
+    $same = Send 'picture.compare', "a=$Folder\a.png", "b=$Folder\a.png"
+    $moved = Send 'picture.compare', "a=$Folder\a.png", "b=$Folder\b.png", "difference=$Folder\difference.png"
+    Expect ($same.data.different_pixels -eq 0 -and $moved.data.different_pixels -gt 50 -and $moved.data.box.Count -eq 4 -and (Test-Path "$Folder\difference.png")) 'before and after are compared'
+    $null = Send 'entity.place', 'entity=crate_1', 'position=0 0.5 -6'
+    $null = Send 'history.undo', 'steps=1'
+    $check = Send 'level.check'
+    Expect ($check.ok -and @($check.data | Where-Object { $_.error }).Count -eq 0) 'the level has no errors'
+    $null = Send 'component.add', 'entity=sign', 'component=RigidBody'
+    $check = Send 'level.check'
+    Expect ($check.data[0].where -eq 'sign' -and $check.data[0].kind -eq 'setup') 'an error is found, with its entity'
+    $null = Send 'history.undo', 'steps=1'
+    $copied = Send 'entity.copy_text', 'entity=crate_1'
+    $pasted = Send 'entity.paste_text', "text=$($copied.data)", 'position=8 0.5 0'
+    Expect ($pasted.ok -and $pasted.data.paths[0] -eq 'crate_1_2') 'entities are copied as text and pasted'
+    $null = Send 'history.undo', 'steps=1'
+
     # A script, and the commands saved: run again they give the same level.
     $script = Join-Path $Folder 'script.txt'
     [IO.File]::WriteAllText($script, "poligon-commands 1`n# two lamps`nentity.add name=lamp position=`"0 3 0`"`ncomponent.add component=Light`nselection.duplicate`n")

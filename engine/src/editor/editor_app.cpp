@@ -23,6 +23,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#undef DrawText  // Renderer::DrawText is meant
 
 namespace poligon {
 
@@ -123,7 +124,8 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
       ui_(commands_, [this](const CommandCall& call) { RunPerson(call); }),
       land_(ui_, renderer, assets, config.land_folder, headless),
       thumbnails_(renderer, assets, config.prefab_folder.empty() ? PrefabSource() : MakePrefabFolderSource(config.prefab_folder),
-                  config.register_components) {
+                  config.register_components),
+      outline_(renderer) {
     AddCommands();
     commands_.SetListener([this](const CommandCall& call, const CommandResult& result) {
         // What changes the level or files, what others ask, and what fails.
@@ -288,6 +290,14 @@ void EditorApp::Frame() {
     WatchAssetList();
     WatchLevelFile();
     if (land_.TakeAdded()) {
+        // The entities on the land that has come: one undo with what added it.
+        CommandCall settle;
+        settle.name = "land.settle";
+        settle.series = "land.add " + std::to_string(land_number_);
+        if (document_.CountUndoSeries() > 0 && document_.GetHistory().back().series == settle.series) {
+            settle.author = document_.GetHistory().back().author;
+            commands_.Run(settle);
+        }
         GoToStart();
     }
     document_.UpdateWorldTransforms();
@@ -298,14 +308,14 @@ void EditorApp::Frame() {
         Say(land_message);
     }
     if (!renderer_.IsDebugUiActive()) {
-        DrawScene(camera, RenderTargetHandle{});
+        DrawScene(camera, RenderTargetHandle{}, false);
         return;
     }
     thumbnails_.Update();
     const int width = std::clamp(static_cast<int>(scene_size_.x), 16, 8192);
     const int height = std::clamp(static_cast<int>(scene_size_.y), 16, 8192);
     renderer_.ResizeRenderTarget(scene_target_, width, height);
-    DrawScene(camera, scene_target_);
+    DrawScene(camera, scene_target_, true);
     // The window holds nothing but the editor's windows.
     Environment nothing;
     nothing.shadows = false;
@@ -337,13 +347,26 @@ void EditorApp::LoadObjectModels() {
     }
 }
 
-void EditorApp::DrawScene(const Camera& camera, RenderTargetHandle target) {
+void EditorApp::DrawScene(const Camera& camera, RenderTargetHandle target, bool outline, const Marks* marks) {
     LoadObjectModels();
+    if (outline) {
+        outline_.Prepare(target);
+    }
     renderer_.SetPostSettings(settings_.post);
     renderer_.BeginFrame(camera, settings_.sun, settings_.environment, target);
     land_.Draw(camera);
     document_.GetScene().Draw(renderer_);
     DrawObjectsAndMarkers();
+    if (outline) {
+        outline_.Draw(document_);
+    }
+    if (marks != nullptr) {
+        for (const MarkText& text : marks->texts) {
+            const glm::vec2 size = renderer_.MeasureText(renderer_.GetBuiltinFont(), text.text.c_str(), 12.0f);
+            renderer_.DrawRect(Rect{text.position.x, text.position.y, size.x + 6.0f, 14.0f}, Color{0.0f, 0.0f, 0.0f, 0.7f});
+            renderer_.DrawText(renderer_.GetBuiltinFont(), text.text.c_str(), text.position + glm::vec2(3.0f, 2.0f), 12.0f, Color{1.0f, 1.0f, 1.0f, 1.0f});
+        }
+    }
     renderer_.EndFrame();
 }
 
@@ -363,7 +386,7 @@ void EditorApp::DrawObjectsAndMarkers() {
     // Entities that draw nothing themselves (lights, cameras, sounds, empty ones) as small cubes.
     for (const flecs::entity entity : document_.GetScene().ListEntities()) {
         if (!entity.has<ModelRenderer>() && !entity.has<ShapeRenderer>()) {
-            const bool selected = document_.GetSelection().entity == entity;
+            const bool selected = document_.IsSelected(entity);
             DrawMarker(entity.get<WorldTransform>().position, selected ? Color{1.0f, 0.8f, 0.1f, 1.0f} : Color{0.3f, 0.6f, 1.0f, 1.0f});
         }
     }
@@ -400,7 +423,8 @@ glm::dvec3 EditorApp::FindPlace(const EditorRay& ray) {
     return place;
 }
 
-bool EditorApp::TakePicture(const Camera& camera, int width, int height, int frames, const std::string& path, std::string& error) {
+bool EditorApp::TakePicture(const Camera& camera, int width, int height, int frames, const MarkSettings& marks, bool outline, const std::string& path,
+                            Marks& drawn, std::string& error) {
     if (picture_target_.id == 0) {
         picture_target_ = renderer_.CreateRenderTarget(width, height);
     }
@@ -412,10 +436,12 @@ bool EditorApp::TakePicture(const Camera& camera, int width, int height, int fra
         land_.Update(camera.position, settings_.quality, commands_.IsLive());
     }
     for (int frame = 0; frame < frames; ++frame) {
-        DrawScene(camera, picture_target_);
+        drawn = MakeMarks(document_, camera, width, height, marks);
+        DrawScene(camera, picture_target_, outline, &drawn);
     }
     Image picture;
     renderer_.CaptureRenderTarget(picture_target_, picture);
+    DrawMarkLines(drawn, picture);
     if (!SaveImageToPng(path.c_str(), picture)) {
         error = "cannot write " + path;
         return false;

@@ -458,6 +458,23 @@ void EditorApp::ProblemsWindow() {
         }
         ImGui::PopStyleColor();
     }
+    ImGui::SeparatorText("Level");
+    ui_.SmallButton("level.check");
+    if (level_checked_ && level_problems_.empty()) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("nothing wrong was found");
+    }
+    for (size_t i = 0; i < level_problems_.size(); ++i) {
+        const LevelProblem& problem = level_problems_[i];
+        const std::string label = problem.where + "  " + problem.text + "##level" + std::to_string(i);
+        ImGui::PushStyleColor(ImGuiCol_Text, problem.is_error ? ImVec4(1.0f, 0.35f, 0.3f, 1.0f) : ImVec4(1.0f, 0.8f, 0.3f, 1.0f));
+        if (document_.FindEntity(problem.where)) {
+            ui_.Selectable("selection.set", {{"entity", problem.where}}, label.c_str(), false);
+        } else {
+            ImGui::TextWrapped("%s  %s", problem.where.c_str(), problem.text.c_str());
+        }
+        ImGui::PopStyleColor();
+    }
 }
 
 } // namespace poligon

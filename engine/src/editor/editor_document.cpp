@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <sstream>
 
@@ -18,7 +19,7 @@ namespace {
 // One step back: the whole document as its text, and what was selected.
 struct Snapshot {
     std::string text;
-    int selected_entity = -1;  // index in Scene::ListEntities
+    std::vector<int> selected_entities;  // indices in Scene::ListEntities; the last is the one shown
     int selected_object = -1;
     EditorStep step;  // what was done from here
 };
@@ -84,6 +85,7 @@ struct EditorDocument::Impl {
     std::string source_text;  // the file's, whose comments are kept
     std::string file_text;    // what the file held when it was last read or written here
     EditorSelection selection;
+    std::vector<flecs::entity> more;  // selected besides selection.entity, in the order they were
     std::vector<Snapshot> undo;
     std::vector<Snapshot> redo;
     std::vector<Snapshot> kept_redo;  // while a change goes on that may come to nothing
@@ -106,8 +108,14 @@ struct EditorDocument::Impl {
         snapshot.text = Text();
         if (selection.entity) {
             const std::vector<flecs::entity> list = scene->ListEntities();
-            const auto found = std::find(list.begin(), list.end(), selection.entity);
-            snapshot.selected_entity = found != list.end() ? static_cast<int>(found - list.begin()) : -1;
+            std::vector<flecs::entity> selected = more;
+            selected.push_back(selection.entity);
+            for (const flecs::entity entity : selected) {
+                const auto found = std::find(list.begin(), list.end(), entity);
+                if (found != list.end()) {
+                    snapshot.selected_entities.push_back(static_cast<int>(found - list.begin()));
+                }
+            }
         }
         snapshot.selected_object = selection.object;
         return snapshot;
@@ -160,6 +168,7 @@ struct EditorDocument::Impl {
     bool Load(const std::string& text, std::string& error, std::vector<std::string>* left_out = nullptr) {
         RemoveEntities();
         selection = EditorSelection{};
+        more.clear();
         level = Level();
         return ParseSceneLevel(text, *scene, level, error, level_words, left_out);
     }
@@ -180,8 +189,13 @@ struct EditorDocument::Impl {
         std::vector<std::string> left_out;
         Load(snapshot.text, error, named != nullptr ? named : &left_out);
         const std::vector<flecs::entity> list = scene->ListEntities();
-        if (snapshot.selected_entity >= 0 && static_cast<size_t>(snapshot.selected_entity) < list.size()) {
-            selection.entity = list[static_cast<size_t>(snapshot.selected_entity)];
+        for (const int index : snapshot.selected_entities) {
+            if (static_cast<size_t>(index) < list.size()) {
+                if (selection.entity) {
+                    more.push_back(selection.entity);
+                }
+                selection.entity = list[static_cast<size_t>(index)];
+            }
         }
         if (snapshot.selected_object >= 0 && static_cast<size_t>(snapshot.selected_object) < level.objects.size()) {
             selection.object = snapshot.selected_object;
@@ -204,6 +218,21 @@ struct EditorDocument::Impl {
         place.rotation = glm::normalize(glm::quat_cast(
             glm::mat3(glm::vec3(matrix[0]) / place.scale.x, glm::vec3(matrix[1]) / place.scale.y, glm::vec3(matrix[2]) / place.scale.z)));
         return place;
+    }
+
+    // Without those that are under another of them.
+    std::vector<flecs::entity> Topmost(const std::vector<flecs::entity>& entities) const {
+        std::vector<flecs::entity> top;
+        for (const flecs::entity entity : entities) {
+            bool under = false;
+            for (flecs::entity up = entity.parent(); up && !under; up = up.parent()) {
+                under = std::find(entities.begin(), entities.end(), up) != entities.end();
+            }
+            if (!under) {
+                top.push_back(entity);
+            }
+        }
+        return top;
     }
 
     // Puts an entity under `parent` (0: at the top) with its name made free among the new siblings.
@@ -268,6 +297,7 @@ void EditorDocument::ExchangeComponents(const std::function<void()>& exchange, s
     const Snapshot before = impl.Take();
     const bool dirty = IsDirty();
     impl.selection = EditorSelection{};
+    impl.more.clear();
     impl.scene.reset();
     impl.world.reset();
     impl.register_components = nullptr;
@@ -292,6 +322,7 @@ void EditorDocument::New() {
     impl.level = Level();
     impl.path.clear();
     impl.selection = EditorSelection{};
+    impl.more.clear();
     impl.undo.clear();
     impl.redo.clear();
     impl.saved_text = impl.Text();
@@ -504,12 +535,56 @@ const EditorSelection& EditorDocument::GetSelection() const {
 }
 
 void EditorDocument::Select(flecs::entity entity) {
-    impl_->selection = EditorSelection{};
+    ClearSelection();
     impl_->selection.entity = entity;
 }
 
+std::vector<flecs::entity> EditorDocument::GetSelectedEntities() const {
+    std::vector<flecs::entity> selected;
+    if (impl_->selection.entity) {
+        for (const flecs::entity entity : impl_->scene->ListEntities()) {
+            if (IsSelected(entity)) {
+                selected.push_back(entity);
+            }
+        }
+    }
+    return selected;
+}
+
+bool EditorDocument::IsSelected(flecs::entity entity) const {
+    return entity && (impl_->selection.entity == entity || std::find(impl_->more.begin(), impl_->more.end(), entity) != impl_->more.end());
+}
+
+void EditorDocument::SelectEntities(const std::vector<flecs::entity>& entities) {
+    ClearSelection();
+    for (const flecs::entity entity : entities) {
+        if (!IsSelected(entity)) {
+            ToggleSelection(entity);
+        }
+    }
+}
+
+void EditorDocument::ToggleSelection(flecs::entity entity) {
+    Impl& impl = *impl_;
+    impl.selection.object = -1;
+    const auto found = std::find(impl.more.begin(), impl.more.end(), entity);
+    if (found != impl.more.end()) {
+        impl.more.erase(found);
+    } else if (impl.selection.entity == entity) {
+        impl.selection.entity = impl.more.empty() ? flecs::entity() : impl.more.back();
+        if (!impl.more.empty()) {
+            impl.more.pop_back();
+        }
+    } else {
+        if (impl.selection.entity) {
+            impl.more.push_back(impl.selection.entity);
+        }
+        impl.selection.entity = entity;
+    }
+}
+
 void EditorDocument::SelectObject(int index) {
-    impl_->selection = EditorSelection{};
+    ClearSelection();
     if (index >= 0 && static_cast<size_t>(index) < impl_->level.objects.size()) {
         impl_->selection.object = index;
     }
@@ -517,6 +592,7 @@ void EditorDocument::SelectObject(int index) {
 
 void EditorDocument::ClearSelection() {
     impl_->selection = EditorSelection{};
+    impl_->more.clear();
 }
 
 EditorSelection EditorDocument::Pick(const EditorRay& ray) {
@@ -526,13 +602,10 @@ EditorSelection EditorDocument::Pick(const EditorRay& ray) {
     for (const flecs::entity entity : impl.scene->ListEntities()) {
         const WorldTransform place = impl.WorldOf(entity);
         double distance = -1.0;
-        const LoadedModel* model = entity.has<ModelRenderer>() ? impl.scene->GetModel(entity) : nullptr;
-        const ShapeRenderer* shape = entity.try_get<ShapeRenderer>();
-        if (model != nullptr) {
-            distance = HitBox(ray, place.position, place.rotation, place.scale, model->model.bounds_min, model->model.bounds_max);
-        } else if (shape != nullptr) {
-            const glm::vec3 half = shape->shape == BasicShape::Cube ? glm::vec3(0.5f) : glm::vec3(0.5f, 0.01f, 0.5f);
-            distance = HitBox(ray, place.position, place.rotation, place.scale, -half, half);
+        glm::vec3 low;
+        glm::vec3 high;
+        if (GetDrawnBounds(entity, low, high)) {
+            distance = HitBox(ray, place.position, place.rotation, place.scale, low, high);
         } else {
             distance = HitBox(ray, place.position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f), glm::vec3(-0.5f), glm::vec3(0.5f));
         }
@@ -592,11 +665,15 @@ void EditorDocument::DeleteSelection() {
     }
     impl.Remember();
     if (impl.selection.entity) {
-        impl.selection.entity.destruct();
+        for (const flecs::entity entity : GetSelectedEntities()) {
+            if (entity.is_alive()) {  // not gone with one above it
+                entity.destruct();
+            }
+        }
     } else {
         impl.level.objects.erase(impl.level.objects.begin() + impl.selection.object);
     }
-    impl.selection = EditorSelection{};
+    ClearSelection();
 }
 
 void EditorDocument::DuplicateSelection() {
@@ -613,21 +690,59 @@ void EditorDocument::DuplicateSelection() {
         EndChange();
         return;
     }
-    const flecs::entity original = impl.selection.entity;
-    const flecs::entity parent = original.parent();
-    const std::vector<flecs::entity> roots_before = impl.scene->GetRoots();
-    std::string error;
-    if (impl.scene->LoadEntitiesFromText(impl.scene->SaveEntity(original), error)) {
-        const std::vector<flecs::entity> roots_after = impl.scene->GetRoots();
-        flecs::entity copy = roots_after.empty() ? flecs::entity() : roots_after.back();
-        if (copy && std::find(roots_before.begin(), roots_before.end(), copy) == roots_before.end()) {
-            if (parent && parent.has<SceneEntity>()) {
-                impl.MoveUnder(copy, parent);  // the same place under the same parent as the original
+    std::vector<flecs::entity> copies;
+    for (const flecs::entity original : impl.Topmost(GetSelectedEntities())) {
+        const flecs::entity parent = original.parent();
+        const std::vector<flecs::entity> roots_before = impl.scene->GetRoots();
+        std::string error;
+        if (impl.scene->LoadEntitiesFromText(impl.scene->SaveEntity(original), error)) {
+            const std::vector<flecs::entity> roots_after = impl.scene->GetRoots();
+            flecs::entity copy = roots_after.empty() ? flecs::entity() : roots_after.back();
+            if (copy && std::find(roots_before.begin(), roots_before.end(), copy) == roots_before.end()) {
+                if (parent && parent.has<SceneEntity>()) {
+                    impl.MoveUnder(copy, parent);  // the same place under the same parent as the original
+                }
+                copies.push_back(copy);
             }
-            Select(copy);
         }
     }
+    SelectEntities(copies);
     EndChange();
+}
+
+std::string EditorDocument::CopyText(const std::vector<flecs::entity>& entities) const {
+    Impl& impl = *impl_;
+    std::string text;
+    for (const flecs::entity entity : impl.Topmost(entities)) {
+        // As it would be at the top of the level: a copy is made there, its place in the world written,
+        // and taken away again.
+        const Transform kept = entity.get<Transform>();
+        const WorldTransform place = impl.WorldOf(entity);
+        entity.set<Transform>(Transform(place.position, place.rotation, place.scale));
+        text += impl.scene->SaveEntity(entity);
+        entity.set<Transform>(kept);
+    }
+    return text;
+}
+
+std::vector<flecs::entity> EditorDocument::Paste(const std::string& text, std::string& error) {
+    Impl& impl = *impl_;
+    const Snapshot before = impl.Take();
+    const std::vector<flecs::entity> roots_before = impl.scene->GetRoots();
+    BeginChange();
+    std::vector<flecs::entity> made;
+    if (impl.scene->LoadEntitiesFromText(text, error)) {
+        for (const flecs::entity root : impl.scene->GetRoots()) {
+            if (std::find(roots_before.begin(), roots_before.end(), root) == roots_before.end()) {
+                made.push_back(root);
+            }
+        }
+        SelectEntities(made);
+    } else {
+        impl.Restore(before);
+    }
+    EndChange();
+    return made;
 }
 
 bool EditorDocument::SetMember(flecs::entity entity, const std::string& member_path, const std::string& value, std::string& error) {
@@ -976,6 +1091,82 @@ Transform EditorDocument::GetObjectTransform(int index) const {
     }
     return Transform(glm::dvec3(object.position.x, height, object.position.y),
                      glm::angleAxis(glm::radians(object.turn_degrees), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(object.scale));
+}
+
+bool EditorDocument::GetDrawnBounds(flecs::entity entity, glm::vec3& low, glm::vec3& high) const {
+    const LoadedModel* model = entity.has<ModelRenderer>() ? impl_->scene->GetModel(entity) : nullptr;
+    if (model != nullptr) {
+        low = model->model.bounds_min;
+        high = model->model.bounds_max;
+        return true;
+    }
+    if (const ShapeRenderer* shape = entity.try_get<ShapeRenderer>()) {
+        high = shape->shape == BasicShape::Cube ? glm::vec3(0.5f) : glm::vec3(0.5f, 0.01f, 0.5f);
+        low = -high;
+        return true;
+    }
+    return false;
+}
+
+bool EditorDocument::GetWorldBounds(flecs::entity entity, glm::dvec3& low, glm::dvec3& high) const {
+    bool drawn = false;
+    low = glm::dvec3(std::numeric_limits<double>::max());
+    high = -low;
+    const std::function<void(flecs::entity)> add = [&](flecs::entity one) {
+        glm::vec3 box_low;
+        glm::vec3 box_high;
+        if (GetDrawnBounds(one, box_low, box_high)) {
+            drawn = true;
+            const WorldTransform place = impl_->WorldOf(one);
+            for (int corner = 0; corner < 8; ++corner) {
+                const glm::vec3 local((corner & 1) ? box_high.x : box_low.x, (corner & 2) ? box_high.y : box_low.y, (corner & 4) ? box_high.z : box_low.z);
+                const glm::dvec3 at = place.position + glm::dvec3(place.rotation * (place.scale * local));
+                low = glm::min(low, at);
+                high = glm::max(high, at);
+            }
+        }
+        // Also what its prefab made.
+        one.children([&](flecs::entity child) {
+            if (child.has<SceneEntity>() || child.has<FromPrefab>()) {
+                add(child);
+            }
+        });
+    };
+    add(entity);
+    if (!drawn) {
+        low = high = impl_->WorldOf(entity).position;
+    }
+    return drawn;
+}
+
+double EditorDocument::GetGroundHeight(double x, double z) const {
+    return impl_->land != nullptr ? impl_->land->GetHeight(x, z) : 0.0;
+}
+
+double EditorDocument::FindSurface(const glm::dvec3& place, const std::vector<flecs::entity>& without) const {
+    Impl& impl = *impl_;
+    double height = impl.land != nullptr ? impl.land->GetHeight(place.x, place.z) : 0.0;
+    EditorRay ray;
+    ray.origin = place + glm::dvec3(0.0, 1.0e-3, 0.0);
+    ray.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+    for (const flecs::entity entity : impl.scene->ListEntities()) {
+        bool left_out = false;
+        for (flecs::entity up = entity; up && !left_out; up = up.parent()) {
+            left_out = std::find(without.begin(), without.end(), up) != without.end();
+        }
+        glm::vec3 low;
+        glm::vec3 high;
+        if (left_out || !GetDrawnBounds(entity, low, high)) {
+            continue;
+        }
+        const WorldTransform at = impl.WorldOf(entity);
+        // From inside a box nothing of it is under the place.
+        const double distance = HitBox(ray, at.position, at.rotation, at.scale, low, high);
+        if (distance > 0.0) {
+            height = std::max(height, ray.origin.y - distance);
+        }
+    }
+    return height;
 }
 
 } // namespace poligon

@@ -514,15 +514,25 @@ bool EditorCommands::Impl::Holds(const CommandCall& call) const {
     if (!live || live_entity.empty() || call.author == "person") {
         return false;
     }
-    std::string target = call.Get("entity");
-    if (target.empty()) {
-        const flecs::entity selected = document.GetSelection().entity;
-        target = selected ? document.GetEntityPath(selected) : std::string();
+    std::string targets = call.Get("entity");
+    if (targets.empty()) {
+        for (const flecs::entity selected : document.GetSelectedEntities()) {
+            targets += document.GetEntityPath(selected) + " ";
+        }
     }
     const auto is_under = [](const std::string& path, const std::string& top) {
         return path == top || (path.size() > top.size() && path.compare(0, top.size(), top) == 0 && path[top.size()] == '/');
     };
-    return is_under(target, live_entity) || is_under(live_entity, target);
+    std::istringstream target_stream(targets);
+    for (std::string target; target_stream >> target;) {
+        std::istringstream held_stream(live_entity);
+        for (std::string held; held_stream >> held;) {
+            if (is_under(target, held) || is_under(held, target)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 EditorCommands::EditorCommands(EditorDocument& document) : impl_(new Impl{document, {}, {}, {}, {}}) {

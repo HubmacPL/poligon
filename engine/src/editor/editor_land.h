@@ -38,6 +38,8 @@ public:
     // The commands land.add and land.build.
     void AddLand(CommandResult& result);
     void StartBuild(CommandResult& result);
+    // What land.settle does, once the land that land.add asked for is there.
+    void SettleEntities();
     // What land.status says: "none", "shown", "not built", "changed", "generating" or "cooking".
     std::string GetStatus() const;
 

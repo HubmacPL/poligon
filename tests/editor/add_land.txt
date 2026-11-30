@@ -1,0 +1,4 @@
+poligon-commands 1
+land.add
+level.check
+history.undo

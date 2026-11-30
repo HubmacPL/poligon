@@ -9,6 +9,7 @@
 // The layout of docked windows (DockBuilder) and the status bar are Dear ImGui's internal functions.
 #include <imgui_internal.h>
 
+#include "document_commands.h"
 #include "poligon/assets/assets.h"
 
 namespace poligon {
@@ -201,8 +202,16 @@ void EditorApp::MenuBar() {
         ui_.MenuItem("history.undo", {}, nullptr, false, document_.CanUndo());
         ui_.MenuItem("history.redo", {}, nullptr, false, document_.CanRedo());
         ImGui::Separator();
+        ui_.MenuItem("selection.cut");
+        ui_.MenuItem("selection.copy");
+        ui_.MenuItem("selection.paste");
         ui_.MenuItem("selection.duplicate");
         ui_.MenuItem("selection.delete");
+        ui_.MenuItem("selection.all");
+        ImGui::Separator();
+        ui_.MenuItem("entity.drop");
+        ui_.MenuItem("entity.snap");
+        ui_.MenuItem("level.check");
         ui_.MenuItem("entity.add");
         ImGui::EndMenu();
     }
@@ -211,6 +220,15 @@ void EditorApp::MenuBar() {
         ui_.MenuItem("view.turn", {}, nullptr, operation_ == ImGuizmo::ROTATE);
         ui_.MenuItem("view.scale", {}, nullptr, operation_ == ImGuizmo::SCALE);
         ui_.MenuItem("view.handle_space", {{"space", mode_ == ImGuizmo::WORLD ? "entity" : "world"}}, "Handle in the world's axes", mode_ == ImGuizmo::WORLD);
+        ImGui::Separator();
+        ui_.MenuItem("view.snap", {{"on", snap_ ? "0" : "1"}}, "Move in steps", snap_);
+        ui_.MenuItem("view.snap", {{"ground", snap_to_ground_ ? "0" : "1"}}, "Stay on the ground", snap_to_ground_);
+        ImGui::Separator();
+        ui_.MenuItem("view.show", {{"colliders", marks_.colliders ? "0" : "1"}}, "Colliders", marks_.colliders);
+        ui_.MenuItem("view.show", {{"lights", marks_.lights ? "0" : "1"}}, "Lights", marks_.lights);
+        ui_.MenuItem("view.show", {{"cameras", marks_.cameras ? "0" : "1"}}, "Cameras", marks_.cameras);
+        ui_.MenuItem("view.show", {{"labels", marks_.labels ? "0" : "1"}}, "Names", marks_.labels);
+        ui_.MenuItem("view.show", {{"selected_only", marks_.selected_only ? "0" : "1"}}, "Of the selected only", marks_.selected_only);
         ImGui::Separator();
         ui_.MenuItem("view.focus");
         ui_.MenuItem("view.go_to_start");
@@ -276,11 +294,30 @@ void EditorApp::SceneWindow(const Camera& camera) {
         }
         ImGui::EndDragDropTarget();
     }
+    // Colliders, lights, cameras and names, as in a picture for an agent.
+    const Marks marks = MakeMarks(document_, camera, static_cast<int>(size.x), static_cast<int>(size.y), marks_);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(corner, ImVec2(corner.x + size.x, corner.y + size.y), true);
+    const auto color = [](const Color& value) {
+        const auto linear = [](float channel) { return std::pow(glm::clamp(channel, 0.0f, 1.0f), 2.2f); };  // as the window's other colors
+        return ImGui::ColorConvertFloat4ToU32(ImVec4(linear(value.r), linear(value.g), linear(value.b), 0.9f));
+    };
+    for (const MarkLine& line : marks.lines) {
+        draw->AddLine(ImVec2(corner.x + line.a.x, corner.y + line.a.y), ImVec2(corner.x + line.b.x, corner.y + line.b.y), color(line.color), 1.0f);
+    }
+    for (const MarkText& text : marks.texts) {
+        const ImVec2 at(corner.x + text.position.x, corner.y + text.position.y);
+        const ImVec2 room = ImGui::CalcTextSize(text.text.c_str());
+        draw->AddRectFilled(at, ImVec2(at.x + room.x + 6.0f, at.y + room.y + 2.0f), IM_COL32(0, 0, 0, 180), 2.0f);
+        draw->AddText(ImVec2(at.x + 3.0f, at.y + 1.0f), IM_COL32_WHITE, text.text.c_str());
+    }
+    draw->PopClipRect();
     Handles(camera, corner, size);
     if (scene_hovered_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
         const EditorSelection picked = document_.Pick(ray);
         if (picked.entity) {
-            ui_.Run("selection.set", {{"entity", document_.GetEntityPath(picked.entity)}});
+            const bool too = ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift;
+            ui_.Run(too ? "selection.toggle" : "selection.set", {{"entity", document_.GetEntityPath(picked.entity)}});
         } else if (picked.object >= 0) {
             ui_.Run("selection.set", {{"object", std::to_string(picked.object)}});
         } else {
@@ -300,12 +337,16 @@ void EditorApp::Handles(const Camera& camera, const ImVec2& corner, const ImVec2
     ImGuizmo::SetDrawlist();
     ImGuizmo::SetRect(corner.x, corner.y, size.x, size.y);
 
+    const bool snapping = snap_ != ImGui::GetIO().KeyCtrl;
+    const float step = operation_ == ImGuizmo::TRANSLATE ? grid_step_ : operation_ == ImGuizmo::ROTATE ? turn_step_ : 0.1f;
+    const float snap[3] = {step, step, step};
+
     const EditorSelection selection = document_.GetSelection();
     if (selection.entity && selection.entity.is_alive()) {
         const WorldTransform place = document_.GetWorldTransform(selection.entity);
         glm::mat4 matrix = glm::translate(glm::mat4(1.0f), glm::vec3(place.position - camera.position)) * glm::mat4_cast(place.rotation) *
                            glm::scale(glm::mat4(1.0f), place.scale);
-        if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation_, mode_, &matrix[0][0])) {
+        if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation_, mode_, &matrix[0][0], nullptr, snapping ? snap : nullptr)) {
             if (selection.entity.has<AttachToJoint>()) {
                 return;  // placed by its joint: its Transform is changed in the inspector
             }
@@ -313,31 +354,67 @@ void EditorApp::Handles(const Camera& camera, const ImVec2& corner, const ImVec2
             glm::vec3 degrees;
             glm::vec3 scale;
             ImGuizmo::DecomposeMatrixToComponents(&matrix[0][0], &translation.x, &degrees.x, &scale.x);
-            Transform local(camera.position + glm::dvec3(translation),
-                            glm::normalize(glm::quat_cast(glm::mat3(matrix) * glm::mat3(glm::scale(glm::mat4(1.0f), 1.0f / scale)))), scale);
-            const flecs::entity parent = selection.entity.parent();
-            if (parent && parent.has<Transform>()) {
-                const WorldTransform base = document_.GetWorldTransform(parent);
-                const glm::quat inverse = glm::inverse(base.rotation);
-                local.position = glm::dvec3((inverse * glm::vec3(local.position - base.position)) / base.scale);
-                local.rotation = glm::normalize(inverse * local.rotation);
-                local.scale = local.scale / base.scale;
+            const glm::dvec3 moved = camera.position + glm::dvec3(translation) - place.position;
+            const glm::quat turned = glm::normalize(glm::normalize(glm::quat_cast(glm::mat3(matrix) * glm::mat3(glm::scale(glm::mat4(1.0f), 1.0f / scale)))) *
+                                                    glm::inverse(place.rotation));
+            const glm::vec3 scaled = scale / place.scale;
+            // All that is selected goes with the one the handle is on.
+            std::vector<flecs::entity> entities;
+            std::string paths;
+            for (const flecs::entity entity : document_.GetSelectedEntities()) {
+                bool under = false;
+                for (flecs::entity above = entity.parent(); above && !under; above = above.parent()) {
+                    under = document_.IsSelected(above);
+                }
+                if (!under && !entity.has<AttachToJoint>()) {
+                    entities.push_back(entity);
+                    paths += (paths.empty() ? "" : " ") + document_.GetEntityPath(entity);
+                }
             }
-            const std::string path = document_.GetEntityPath(selection.entity);
-            commands_.BeginLive(path);
-            CommandCall call;
-            call.name = "entity.place";
-            call.arguments["entity"] = path;
-            // Only what the handle moves: the rest stays exactly as it is.
-            if (operation_ == ImGuizmo::TRANSLATE) {
-                call.arguments["position"] = FormatNumbers(&local.position.x, 3);
-            } else if (operation_ == ImGuizmo::ROTATE) {
-                const float rotation[4] = {local.rotation.x, local.rotation.y, local.rotation.z, local.rotation.w};
-                call.arguments["rotation"] = FormatNumbers(rotation, 4);
-            } else {
-                call.arguments["scale"] = FormatNumbers(&local.scale.x, 3);
+            commands_.BeginLive(paths);
+            for (const flecs::entity entity : entities) {
+                const WorldTransform now = document_.GetWorldTransform(entity);
+                Transform local(now.position + moved, glm::normalize(turned * now.rotation), now.scale * scaled);
+                if (operation_ == ImGuizmo::ROTATE && entity != selection.entity) {
+                    local.position = place.position + glm::dvec3(turned * glm::vec3(now.position - place.position));
+                }
+                if (operation_ == ImGuizmo::SCALE && entity != selection.entity) {
+                    const glm::quat inverse = glm::inverse(place.rotation);
+                    local.position = place.position + glm::dvec3(place.rotation * ((inverse * glm::vec3(now.position - place.position)) * scaled));
+                }
+                if (operation_ == ImGuizmo::TRANSLATE && snap_to_ground_) {
+                    glm::dvec3 low;
+                    glm::dvec3 high;
+                    document_.GetWorldBounds(entity, low, high);
+                    const double bottom = entity.has<CharacterController>() ? now.position.y : low.y;
+                    const double ground = document_.GetGroundHeight(local.position.x, local.position.z);
+                    const double surface = document_.FindSurface(glm::dvec3(local.position.x, std::max(high.y + moved.y, ground), local.position.z), entities);
+                    local.position.y = now.position.y + surface - bottom;
+                }
+                const flecs::entity parent = entity.parent();
+                if (parent && parent.has<Transform>()) {
+                    const WorldTransform base = document_.GetWorldTransform(parent);
+                    const glm::quat inverse = glm::inverse(base.rotation);
+                    local.position = glm::dvec3((inverse * glm::vec3(local.position - base.position)) / base.scale);
+                    local.rotation = glm::normalize(inverse * local.rotation);
+                    local.scale = local.scale / base.scale;
+                }
+                CommandCall call;
+                call.name = "entity.place";
+                call.arguments["entity"] = document_.GetEntityPath(entity);
+                // Only what the handle moves: the rest stays exactly as it is.
+                const bool alone = entities.size() == 1;
+                if (operation_ == ImGuizmo::TRANSLATE || !alone) {
+                    call.arguments["position"] = FormatNumbers(&local.position.x, 3);
+                }
+                if (operation_ == ImGuizmo::ROTATE) {
+                    const float rotation[4] = {local.rotation.x, local.rotation.y, local.rotation.z, local.rotation.w};
+                    call.arguments["rotation"] = FormatNumbers(rotation, 4);
+                } else if (operation_ == ImGuizmo::SCALE) {
+                    call.arguments["scale"] = FormatNumbers(&local.scale.x, 3);
+                }
+                commands_.RunLive(call);
             }
-            commands_.RunLive(call);
         }
     } else if (selection.object >= 0) {
         const Transform place = document_.GetObjectTransform(selection.object);
@@ -346,7 +423,7 @@ void EditorApp::Handles(const Camera& camera, const ImVec2& corner, const ImVec2
         const ImGuizmo::OPERATION operation = operation_ == ImGuizmo::TRANSLATE ? ImGuizmo::TRANSLATE_X | ImGuizmo::TRANSLATE_Z
                                               : operation_ == ImGuizmo::ROTATE  ? ImGuizmo::ROTATE_Y
                                                                                 : ImGuizmo::SCALE_XU;
-        if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation, ImGuizmo::WORLD, &matrix[0][0])) {
+        if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], operation, ImGuizmo::WORLD, &matrix[0][0], nullptr, snapping ? snap : nullptr)) {
             glm::vec3 translation;
             glm::vec3 degrees;
             glm::vec3 scale;
@@ -379,7 +456,7 @@ void EditorApp::EntityNode(flecs::entity entity) {
     if (children.empty()) {
         flags |= ImGuiTreeNodeFlags_Leaf;
     }
-    if (document_.GetSelection().entity == entity) {
+    if (document_.IsSelected(entity)) {
         flags |= ImGuiTreeNodeFlags_Selected;
     }
     const std::string path = document_.GetEntityPath(entity);
@@ -393,7 +470,7 @@ void EditorApp::EntityNode(flecs::entity entity) {
     }
     const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<std::uintptr_t>(entity.id())), flags, "%s", label.c_str());
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
-        ui_.Run("selection.set", {{"entity", path}});
+        ui_.Run(ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift ? "selection.toggle" : "selection.set", {{"entity", path}});
     }
     if (ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload("poligon_entity", path.data(), path.size());
@@ -425,6 +502,17 @@ void EditorApp::LevelWindow() {
             ui_.Run("entity.reparent", {{"entity", std::string(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize))}, {"parent", ""}});
         }
         ImGui::EndDragDropTarget();
+    }
+    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::InputTextWithHint("##find", "find: name, prefab, component, value", level_filter_, sizeof(level_filter_));
+    if (level_filter_[0] != '\0') {
+        // What is found, as a plain list.
+        for (const flecs::entity entity : FindEntities(document_, level_filter_)) {
+            const std::string path = document_.GetEntityPath(entity);
+            const bool too = ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift;
+            ui_.Selectable(too ? "selection.toggle" : "selection.set", {{"entity", path}}, path.c_str(), document_.IsSelected(entity));
+        }
+        return;
     }
     ImGui::SeparatorText("Entities");
     for (const flecs::entity root : document_.GetScene().GetRoots()) {
@@ -615,11 +703,22 @@ void EditorApp::EntityInspector(flecs::entity entity) {
     if (!prefab.empty()) {
         ImGui::TextDisabled("from prefab %s", prefab.c_str());
     }
+    const std::vector<flecs::entity> selected = document_.GetSelectedEntities();
+    if (selected.size() > 1) {
+        ImGui::TextDisabled("and %d more: a change goes to all that have the component", static_cast<int>(selected.size()) - 1);
+    }
     for (const flecs::entity_t component : document_.GetScene().GetComponents()) {
         if (!entity.is_alive() || !entity.has(component)) {
             continue;
         }
         const std::string component_name = ecs_get_name(world.c_ptr(), component);
+        // Every selected entity that has it, the one shown among them.
+        std::string all_with;
+        for (const flecs::entity one : selected) {
+            if (one.has(component)) {
+                all_with += (all_with.empty() ? "" : " ") + document_.GetEntityPath(one);
+            }
+        }
         bool keep = true;
         const bool can_remove = component != world.component<Transform>().id();
         const bool open = ImGui::CollapsingHeader(component_name.c_str(), can_remove ? &keep : nullptr, ImGuiTreeNodeFlags_DefaultOpen);
@@ -631,12 +730,12 @@ void EditorApp::EntityInspector(flecs::entity entity) {
                 const int count = ecs_vec_count(&structure->members);
                 const ecs_member_t* members = ecs_vec_first_t(&structure->members, ecs_member_t);
                 for (int i = 0; i < count; ++i) {
-                    MemberWidget(entity, entity_path, component, members[i]);
+                    MemberWidget(entity, all_with, component, members[i]);
                 }
             }
         }
         if (!keep) {
-            ui_.Run("component.remove", {{"entity", entity_path}, {"component", component_name}});
+            ui_.Run("component.remove", {{"entity", all_with}, {"component", component_name}});
             return;
         }
     }
@@ -644,7 +743,7 @@ void EditorApp::EntityInspector(flecs::entity entity) {
         for (const flecs::entity_t component : document_.GetScene().GetComponents()) {
             const std::string component_name = ecs_get_name(world.c_ptr(), component);
             if (!entity.has(component)) {
-                ui_.Selectable("component.add", {{"entity", entity_path}, {"component", component_name}}, component_name.c_str(), false);
+                ui_.Selectable("component.add", {{"component", component_name}}, component_name.c_str(), false);
                 if (const MemberDescription* description = document_.GetScene().FindDescription(component_name)) {
                     ShowTooltip(description->text);
                 }

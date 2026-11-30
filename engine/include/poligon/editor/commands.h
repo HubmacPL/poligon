@@ -32,7 +32,7 @@ enum class CommandKind {
 
 // An argument. `type` says how its text is read and checked: "text", "number", "integer", "bool" (0 or
 // 1), "position" (three numbers), "entity" (a path: names from the top down joined by /, or #N for the
-// N-th entity without a name among its siblings), "component" (a component's name), "path" (a file).
+// N-th entity without a name among its siblings), "entities" (paths separated by spaces), "component" (a component's name), "path" (a file).
 struct CommandParameter {
     std::string name;
     std::string type = "text";
