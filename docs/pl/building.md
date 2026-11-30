@@ -266,6 +266,7 @@ Silnik to zestaw bibliotek statycznych, po jednej na obszar. Każdy obszar ma na
 | `poligon_debug` | `debug` | okna debug, swobodna kamera | core, render, ecs |
 | `poligon_editor` | `editor` | edytor poziomów: `EditorDocument` i jego okna ([editor.md](editor.md)); strona narzędzi | każdy obszar wyżej i scene |
 | `poligon_scene` | `scene` | encje rysowane i symulowane przez systemy sceny, poziomy i prefaby jako tekst, `Application` ([scene.md](scene.md)); nie ma jej w `poligon_runtime` | każdy obszar wyżej |
+| `poligon_dev` | `engine/dev` | wszystko powyżej jako jeden DLL, dla edytora i modułów gier podczas pracy ([project.md](project.md)); wydana gra go nie używa | każdy obszar |
 
 - Strona narzędzi (`poligon_animation_build`, `poligon_assets_cook`, nagłówki `animation_build.h`, `model_import.h`, `cooking.h`) to to, bez czego wydana gra może się obejść: wczytuje tylko wypieczone assety. `poligon_runtime` łączy biblioteki strony gry i używa jej gra toy, więc każdy check dowodzi, że linkują się bez Assimp i bez części ozz do budowania. `poligon_engine` łączy wszystko, dla narzędzi, testów i przykładów.
 - `tools/check_layers.ps1` zgłasza też błąd, gdy biblioteka strony gry dołącza nagłówek strony narzędzi.

@@ -28,52 +28,83 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 find_package(poligon 0.1 CONFIG REQUIRED)
 add_compile_options(/utf-8 /W4 /permissive-)
 
-# What the game and its editor share: the game's own components.
-add_library(@NAME@_components STATIC src/components.cpp)
-target_include_directories(@NAME@_components PUBLIC src)
-target_link_libraries(@NAME@_components PUBLIC poligon_scene)
-
-add_executable(@NAME@ src/main.cpp)
-target_link_libraries(@NAME@ PRIVATE @NAME@_components)
-poligon_copy_runtime(@NAME@)
-
-# The level editor that knows the game's components. Tool side: not part of a released game.
-add_executable(@NAME@_editor src/editor_main.cpp)
-target_link_libraries(@NAME@_editor PRIVATE @NAME@_components poligon_engine)
-poligon_copy_runtime(@NAME@_editor)
+# Every script in src/scripts is built; src/scripts.cpp calls them.
+file(GLOB scripts CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/scripts/*.cpp)
+# @NAME@.exe, the game; and @NAME@_module.dll, the same code for the editor.
+poligon_add_game(@NAME@
+  MAIN src/main.cpp
+  SOURCES src/game.cpp src/scripts.cpp ${scripts}
+  INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 enable_testing()
 add_test(NAME @NAME@_runs COMMAND @NAME@ --headless --ticks 120)
 )";
 
-const char* const kComponentsHeader = R"(#pragma once
+const char* const kScriptsHeader = R"(#pragma once
 
 #include "poligon/scene/scene.h"
 
-// The game's own components: plain values, saved in levels, shown in the editor and in the state
-// dump. Each is registered in RegisterComponents with all its members.
+// Every script of the game (src/scripts): its components, for the editor and the game, and its
+// systems, for the game. Systems run in the order they are created in.
+void RegisterScripts(poligon::Scene& scene);
+void CreateScriptSystems(poligon::Scene& scene);
+)";
 
+const char* const kScripts = R"(#include "scripts.h"
+
+#include "scripts/spinner.h"
+// New scripts' headers are added above this line.
+
+void RegisterScripts(poligon::Scene& scene) {
+    RegisterSpinner(scene);
+    // New scripts' components are added above this line.
+}
+
+void CreateScriptSystems(poligon::Scene& scene) {
+    CreateSpinnerSystems(scene);
+    // New scripts' systems are added above this line.
+}
+)";
+
+const char* const kSpinnerHeader = R"(#pragma once
+
+#include "poligon/scene/scene.h"
+
+// Turns the entity about the vertical.
 struct Spinner {
     float degrees_per_second = 45.0f;
 };
 
-// Called by the game and by its editor on every new scene.
-void RegisterComponents(poligon::Scene& scene);
+void RegisterSpinner(poligon::Scene& scene);
+void CreateSpinnerSystems(poligon::Scene& scene);
 )";
 
-const char* const kComponents = R"(#include "components.h"
+const char* const kSpinner = R"(#include "scripts/spinner.h"
 
-void RegisterComponents(poligon::Scene& scene) {
+void RegisterSpinner(poligon::Scene& scene) {
+    // Every member, or levels and the state dump do not have it.
     scene.GetWorld().component<Spinner>("Spinner").member<float>("degrees_per_second");
     scene.RegisterComponent<Spinner>();
+    scene.Describe("Spinner", "Turns the entity about the vertical.");
+    scene.Describe("Spinner.degrees_per_second", "How fast; negative the other way.", -3600.0, 3600.0);
+}
+
+void CreateSpinnerSystems(poligon::Scene& scene) {
+    scene.GetWorld()
+        .system<poligon::Transform, const Spinner>("Spinner")
+        .kind(flecs::OnUpdate)
+        .each([](flecs::iter& it, size_t, poligon::Transform& transform, const Spinner& spinner) {
+            const float turn = glm::radians(spinner.degrees_per_second) * it.delta_time();
+            transform.rotation = glm::normalize(glm::angleAxis(turn, glm::vec3(0.0f, 1.0f, 0.0f)) * transform.rotation);
+        });
 }
 )";
 
-const char* const kMain = R"(// @NAME@: the game. Everything it needs to find is in @NAME@.poligon.
+const char* const kGame = R"(// @NAME@: the game. Everything it needs to find is in @NAME@.poligon.
 #include "poligon/core/input.h"
-#include "poligon/scene/application.h"
+#include "poligon/scene/game_module.h"
 
-#include "components.h"
+#include "scripts.h"
 
 namespace {
 
@@ -91,14 +122,8 @@ public:
     }
 
     void OnCreateWorld() override {
-        RegisterComponents(GetScene());
-        GetWorld()
-            .system<poligon::Transform, const Spinner>("Spin")
-            .kind(flecs::OnUpdate)
-            .each([](flecs::iter& it, size_t, poligon::Transform& transform, const Spinner& spinner) {
-                const float turn = glm::radians(spinner.degrees_per_second) * it.delta_time();
-                transform.rotation = glm::normalize(glm::angleAxis(turn, glm::vec3(0.0f, 1.0f, 0.0f)) * transform.rotation);
-            });
+        RegisterScripts(GetScene());
+        CreateScriptSystems(GetScene());
     }
 
     // The level's entity named "player" walks by the keys.
@@ -120,10 +145,7 @@ private:
     poligon::InputAction jump_;
 };
 
-} // namespace
-
-int main(int argc, char** argv) {
-    poligon::ApplicationConfig config;
+void Configure(poligon::ApplicationConfig& config) {
     config.name = "@NAME@";
     config.project = "@NAME@.poligon";
     config.render_settings.sun.direction = {-0.5f, -0.6f, -0.3f};
@@ -131,22 +153,70 @@ int main(int argc, char** argv) {
     config.render_settings.environment.draw_sky = true;
     config.render_settings.environment.sky_light = true;
     config.render_settings.post.auto_exposure = true;
-    Game game;
-    return poligon::RunApplication(game, config, argc, argv);
+}
+
+poligon::Application* MakeGame() {
+    return new Game();
+}
+
+void DestroyGame(poligon::Application* game) {
+    delete game;
+}
+
+} // namespace
+
+// How the engine's programs (the editor, the game's own main) reach the game.
+extern "C" __declspec(dllexport) const poligon::GameModule* PoligonGetGameModule() {
+    static const poligon::GameModule module = poligon::MakeGameModule(Configure, RegisterScripts, MakeGame, DestroyGame);
+    return &module;
 }
 )";
 
-const char* const kEditorMain = R"(// @NAME@'s level editor: Poligon's, with the game's components.
-#include "poligon/editor/editor.h"
+const char* const kMain = R"(// @NAME@'s own program: the game with the engine linked into it.
+#include "poligon/scene/game_module.h"
 
-#include "components.h"
+extern "C" const poligon::GameModule* PoligonGetGameModule();
 
 int main(int argc, char** argv) {
-    poligon::EditorConfig config;
-    config.project = "@NAME@.poligon";
-    config.register_components = RegisterComponents;
-    return poligon::RunEditor(config, argc, argv);
+    return poligon::RunGameModule(*PoligonGetGameModule(), argc, argv);
 }
+)";
+
+const char* const kAgentNotes = R"(# @NAME@
+
+A game on the Poligon engine. C++20, MSVC x64, CMake. The engine's documentation is in `docs/en` of its repository (start with `scene.md`, `project.md`, `editor.md`); its headers are the reference: `poligon/scene/scene.h`, `poligon/scene/application.h`.
+
+- `src/scripts/NAME.h/.cpp`: one script each, a component (plain values, every member registered) and the systems that use it. `src/scripts.cpp` calls them, in that order. `src/game.cpp`: the game's class (keys, what happens every tick).
+- `levels/*.level`, `prefabs/*.prefab`: text. `assets/assets.txt`: the asset list. `@NAME@.poligon`: where everything is.
+- Rules of systems (`docs/en/ecs.md`): created once at the start, each with a phase (`flecs::OnUpdate`); time only from `it.delta_time()`; state only in components; random numbers from a generator kept in a component; no static state (a reload of the code loses it).
+
+## The editor does it all from the command line
+
+Start it: `poligon_editor_path\editor.exe @NAME@.poligon` (or with `--headless --serve`). Then `poligon editor-command`, from another command line:
+
+```
+poligon editor-command describe                                   every command, component, member and range
+poligon editor-command script.new name=BlackBear                  a new script; then change its files
+poligon editor-command --json build.run                           builds; errors as data (file, line, code, text); reloads the code
+poligon editor-command entity.add_prefab prefab=crate position="1 0.5 2"
+poligon editor-command component.add entity=crate component=BlackBear
+poligon editor-command view.picture path=shot.png                 what it looks like
+poligon editor-command play.run                                   builds and starts the game
+poligon editor-command level.save
+```
+
+A result says what changed; an error says what would have been right. Everything the agent does in a row is one step to undo.
+
+## Without the editor
+
+```
+cmake --preset dev                (from a Visual Studio 2022 x64 command line)
+cmake --build build
+ctest --test-dir build --output-on-failure
+build\bin\@NAME@.exe --headless --ticks 120 --dump-state state.json --dump-frame frame.png
+```
+
+Two runs of the same build give the same `state_hash`. That is how a change is checked without looking at it.
 )";
 
 const char* const kLevel = R"(poligon-level 1
@@ -227,9 +297,9 @@ Build, from a Visual Studio 2022 x64 command line (Poligon's `tools\dev_env.ps1`
     cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=<poligon-dev package or Poligon's build\dev>
 
 - `build\bin\@NAME@.exe`: the game. `--headless --ticks N --dump-state FILE --dump-frame FILE` runs it without a window.
-- `build\bin\@NAME@_editor.exe`: the level editor, with the game's components.
+- `build\bin\@NAME@_module.dll`: the game's code for Poligon's editor: `editor @NAME@.poligon` builds, loads and reloads it.
 - `@NAME@.poligon`: where everything is. `levels\`, `prefabs\`: text files. `assets\assets.txt`: the asset list; the editor
-  cooks it into `cooked\`. `land\`: lands of levels, built by the editor. `src\`: the game.
+  cooks it into `cooked\`. `land\`: lands of levels, built by the editor. `src\`: the game; `src\scripts\`: its scripts.
 )";
 
 std::string Fill(std::string text, const std::string& name) {
@@ -257,14 +327,18 @@ std::string MakePresets(const std::string& package) {
                "\",\n      \"cacheVariables\": {\n        \"CMAKE_BUILD_TYPE\": \"" + type + "\",\n        \"CMAKE_PREFIX_PATH\": \"" +
                JsonPath(prefix) + "\"\n      }\n    }";
     };
-    std::string presets = preset("dev", "Debug", "build", package);
-    // A poligon-dev package has every configuration; a build folder only its own, the optimized one
-    // being its neighbor build/release.
+    // A build folder of Poligon has its own configuration only, the optimized one being its neighbor
+    // build/release. A poligon-dev package has every one, but its editor, which loads the game's code,
+    // is optimized: so is the game's dev build then.
     std::error_code ec;
+    const bool is_package = fs::exists(fs::path(package) / "lib" / "release", ec);
     const fs::path neighbor = fs::path(package).parent_path() / "release";
-    if (fs::exists(fs::path(package) / "lib" / "release", ec)) {
-        presets += ",\n" + preset("release", "RelWithDebInfo", "build/release", package);
-    } else if (fs::exists(neighbor / "cmake" / "poligonConfig.cmake", ec)) {
+    // build/release itself given as the package.
+    const bool is_optimized = is_package || fs::path(package).filename() == "release";
+    std::string presets = preset("dev", is_optimized ? "RelWithDebInfo" : "Debug", "build", package);
+    if (is_package) {
+        presets += ",\n" + preset("debug", "Debug", "build/debug", package);
+    } else if (!is_optimized && fs::exists(neighbor / "cmake" / "poligonConfig.cmake", ec)) {
         presets += ",\n" + preset("release", "RelWithDebInfo", "build/release", neighbor.string());
     }
     return "{\n  \"version\": 6,\n  \"configurePresets\": [\n" + presets + "\n  ]\n}\n";
@@ -310,14 +384,17 @@ bool CreateProject(const std::string& folder, const std::string& name, const std
     Project project;
     project.name = name;
     project.game = "build/bin/" + name + ".exe";
-    project.editor = "build/bin/" + name + "_editor.exe";
+    project.module = "build/bin/" + name + "_module.dll";
     std::vector<std::pair<std::string, std::string>> files = {
         {name + ".poligon", WriteProject(project)},
         {"CMakeLists.txt", kCMakeLists},
-        {"src/components.h", kComponentsHeader},
-        {"src/components.cpp", kComponents},
         {"src/main.cpp", kMain},
-        {"src/editor_main.cpp", kEditorMain},
+        {"src/game.cpp", kGame},
+        {"src/scripts.h", kScriptsHeader},
+        {"src/scripts.cpp", kScripts},
+        {"src/scripts/spinner.h", kSpinnerHeader},
+        {"src/scripts/spinner.cpp", kSpinner},
+        {"CLAUDE.md", kAgentNotes},
         {"levels/start.level", kLevel},
         {"prefabs/crate.prefab", kPrefab},
         {"assets/assets.txt", kAssetList},

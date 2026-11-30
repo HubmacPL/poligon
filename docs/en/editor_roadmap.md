@@ -11,7 +11,6 @@ A game is made, run, corrected and packed without leaving the editor. The editor
 Read in the code on 2026-11-30, except the two marked as history.
 
 - The engine's libraries are static; flecs, SDL3, SDL3_mixer, Jolt, ozz-animation and Assimp are DLLs. Dear ImGui and ImGuizmo are static. A game's DLL would therefore get its own copy of the engine and of Dear ImGui.
-- There are no scripts: logic is a component and a flecs system in C++, compiled into the game and its editor.
 - `ModelRenderer` has only `model` and `visible`. A material or shader cannot be set on an entity; the asset list gives the shader.
 - For hot reload of resources there are `UnloadModel`, `DestroyTexture`, `DestroyMaterialShader` and undo by reading the level's text. The scene keeps `LoadedModel` pointers by name, so an unloaded model must also be forgotten there.
 - The sun and the look of a new game are written in the template's `main.cpp`; the editor reads a `render_settings` file but does not edit it.
@@ -43,16 +42,15 @@ Read in the code on 2026-11-30, except the two marked as history.
 
 ## Stages (hours of our sessions)
 
-Stages 0 (the hot reload trial) and 1 (the shell) are done. The AI's layer goes on in stages 2, 3 and 6.
+Stages 0 (the hot reload trial), 1 (the shell, [editor.md](editor.md)) and 2 (scripts and Build, with the game as a DLL and its code exchanged in the editor, [project.md](project.md)) are done. The AI's layer goes on in stages 3 and 6.
 
-2. Scripts and Build (6 to 9; with the game as a DLL in the template, moved here from stage 6 by the author on 2026-11-30): "New script" makes a file with a component and a system; assigned in the inspector; Build in the background with the installed Build Tools, errors as data and a list that opens the file at the line; Play builds by itself; the game template gets a short CLAUDE.md.
 3. Convenience (10 to 14): Add land corrected (entities to the middle of the land and to its height, one undo step), many entities at once, outline, copy and paste, snapping to a grid and the ground, search, colliders, lights and cameras shown, labeled pictures, questions about the scene, the level check.
 4. Prefabs (8 to 12): an entity saved as a prefab, editing, nesting, variants, Apply and Revert, changed children.
 5. Materials and shaders (12 to 18): a material as an asset, a window with a preview on a sphere, an override on an entity, choosing the shader and its parameters, "New shader", compile errors with their line.
-6. Hot reload and Play in the window (20 to 30): shaders, textures, models and prefabs, then the game's code; Play, pause, a step of one tick, choosing values to keep; driven by commands: start, N ticks, input, state and picture dumps.
+6. Hot reload and Play in the window (20 to 30): shaders, textures, models and prefabs (the game's code in the document is done); Play, pause, a step of one tick, choosing values to keep; driven by commands: start, N ticks, input, state and picture dumps.
 7. Land and look (20 to 28): brushes for terrain, ground layers and plants, clearings; strokes as text in a file of their own beside the level; only touched patches recomputed; a land build that can be stopped; clearing `_cache`; sun, time of day, fog and water in the editor. Water and moisture maps stay the generator's (a named simplification).
-8. Missing windows and components (15 to 25): import and model settings, animation preview, particles, triggers, sounds, paths, navigation mesh, keys, profiler. Recast/Detour is a new dependency: stop and ask.
-9. Release from the editor (8 to 12): cooking and the game's package by one command, icon, version, a test of the package.
+8. Missing windows and components (15 to 25): import and model settings, animation preview, particles, triggers, sounds, paths, navigation mesh, keys, profiler. Recast/Detour is a new dependency, approved on 2026-11-30: check its license at the source and report it.
+9. Release from the editor (8 to 12): cooking and the game's package by one command, icon, version, a test of the package. Levels and prefabs stay plain text (author's decision of 2026-11-30).
 
 ## Hot reload: rules
 
@@ -65,7 +63,7 @@ Stages 0 (the hot reload trial) and 1 (the shell) are done. The AI's layer goes 
 
 - Every function is carried out and checked without a mouse, with a test and an example.
 - The editor was also run in a real window; the test with a window covers the new windows.
-- Full `tools\check.ps1`: `CHECK PASSED`; documentation in English and Polish; a commit in English without a Co-Authored-By line.
+- `tools\check.ps1 -Presets dev,analyze`: `CHECK PASSED` (the full check after stages 4, 6 and 9; author's decision of 2026-11-30); documentation in English and Polish; a commit in English without a Co-Authored-By line.
 - A short report: what works, simplifications, what the author should click (at most 5 points). Convenience in the window is not called confirmed until the author confirms it.
 
 ## Limits

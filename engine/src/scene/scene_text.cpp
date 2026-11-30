@@ -761,6 +761,24 @@ struct BlockMaker {
     Scene::Impl& impl;
     std::vector<DeferredLine> deferred;
     std::string error;
+    std::vector<std::string>* left_out = nullptr;
+
+    // A line that cannot be read: an error, or left out and named.
+    bool LeaveOut(flecs::entity entity, const std::string& line, const std::string& where) {
+        error = where + error;
+        if (left_out == nullptr) {
+            return false;
+        }
+        // The entity still has the component, with the member's default.
+        const std::string trimmed = Trim(line);
+        const flecs::entity_t component = FindComponent(scene, trimmed.substr(0, trimmed.find_first_of(". 	")));
+        if (component != 0) {
+            entity.add(component);
+        }
+        left_out->push_back(Trim(line) + "  (" + error + ")");
+        error.clear();
+        return true;
+    }
 
     const EntityBlock* GetPrefab(const std::string& name) {
         const auto found = impl.prefabs.find(name);
@@ -800,8 +818,7 @@ struct BlockMaker {
                 deferred.push_back({entity, number, line});
                 continue;
             }
-            if (!ApplyLine(scene, entity, number, line, error)) {
-                error = where + error;
+            if (!ApplyLine(scene, entity, number, line, error) && !LeaveOut(entity, line, where)) {
                 return false;
             }
         }
@@ -855,7 +872,7 @@ struct BlockMaker {
             std::fprintf(stderr, "scene: %s\n", load_error.c_str());
         }
         for (const DeferredLine& line : deferred) {
-            if (!ApplyLine(scene, line.entity, line.line, line.text, error)) {
+            if (!ApplyLine(scene, line.entity, line.line, line.text, error) && !LeaveOut(line.entity, line.text, "")) {
                 return false;
             }
         }
@@ -867,12 +884,12 @@ struct BlockMaker {
 } // namespace
 
 bool Scene::LoadEntities(const std::vector<std::pair<int, std::string>>& lines, std::string& error,
-                         std::vector<std::pair<int, std::string>>* rest) {
+                         std::vector<std::pair<int, std::string>>* rest, std::vector<std::string>* left_out) {
     std::vector<EntityBlock> blocks;
     if (!ParseBlocks(lines, blocks, rest, error)) {
         return false;
     }
-    BlockMaker maker{*this, *impl_, {}, {}};
+    BlockMaker maker{*this, *impl_, {}, {}, left_out};
     for (const EntityBlock& block : blocks) {
         if (!maker.Make(block, flecs::entity(), false, 0, "")) {
             error = maker.error;
@@ -894,7 +911,7 @@ flecs::entity Scene::Spawn(const std::string& prefab, const Transform& transform
     EntityBlock block;
     block.name = name;
     block.prefab = prefab;
-    BlockMaker maker{*this, *impl_, {}, {}};
+    BlockMaker maker{*this, *impl_, {}, {}, nullptr};
     flecs::entity entity = maker.Make(block, flecs::entity(), false, 0, "");
     if (!entity || !maker.Finish()) {
         error = maker.error;

@@ -13,6 +13,7 @@
 // After imgui.h, whose types it uses.
 #include <ImGuizmo.h>
 
+#include "build_runner.h"
 #include "command_ui.h"
 #include "editor_camera.h"
 #include "editor_land.h"
@@ -21,6 +22,7 @@
 #include "poligon/editor/editor.h"
 #include "poligon/render/render_settings.h"
 #include "poligon/render/renderer.h"
+#include "poligon/scene/game_module.h"
 #include "poligon/scene/project.h"
 #include "thumbnails.h"
 
@@ -29,7 +31,7 @@ namespace poligon {
 // The editor program over an EditorDocument and its commands: editor_app.cpp (a frame, files, autosave,
 // the program), app_commands.cpp (the commands that need the program), editor_windows.cpp (menus, the
 // scene, the level, the inspector), editor_tools.cpp (files, console, history, the command list,
-// dialogs).
+// dialogs), editor_build.cpp (the game's code: built, loaded, exchanged; Play).
 class EditorApp {
 public:
     EditorApp(const EditorConfig& config, const Project& project, const std::string& program, Renderer& renderer, AssetLibrary* assets, bool headless);
@@ -55,6 +57,12 @@ public:
     void Frame();
     // What also goes on without a picture: autosave.
     void Tick();
+    // The project's game module, when it has one: loaded if it is built; otherwise it must be built before
+    // a level of the project can be read.
+    bool LoadModule(std::string& error);
+    bool NeedsBuild() const;
+    void OpenAfterBuild(const std::string& level);
+    void WaitForBuild();
     // A clean end: the autosave is not needed any more.
     void Finish();
 
@@ -109,6 +117,15 @@ private:
     void AddViewCommands();
     void AddProgramCommands();
 
+    // --- editor_build.cpp ---
+    std::string GetModulePath() const;
+    bool StartBuild(std::string& error);
+    void FinishBuild();
+    void FillBuildResult(CommandResult& result) const;
+    bool StartGame(std::string& error);
+    void AddBuildCommands();
+    void ProblemsWindow();
+
     // --- editor_windows.cpp ---
     void Windows(const Camera& camera);
     void MenuBar();
@@ -142,12 +159,26 @@ private:
     Renderer& renderer_;
     AssetLibrary* assets_;
     bool headless_;
+    // Before everything that may use its code.
+    std::unique_ptr<LoadedGameModule> module_;
+    std::filesystem::file_time_type module_time_ = std::filesystem::file_time_type::min();
     EditorDocument document_;
     EditorCommands commands_;
     CommandUi ui_;
     EditorLand land_;
     EditorServer server_;
     bool serving_ = false;
+    bool answering_ = false;           // a command of another program is being run
+    bool answer_after_build_ = false;  // whose answer waits for the build
+    bool waiting_ = false;
+    bool waiting_json_ = false;
+    CommandCall waiting_call_;
+    BuildRunner builder_;
+    std::vector<BuildMessage> build_messages_;
+    std::string build_error_;
+    std::vector<std::string> left_out_;
+    std::function<void()> after_build_;
+    std::string pending_level_;  // opened once the code is built
     Thumbnails thumbnails_;
 
     RenderSettings settings_;
@@ -192,6 +223,7 @@ private:
     char command_filter_[128] = {};
     std::string command_chosen_;
     std::map<std::string, std::string> command_values_;
+    CommandCall command_asked_;  // the list opens with this command's form
 
     // File dialogs of the system, which answer on any thread.
     struct DialogAnswers {

@@ -79,6 +79,13 @@ public:
     std::string GetText() const;
     // The same without the file's comments.
     std::string GetLevelText() const;
+    // Exchanges the game's components, as when its module is built anew: the scene and its world are
+    // destroyed, `exchange` is called (nothing of the game's code is in use then), and everything is made
+    // again with the new components and read back from its text. The history stays. Lines the new code
+    // does not know are named in `left_out` and are gone from the level (the step before still has
+    // them, if the old code comes back).
+    void ExchangeComponents(const std::function<void()>& exchange, std::function<void(Scene&)> register_components,
+                            std::vector<std::string>& left_out);
     // Replaces the level by another text (a recovered copy). When it does not read, nothing changes.
     bool ReplaceText(const std::string& text, std::string& error);
     const std::string& GetPath() const;

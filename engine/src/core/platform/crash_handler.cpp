@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <dbghelp.h>
+#include <psapi.h>
 
 #include <crtdbg.h>
 #include <csignal>
@@ -62,7 +63,30 @@ bool InitializeSymbols() {
     if (!initialized) {
         initialized = true;
         SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS);
-        available = SymInitialize(GetCurrentProcess(), nullptr, TRUE) != FALSE;
+        // The .pdb files lie beside the programs and DLLs they are of (a game's module is loaded from a
+        // folder of its own). Static: a crash may leave little stack.
+        static char search_path[16 * 1024] = ".";
+        static HMODULE modules[512];
+        DWORD bytes = 0;
+        if (EnumProcessModules(GetCurrentProcess(), modules, sizeof(modules), &bytes)) {
+            size_t length = std::strlen(search_path);
+            for (DWORD i = 0; i < bytes / sizeof(HMODULE) && i < 512; ++i) {
+                static char path[MAX_PATH];
+                const DWORD written = GetModuleFileNameA(modules[i], path, sizeof(path));
+                char* end = written > 0 && written < sizeof(path) ? std::strrchr(path, '\\') : nullptr;
+                if (end == nullptr) {
+                    continue;
+                }
+                *end = '\0';
+                const size_t size = static_cast<size_t>(end - path);
+                if (std::strstr(search_path, path) == nullptr && length + size + 2 < sizeof(search_path)) {
+                    search_path[length++] = ';';
+                    std::memcpy(search_path + length, path, size + 1);
+                    length += size;
+                }
+            }
+        }
+        available = SymInitialize(GetCurrentProcess(), search_path, TRUE) != FALSE;
     }
     return available;
 }

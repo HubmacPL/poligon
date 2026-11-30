@@ -72,6 +72,7 @@ struct EditorServer::Impl {
     std::mutex mutex;
     std::condition_variable answered;
     bool waiting = false;  // a request waits for Poll
+    bool taken = false;    // and was taken
     bool done = false;     // its answer is there
     bool stopping = false;
     std::string request;
@@ -143,6 +144,7 @@ struct EditorServer::Impl {
                 std::unique_lock<std::mutex> lock(mutex);
                 request = line;
                 done = false;
+                taken = false;
                 waiting = true;
                 answered.wait(lock, [this] { return done || stopping; });
                 waiting = false;
@@ -207,26 +209,30 @@ bool EditorServer::Start(std::string& error) {
     return true;
 }
 
-bool EditorServer::Poll(const Handler& handler) {
+bool EditorServer::Take(std::string& command, bool& as_json) {
     Impl& impl = *impl_;
     std::string request;
     {
         std::lock_guard<std::mutex> lock(impl.mutex);
-        if (!impl.waiting || impl.done) {
+        if (!impl.waiting || impl.done || impl.taken) {
             return false;
         }
+        impl.taken = true;
         request = impl.request;
     }
-    // Not under the lock: a command may take long.
     const size_t space = request.find(' ');
     const std::string format = request.substr(0, space);
-    std::string answer;
-    bool ok = false;
     if (space == std::string::npos || (format != "text" && format != "json")) {
-        answer = "a request is \"text COMMAND\" or \"json COMMAND\"";
-    } else {
-        ok = handler(request.substr(space + 1), format == "json", answer);
+        Answer(false, "a request is \"text COMMAND\" or \"json COMMAND\"");
+        return false;
     }
+    command = request.substr(space + 1);
+    as_json = format == "json";
+    return true;
+}
+
+void EditorServer::Answer(bool ok, const std::string& answer) {
+    Impl& impl = *impl_;
     {
         std::lock_guard<std::mutex> lock(impl.mutex);
         impl.answer = answer;
@@ -234,6 +240,17 @@ bool EditorServer::Poll(const Handler& handler) {
         impl.done = true;
     }
     impl.answered.notify_all();
+}
+
+bool EditorServer::Poll(const Handler& handler) {
+    std::string command;
+    bool as_json = false;
+    if (!Take(command, as_json)) {
+        return false;
+    }
+    std::string answer;
+    const bool ok = handler(command, as_json, answer);
+    Answer(ok, answer);
     return true;
 }
 

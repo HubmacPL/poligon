@@ -266,6 +266,7 @@ The engine is a set of static libraries, one per area. Each area has its public 
 | `poligon_debug` | `debug` | debug windows, free camera | core, render, ecs |
 | `poligon_editor` | `editor` | the level editor: `EditorDocument` and its windows ([editor.md](editor.md)); tool side | every area above and scene |
 | `poligon_scene` | `scene` | entities drawn and simulated by the scene's systems, levels and prefabs as text, `Application` ([scene.md](scene.md)); not in `poligon_runtime` | every area above |
+| `poligon_dev` | `engine/dev` | all of the above as one DLL, for the editor and games' modules in development ([project.md](project.md)); a released game does not use it | every area |
 
 - The tool side (`poligon_animation_build`, `poligon_assets_cook`, headers `animation_build.h`, `model_import.h`, `cooking.h`) is what a released game can leave out: it loads cooked assets only. `poligon_runtime` links the game-side libraries and the toy game uses it, so every check proves they link without Assimp or ozz's offline part. `poligon_engine` links everything, for tools, tests and examples.
 - `tools/check_layers.ps1` also fails when a game-side library includes a tool-side header.

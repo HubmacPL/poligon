@@ -23,10 +23,12 @@ option(POLIGON_BUILD_TOOLS "Build Poligon's tools (model_viewer, forest_scene, a
 option(POLIGON_BUILD_TOY "Build the toy game and its tests" ${PROJECT_IS_TOP_LEVEL})
 option(POLIGON_ASAN "Build everything with AddressSanitizer" OFF)
 option(POLIGON_ANALYZE "Run MSVC static analysis (/analyze) on Poligon targets" OFF)
+option(POLIGON_BUILD_DEV_DLL "Build the engine as a DLL too, for the editor and games' modules (docs/en/project.md)" ${PROJECT_IS_TOP_LEVEL})
 option(POLIGON_INSTALL "Add the install rules of the poligon-dev package" OFF)
 
 include(cmake/PoligonBuildOptions.cmake)
 include(cmake/PoligonShaders.cmake)
+include(cmake/PoligonGame.cmake)
 
 if(POLIGON_BUILD_TESTS OR POLIGON_BUILD_EXAMPLES OR POLIGON_BUILD_TOY)
   enable_testing()
@@ -37,6 +39,10 @@ endif()
 add_subdirectory(tools/shader_tool)
 # Dependency direction: game -> engine. The engine must never include game code.
 add_subdirectory(engine)
+# Analysis has nothing to run, and compiles the same objects either way.
+if(POLIGON_BUILD_DEV_DLL AND NOT POLIGON_ANALYZE)
+  add_subdirectory(engine/dev)
+endif()
 # The image and state comparers are what the tests and the toy's checks run.
 if(POLIGON_BUILD_TOOLS OR POLIGON_BUILD_TESTS OR POLIGON_BUILD_TOY)
   add_subdirectory(tools/image_compare)
@@ -56,6 +62,9 @@ if(POLIGON_BUILD_TOOLS)
   add_subdirectory(tools/impostor_baker)
   add_subdirectory(tools/asset_cooker)
   add_subdirectory(tools/editor)
+  if(TARGET poligon_dev)
+    add_subdirectory(tools/game_host)
+  endif()
   add_subdirectory(tools/project_tool)
 endif()
 if(POLIGON_BUILD_TESTS)
@@ -66,7 +75,7 @@ endif()
 if(PROJECT_IS_TOP_LEVEL AND POLIGON_BUILD_TOOLS AND NOT POLIGON_INSTALL AND NOT POLIGON_ASAN AND NOT POLIGON_ANALYZE)
   export(TARGETS poligon_build_options poligon_core poligon_ecs poligon_render poligon_animation poligon_animation_build
                  poligon_physics poligon_audio poligon_assets poligon_assets_cook poligon_world poligon_debug poligon_scene
-                 poligon_editor poligon_runtime poligon_engine asset_cooker image_compare state_compare poligon_shader_tool
+                 poligon_editor poligon_runtime poligon_engine poligon_dev asset_cooker image_compare state_compare poligon_shader_tool
          FILE ${CMAKE_BINARY_DIR}/cmake/poligonTargets.cmake)
   configure_file(cmake/poligonBuildTreeConfig.cmake.in ${CMAKE_BINARY_DIR}/cmake/poligonConfig.cmake @ONLY)
   include(CMakePackageConfigHelpers)

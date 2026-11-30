@@ -21,6 +21,8 @@ public:
     TextureHandle Get(const std::string& kind, const std::string& name);
     // Makes one that was asked for. Outside BeginFrame and EndFrame.
     void Update();
+    // The game's components, when its code was exchanged; nullptr: none (its code is gone).
+    void SetComponents(std::function<void(Scene&)> register_components) { register_components_ = std::move(register_components); }
     // Forgets them all: they are made again when shown (after assets or prefabs changed).
     void Clear();
 

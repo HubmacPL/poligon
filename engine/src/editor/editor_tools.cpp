@@ -325,6 +325,11 @@ void EditorApp::CommandList() {
             command_chosen_.clear();
         }
         command_values_.clear();
+        if (!command_asked_.name.empty()) {
+            command_chosen_ = command_asked_.name;
+            command_values_ = command_asked_.arguments;
+            command_asked_ = CommandCall();
+        }
     }
     const ImVec2 middle = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(ImVec2(middle.x, 80.0f), ImGuiCond_Appearing, ImVec2(0.5f, 0.0f));
@@ -383,7 +388,12 @@ void EditorApp::CommandList() {
         ImGui::Text("%s   %s", chosen->title.c_str(), chosen->name.c_str());
         ImGui::TextWrapped("%s", chosen->description.c_str());
         ImGui::Separator();
+        bool first_field = ImGui::IsWindowAppearing();
         for (const CommandParameter& parameter : chosen->parameters) {
+            if (first_field && command_values_[parameter.name].empty()) {
+                ImGui::SetKeyboardFocusHere();
+                first_field = false;
+            }
             char buffer[512];
             std::snprintf(buffer, sizeof(buffer), "%s", command_values_[parameter.name].c_str());
             if (!parameter.choices.empty()) {

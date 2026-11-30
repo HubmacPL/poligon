@@ -1,35 +1,56 @@
 # Game projects
 
-A game's project is one text file, `NAME.poligon`, that says where everything of the game lies. The editor opens it and the game reads it, so neither needs paths on its command line. `poligon new` (or File, New project in the editor) makes a whole game ready to build.
+A game's project is one text file, `NAME.poligon`, that says where everything of the game lies. The editor opens it and the game reads it, so neither needs paths on its command line. `poligon new` (or File, New project in the editor) makes a whole game; the editor builds it.
 
-Headers: `poligon/scene/project.h` (the file), `poligon/editor/project_template.h` (new projects, tool side). Program: `tools/project_tool` (`poligon.exe`). Tests: `tests/scene/project_test.cpp`, and `new_project_builds`, which makes a project, builds it and runs it on every check.
+Headers: `poligon/scene/project.h` (the file), `poligon/scene/game_module.h` (the game's code as a module), `poligon/editor/project_template.h` (new projects, tool side). Programs: `tools/project_tool` (`poligon.exe`), `tools/game_host` (`poligon_game_host.exe`). CMake: `poligon_add_game` (`cmake/PoligonGame.cmake`). Example: `examples/scene/game_module`. Tests: `project_test`, `new_project_builds`, `editor_build_headless`, `editor_build_window`, `build_output_test`.
 
-**State (2026-11-29): built**, step E of the author's plan together with the project file, before the brushes (step D), whose painted maps will lie in the project.
+**State (2026-11-30): built**, step E of the author's plan (2026-11-29) and stage 2 of [editor_roadmap.md](editor_roadmap.md): the game's code as a DLL the editor builds, loads and exchanges while it runs, scripts, Play that builds.
 
 ## A new game
 
 ```
 poligon new C:\games\hunt
-cd C:\games\hunt
-cmake --preset dev          (from a Visual Studio 2022 x64 command line)
-cmake --build build
-build\bin\hunt_editor.exe
+editor C:\games\hunt\hunt.poligon
 ```
+
+The editor builds the game's code at its first start (some ten seconds) and opens its level. It needs Visual Studio 2022 or its Build Tools, which it finds by itself.
 
 ```
 hunt/
   hunt.poligon              the project file
-  CMakeLists.txt, src/      the game: main.cpp, components.h/.cpp (shared), editor_main.cpp
+  CMakeLists.txt, src/      the game: game.cpp, scripts.cpp, scripts/*, main.cpp
   levels/  prefabs/         text files
   assets/assets.txt         the asset list (sources relative to assets/)
   cooked/  land/            made by the editor, not for git (.gitignore has them)
-  README.md                 how to build
+  CLAUDE.md                 what an AI agent needs to know of the project
+  README.md                 how to build by hand
   CMakeUserPresets.json     where Poligon is on this machine, not for git
 ```
 
-- The game (`hunt.exe`) is an `Application` ([scene.md](scene.md)) with a walker on W, S, A, D and Space, and one component of its own (`Spinner`). Its editor (`hunt_editor.exe`) is Poligon's editor with the same components: a game's components are C++, so only an editor built with them can load its levels.
+- The game (`hunt.exe`) is an `Application` ([scene.md](scene.md)) with a walker on W, S, A, D and Space, and one script (`Spinner`).
 - Where Poligon is: `poligon new` writes the place it runs from, which is a poligon-dev package, or a build folder of the repository (`build/dev`, and `build/release` when it is built too). A build folder is a package by itself: `find_package(poligon)` finds `build/dev/cmake/poligonConfig.cmake`, for that folder's one configuration.
 - A project's name has letters, digits and `_`; it comes from the folder's name (what cannot stand in it becomes `_`). Nothing is written over: a file of the project that is there already stops it before anything is written.
+
+## Scripts
+
+A script is a component (plain values, saved in levels, shown in the editor) and the system that runs each tick on every entity that has it, in `src/scripts/NAME.h` and `.cpp`. `script.new name=BlackBear` (Build, New script; or "a new script..." in the inspector's list of components, which also gives it to the entity) makes one with a component of one member and a system that moves the entity, and adds its lines to `src/scripts.cpp`, which calls all scripts in that order. C++ only (decision 1 of the roadmap); the rules of systems are in [ecs.md](ecs.md).
+
+## The game's code as a module
+
+`poligon_add_game(hunt MAIN src/main.cpp SOURCES ... INCLUDE src)` builds the same objects two ways:
+
+| | What | For |
+|---|---|---|
+| `hunt.exe` | the game with the engine linked into it | what is released, and tests |
+| `hunt_module.dll` | the game's code alone, on `poligon_dev.dll` | the editor and Play, in development |
+
+- `poligon_dev.dll` is the whole engine as one DLL, made of the objects of its static libraries, so that the editor and a game's module use one engine, one Dear ImGui and one flecs. It is built with the repository (`POLIGON_BUILD_DEV_DLL`, not under static analysis) and is in the optimized part of poligon-dev. A released game has nothing of it. Both ways give the same state hash (`example_game_module_dll`, `new_project_builds`).
+- A module has one function, `PoligonGetGameModule`, which gives its `GameModule`: how the game is configured, its components, and how its `Application` is made. The editor calls the components only; systems are created by the game.
+- `LoadedGameModule::Load` copies the file (and its `.pdb`) first, so that the next build can write it, and refuses with a reason one that is missing, is older than the engine's DLL, or was built for another configuration: Debug code and optimized code do not mix, so a module's build type is that of the editor that loads it (Debug for `build/dev`, optimized for poligon-dev and `build/release`; the project's `dev` preset is made so).
+- **Exchange.** After a build the editor takes the level as text with its history, destroys its scene and world, exchanges the DLL, and reads the text back (`EditorDocument::ExchangeComponents`). Members of the same name keep their values when these still read; a line the new code does not know (a component or member that is gone, a value of another type) is left out and named in the console and in `build.run`'s `left_out`; the component stays, with the member's default. Steps made with older code can still be undone, with the same leaving out. Twenty exchanges in a row are part of the test. The first exchange of a project, its first load, is the same.
+- Not kept over an exchange: static variables of the game's code (put state into components). The engine itself is not exchanged: after a change to it the editor is started again.
+- A crash in a module is reported with its function, file and line like any other ([crashes.md](crashes.md)).
+- `poligon_game_host GAME_module.dll [options]` runs a module in a program of its own, with the game's command line.
 
 ## The project file
 
@@ -44,30 +65,36 @@ asset_sources assets              # may be a folder elsewhere
 cooked cooked
 land land
 game build/bin/hunt.exe
-editor build/bin/hunt_editor.exe
+module build/bin/hunt_module.dll
+build build
 ```
 
-Paths are relative to the file (or absolute) and may hold spaces; a line left out keeps its default (those above; game and editor: none). An unknown word or a missing value is an error naming the line.
+Paths are relative to the file (or absolute) and may hold spaces; a line left out keeps its default (those above; game, editor and module: none). An unknown word or a missing value is an error naming the line. `module`'s file name without its ending is the CMake target. Projects made before 2026-11-30 have `editor build/bin/hunt_editor.exe` instead: an editor of their own with their components linked in, which still works; their code is not built or exchanged by the editor.
 
 - `ApplicationConfig::project` and `EditorConfig::project` name the file; it is looked for in the program's folder and up to seven folders above it (`FindProject`), so it is found from `build/bin` and beside a released game. `--project PATH` replaces it. It fills in only what the config leaves empty.
 - The game takes the cooked folder, or `cooked.pak` beside it, whichever is there.
 
 ## In the editor
 
-- `editor hunt.poligon`, or the game's own editor without arguments. File, New project and Open project start another editor: the project's own when it is built, else the same program (then levels with the game's own components do not open, and it says so).
+- **Build** (Ctrl+B, `build.run`) builds in the background; the window goes on. A build that fails changes nothing: the old code stays. Errors and warnings of the compiler, the linker, CMake and the shader compiler are data (`file`, `line`, `column`, `code`, `text`) in `build.run`'s answer and `build.status`, and a list in the Problems window, where a click opens the file at the line (`files.open`: VS Code when it is on the PATH, or the command in the variable `POLIGON_CODE_EDITOR` with `{file}` and `{line}`, else Notepad). From another program `build.run` answers when the build has ended (`wait=0`: at once). `build.stop` stops it, `build.output` is all it wrote.
+- **Play** (F5, `play.run`) builds first and then starts the module in a program of its own (`poligon_game_host`) with the level as it is in the editor.
+- File, New project and Open project start another editor.
 - The asset list is cooked at start, when it changes on disk (looked at about once a second) and by File, Cook assets. A model that was loaded already shows its change after the editor is started again. Cooking stops the window until it is done.
-- The Files window shows the project's levels (a double click opens one), prefabs, models, sounds and its folder; level names given to `level.open` and `level.save_as` without a folder are taken from its levels folder and get `.level`. The window layout and the copies for recovery are in `.poligon_editor` of the project, not for git.
+- The Files window shows the project's levels (a double click opens one), prefabs, models, sounds and its folder; level names given to `level.open` and `level.save_as` without a folder are taken from its levels folder and get `.level`. The window layout, the copies for recovery and the copies of the module are in `.poligon_editor` of the project, not for git.
 - Land goes to the project's `land/`, under the level's name: **Add land** in the Land window makes one of 1 x 1 km at once ([editor.md](editor.md)).
-- Play starts the project's game with the level; it says so when the game is not built yet. It does not build it.
 - Opening another level, a new one, another project or closing the window asks first when something is not saved.
 
 ## Checked
 
 - `project_test`: the file read, written back the same, wrong ones refused with their line; a new project loads and its files are where it says, in a folder with a space; a bad name or a file already there makes nothing; found from two folders down.
-- `new_project_builds` (dev preset): `poligon new`, configured and built against `build/dev`, its own CTest passes, two runs of the game give the same state hash, its editor opens the level (6 entities). 16 s.
+- `new_project_builds` (dev preset): `poligon new`, configured and built against `build/dev`, its own CTest passes, two runs of the game and one of its module give the same state hash, the editor opens the level (6 entities). 14 s.
+- `editor_build_headless`, `editor_build_window` (dev preset, 36 and 26 s, the time of 30 and 13 builds): by commands alone, the code built at the editor's start, a script made and given to an entity, a member added with the others' values kept, code that does not compile, does not link and a CMake file that does not read (with file, line and code; nothing changes), the file opened at the line, a member retyped with its value left out and named, undo over the exchange, a build stopped, twenty exchanges in a row (three with the window), Play with the level as it is, no copy left.
+- `build_output_test`: what the tools write, read as data.
 
 ## Simplifications (named)
 
-- The editor does not build the game's C++ code.
 - A released game is not packed by the project yet (cooked assets and land are in its folders).
-- AddressSanitizer builds of a new project need the poligon-dev package: build folders of the repository are packages in the plain presets only.
+- AddressSanitizer builds of a new project need the poligon-dev package, and have no module: the editor of the package is the optimized build.
+- A value whose member has another name after a change is left out; renaming is not followed.
+- Play waits for no earlier game: each starts another program.
+- `build.run wait=1` in a script of commands (`commands.run_script`) stops the window until it has ended.

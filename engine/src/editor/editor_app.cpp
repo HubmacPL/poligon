@@ -160,6 +160,7 @@ EditorApp::EditorApp(const EditorConfig& config, const Project& project, const s
 }
 
 EditorApp::~EditorApp() {
+    server_.Answer(false, "the editor ends");
     if (renderer_.IsDebugUiActive()) {
         ImGui::SaveIniSettingsToDisk(layout_file_.c_str());
         ImGui::GetIO().IniFilename = nullptr;
@@ -250,6 +251,15 @@ Camera EditorApp::GetViewCamera() const {
 }
 
 void EditorApp::Tick() {
+    if (builder_.TakeFinished()) {
+        FinishBuild();
+    }
+    if (waiting_ && !builder_.IsRunning()) {
+        CommandResult result;
+        FillBuildResult(result);
+        waiting_ = false;
+        server_.Answer(result.ok, waiting_json_ ? CommandResultToJson(waiting_call_, result) : FormatCommandResult(result));
+    }
     while (serving_ && PollServer()) {
     }
     TakeFileDialogs();
@@ -524,7 +534,32 @@ bool EditorApp::StartServer(std::string& error) {
 }
 
 bool EditorApp::PollServer() {
-    return server_.Poll([this](const std::string& command, bool as_json, std::string& answer) { return HandleRequest(command, as_json, answer); });
+    std::string command;
+    bool as_json = false;
+    if (waiting_ || !server_.Take(command, as_json)) {
+        return false;
+    }
+    std::string answer;
+    answering_ = true;
+    answer_after_build_ = false;
+    const bool ok = HandleRequest(command, as_json, answer);
+    answering_ = false;
+    if (ok && answer_after_build_ && builder_.IsRunning()) {
+        waiting_ = true;  // Tick answers when the build has ended
+        return false;
+    }
+    if (ok && answer_after_build_) {
+        // So quick that it has ended already.
+        if (builder_.TakeFinished()) {
+            FinishBuild();
+        }
+        CommandResult result;
+        FillBuildResult(result);
+        server_.Answer(result.ok, as_json ? CommandResultToJson(waiting_call_, result) : FormatCommandResult(result));
+        return true;
+    }
+    server_.Answer(ok, answer);
+    return true;
 }
 
 bool EditorApp::HandleRequest(const std::string& command, bool as_json, std::string& answer) {
@@ -537,6 +572,8 @@ bool EditorApp::HandleRequest(const std::string& command, bool as_json, std::str
     } else if (call.author == "person") {
         result.Fail("the author \"person\" is who sits at the editor");
     } else {
+        waiting_call_ = call;
+        waiting_json_ = as_json;
         result = commands_.Run(call);
         if (!script_waits_.empty() && result.ok) {
             const std::string text = std::move(script_waits_);
@@ -566,6 +603,11 @@ void EditorApp::RunPerson(const CommandCall& call) {
         for (const CommandParameter& parameter : command->parameters) {
             if (parameter.type == "path" && parameter.required && !call.Has(parameter.name)) {
                 AskForFile(call, parameter.name);
+                return;
+            }
+            if (parameter.required && !call.Has(parameter.name)) {
+                command_list_ = true;
+                command_asked_ = call;
                 return;
             }
         }
@@ -826,7 +868,9 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
         fill(config.asset_list, project.asset_list);
         fill(config.prefab_folder, project.prefabs);
         fill(config.land_folder, project.land);
-        fill(config.game_program, project.game);
+        if (project.module.empty()) {
+            fill(config.game_program, project.game);
+        }
         if (config.asset_paths.empty()) {
             config.asset_paths = {project.GetPath(project.cooked)};
         }
@@ -870,7 +914,18 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
             std::fprintf(stderr, "editor: %s\n", error.c_str());
             return 2;
         }
-        if (!config.level.empty()) {
+        if (!project.module.empty() && !app.LoadModule(error)) {
+            app.Say(error);
+        }
+        if (app.NeedsBuild()) {
+            app.OpenAfterBuild(config.level);
+            if (options.headless) {
+                app.WaitForBuild();
+                if (app.NeedsBuild()) {
+                    return 2;  // said why
+                }
+            }
+        } else if (!config.level.empty()) {
             if (app.GetDocument().Open(config.level, error)) {
                 app.LevelChanged();
             } else {

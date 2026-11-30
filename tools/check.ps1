@@ -1,7 +1,11 @@
 # Verification run. Exit code 0 means everything passed.
 #
 # Full check, before every commit: configure, build and test every preset.
-#   powershell -ExecutionPolicy Bypass -File tools\check.ps1 [-Presets dev,asan,analyze]
+#   powershell -ExecutionPolicy Bypass -File tools\check.ps1 [-Presets dev,analyze,asan]
+#
+# At the end of a stage of docs/en/editor_roadmap.md (the author's exception of 2026-11-30; the full check
+# after stages 4, 6 and 9):
+#   powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Presets dev,analyze
 #
 # Quick check, while working: the dev preset only, testing what the change can touch.
 #   powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Quick
@@ -9,7 +13,8 @@
 #   ... -Quick -Area all               every dev test
 #   ... -Quick -Filter sky_            the tests whose names match (ctest -R)
 param(
-    [string[]]$Presets = @('dev', 'asan', 'analyze'),
+    # Analysis before the sanitizer: it only compiles and finds its mistakes in a third of the time.
+    [string[]]$Presets = @('dev', 'analyze', 'asan'),
     [switch]$Quick,
     [string[]]$Area = @(),
     [string]$Filter = ''

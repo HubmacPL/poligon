@@ -17,7 +17,9 @@ namespace poligon {
 //     cooked cooked
 //     land land                         # where levels' lands are cooked
 //     game build/bin/hunt.exe           # started by the editor's Play
-//     editor build/bin/hunt_editor.exe  # the game's own editor, which knows its components
+//     editor build/bin/hunt_editor.exe  # the game's own editor, which knows its components (older projects)
+//     module build/bin/hunt_module.dll  # the game's code, built and loaded by the editor
+//     build build                       # CMake's build folder
 //
 // The file is named NAME.poligon. Paths are relative to its folder (or absolute) and may hold
 // spaces; a line left out keeps its default (as above; game and editor: none). docs/en/project.md.
@@ -32,6 +34,10 @@ struct Project {
     std::string land = "land";
     std::string game;
     std::string editor;
+    // The game's module, a DLL the editor loads (poligon/scene/game_module.h), and the folder CMake
+    // builds in; the module's target is its file's name.
+    std::string module;
+    std::string build = "build";
 
     // The file's own path and folder, absolute (set by LoadProject).
     std::string path;

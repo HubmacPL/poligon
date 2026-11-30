@@ -31,14 +31,15 @@ install(EXPORT poligonTargets DESTINATION ${poligon_export_dir})
 if(poligon_kind STREQUAL "release")
   install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/include/ DESTINATION include)
   install(TARGETS asset_cooker impostor_baker model_viewer image_tool terrain_tool image_compare state_compare
-                  poligon_shader_tool editor poligon_tool
+                  poligon_shader_tool editor poligon_tool poligon_game_host poligon_dev
           EXPORT poligonTools
-          RUNTIME DESTINATION tools)
+          RUNTIME DESTINATION tools
+          ARCHIVE DESTINATION lib/dev)
   # A game's shaders: DXC's compiler next to the shader tool, the private entry files the tool
   # includes, and the CMake functions.
   install(FILES $<TARGET_FILE_DIR:poligon_shader_tool>/dxcompiler.dll DESTINATION tools)
   install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/src/render/shaders/internal/ DESTINATION shaders/internal)
-  install(FILES ${PROJECT_SOURCE_DIR}/cmake/PoligonShaders.cmake DESTINATION cmake)
+  install(FILES ${PROJECT_SOURCE_DIR}/cmake/PoligonShaders.cmake ${PROJECT_SOURCE_DIR}/cmake/PoligonGame.cmake DESTINATION cmake)
   install(EXPORT poligonTools DESTINATION cmake)
   write_basic_package_version_file(${CMAKE_BINARY_DIR}/poligonConfigVersion.cmake
                                    VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)

@@ -25,6 +25,7 @@ set(POLIGON_SHADER_LIBRARY_DIR "@PROJECT_SOURCE_DIR@/engine/include/poligon/shad
 set(POLIGON_SHADER_INTERNAL_DIR "@PROJECT_SOURCE_DIR@/engine/src/render/shaders/internal")
 set(POLIGON_DXC_DIR "" CACHE PATH "A folder with another DXC's dxcompiler.dll for the game's shaders (empty: Poligon's own)")
 include("@PROJECT_SOURCE_DIR@/cmake/PoligonShaders.cmake")
+include("@PROJECT_SOURCE_DIR@/cmake/PoligonGame.cmake")
 
 # Copies the DLLs a program needs next to it, after it is built.
 function(poligon_copy_runtime target)

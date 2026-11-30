@@ -13,7 +13,7 @@ This file is the table of contents and the rule book. Details live in topic file
 - ECS (flecs): rules, changes during a system, JSON state dump, state hash, repeatability test: [docs/en/ecs.md](docs/en/ecs.md)
 - Level editor: one command layer for windows, scripts and agents (`poligon editor-command`, `describe`, results that say what changed, history with authors), `EditorDocument`, the `editor` program with docked ImGui windows and ImGuizmo handles, Play, recovery after a crash, a game's own editor: [docs/en/editor.md](docs/en/editor.md)
 - The full editor: the author's plan in stages, still to be done (one command layer for windows and AI, scripts, hot reload, brushes, release): [docs/en/editor_roadmap.md](docs/en/editor_roadmap.md)
-- Game projects: the project file the editor opens and the game reads, `poligon new`, a build folder as a package: [docs/en/project.md](docs/en/project.md)
+- Game projects: the project file the editor opens and the game reads, `poligon new`, scripts, the game's code as a DLL the editor builds and exchanges (`poligon_dev.dll`, `poligon_add_game`), Build and Play, a build folder as a package: [docs/en/project.md](docs/en/project.md)
 - Scene and Application: entities with models, bodies, lights, sounds and cameras run by the scene's systems, levels and prefabs as text, `RunApplication` (a layer over the engine, not in `poligon_runtime`): [docs/en/scene.md](docs/en/scene.md)
 - Input as actions, bindings, recording and replay, recording file format: [docs/en/input.md](docs/en/input.md)
 - Determinism: what is guaranteed, how to compare two runs and find the tick where they diverge, what breaks it: [docs/en/determinism.md](docs/en/determinism.md)
@@ -27,8 +27,8 @@ This file is the table of contents and the rule book. Details live in topic file
 - Assets and levels: the asset list, the cooker and texture compression, loading by name from a folder or an archive, textures shared between models and freeing models, plants made from models and their settings in the list, the level file, the level's land (`LevelLand`): [docs/en/assets.md](docs/en/assets.md)
 - World streaming: patches, the window around the camera, background loading, what keeps it deterministic, patches computed from the whole land: [docs/en/streaming.md](docs/en/streaming.md)
 - Terrain: the terrain generator (uplift, erosion, lakes, maps), ground layers chosen by the maps, height maps, real elevation data from Geoportal and its pitfalls, the terrain tool, the Batorz map: [docs/en/terrain.md](docs/en/terrain.md)
-- Layout: `engine/` (libraries per area: core, ecs, render, animation, physics, audio, assets, world, debug, scene, editor, all linked by `poligon_engine`; headers in `engine/include/poligon/<area>/`, sources in `engine/src/<area>/<module>/`; layers and how to add code: [docs/en/building.md](docs/en/building.md)), `game/` (toy game `toy`), `examples/<area>/` and `tests/<area>/` (grouped like the engine), `tools/` (scripts, `image_compare`, `state_compare`, `model_viewer`, `forest_scene`, `image_tool`, `terrain_tool`, `impostor_baker`, `asset_cooker`, `shader_tool`, `editor`, `project_tool`, `package_dev`), `cmake/`, `docs/en/` and `docs/pl/`.
-- While working run the quick check `powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Quick`; before every commit run the full `powershell -ExecutionPolicy Bypass -File tools\check.ps1` (author's decision of 2026-11-01). Only `CHECK PASSED` from the full check means it works.
+- Layout: `engine/` (libraries per area: core, ecs, render, animation, physics, audio, assets, world, debug, scene, editor, all linked by `poligon_engine`; headers in `engine/include/poligon/<area>/`, sources in `engine/src/<area>/<module>/`; layers and how to add code: [docs/en/building.md](docs/en/building.md)), `game/` (toy game `toy`), `examples/<area>/` and `tests/<area>/` (grouped like the engine), `tools/` (scripts, `image_compare`, `state_compare`, `model_viewer`, `forest_scene`, `image_tool`, `terrain_tool`, `impostor_baker`, `asset_cooker`, `shader_tool`, `editor`, `game_host`, `project_tool`, `package_dev`), `cmake/`, `docs/en/` and `docs/pl/`.
+- While working run the quick check `powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Quick`; before every commit run the full `powershell -ExecutionPolicy Bypass -File tools\check.ps1` (author's decision of 2026-11-01). Only `CHECK PASSED` from the full check means it works. Exception for the stages of [docs/en/editor_roadmap.md](docs/en/editor_roadmap.md) only (author's decision of 2026-11-30): a stage is committed on `tools\check.ps1 -Presets dev,analyze`, and the full check with AddressSanitizer is run after stages 4, 6 and 9.
 
 ## Project state
 
@@ -115,7 +115,7 @@ Sound is in (gap 50, 2026-11-16). Networking, scripting, hot reload and gamepad 
 
 ## Library candidates (not yet added)
 
-Navigation: Recast/Detour (zlib).
+Navigation: Recast/Detour (zlib), approved by the author on 2026-11-30 for stage 8 of the editor roadmap; the license is to be checked at the source before it is added.
 
 ## Open
 

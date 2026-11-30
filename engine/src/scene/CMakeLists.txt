@@ -8,6 +8,7 @@ add_library(poligon_scene STATIC
   scene_describe.cpp
   scene_level.cpp
   project.cpp
+  game_module.cpp
   application.cpp
 )
 target_link_libraries(poligon_scene PUBLIC poligon_runtime)

@@ -375,8 +375,11 @@ public:
     void SetPrefabSource(PrefabSource source);
     // Makes the entities of the blocks in `lines` (each with its line number in the file); a
     // level's other lines are left in `rest`.
+    // With `left_out`, a line the game's code does not know (a component or member that is gone, a value
+    // of a type that is not its any more) is left out and named there instead of being an error: for
+    // reading a level back after the game's code was changed.
     bool LoadEntities(const std::vector<std::pair<int, std::string>>& lines, std::string& error,
-                      std::vector<std::pair<int, std::string>>* rest = nullptr);
+                      std::vector<std::pair<int, std::string>>* rest = nullptr, std::vector<std::string>* left_out = nullptr);
     bool LoadEntitiesFromText(const std::string& text, std::string& error);
     // The blocks of every scene entity without a scene parent (with their children inside).
     std::string SaveEntities() const;

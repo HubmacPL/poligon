@@ -29,6 +29,10 @@ public:
     bool Start(std::string& error);
     // Answers the request that waits, if any; true when there was one.
     bool Poll(const Handler& handler);
+    // The same in two steps, for a command that takes a while: the request that waits (false: none, or
+    // one that is taken and not answered yet), and its answer.
+    bool Take(std::string& command, bool& as_json);
+    void Answer(bool ok, const std::string& answer);
 
 private:
     struct Impl;

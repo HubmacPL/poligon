@@ -54,6 +54,7 @@ void EditorApp::AddCommands() {
     AddFileCommands();
     AddViewCommands();
     AddProgramCommands();
+    AddBuildCommands();
 }
 
 void EditorApp::AddFileCommands() {
@@ -297,30 +298,6 @@ void EditorApp::AddFileCommands() {
                        }
                        result.data = json.EndObject().GetText();
                    }});
-    commands_.Add({"play.run", "Play", "Starts the game with the level as it is here (saved beside it as NAME.play.level).", CommandKind::File, {}, "F5", [this](CommandCall&, R& result) {
-                       std::error_code ec;
-                       if (config_.game_program.empty()) {
-                           result.Fail("no game is named (the project's game, or --game)");
-                           return;
-                       }
-                       if (!fs::exists(config_.game_program, ec)) {
-                           result.Fail(config_.game_program + " is not there: build the game first");
-                           return;
-                       }
-                       const std::string base = document_.GetPath().empty() ? LevelPath("untitled") : document_.GetPath();
-                       const std::string play_path = base.substr(0, base.rfind('.')) + ".play.level";
-                       std::ofstream(play_path, std::ios::binary) << document_.GetText();
-                       std::vector<std::string> arguments = config_.game_arguments;
-                       arguments.insert(arguments.end(), {"--level", play_path});
-                       if (!config_.land_folder.empty() && !document_.GetLevel().world.empty()) {
-                           arguments.insert(arguments.end(), {"--land", config_.land_folder});
-                       }
-                       if (!StartProgram(config_.game_program, arguments)) {
-                           result.Fail("cannot start " + config_.game_program);
-                           return;
-                       }
-                       result.message = "started " + config_.game_program;
-                   }});
 }
 
 void EditorApp::AddViewCommands() {
@@ -452,7 +429,7 @@ void EditorApp::AddViewCommands() {
 
 void EditorApp::AddProgramCommands() {
     CommandParameter window = Argument("name", "text", "the window", true);
-    window.choices = {"Scene", "Level", "Inspector", "Land", "Files", "Console", "History"};
+    window.choices = {"Scene", "Level", "Inspector", "Land", "Files", "Console", "History", "Problems"};
     commands_.Add({"window.show", "Show window", "Shows a window and puts it in front.", CommandKind::View, {window}, "", [this](CommandCall& call, R&) {
                        closed_windows_.erase(call.Get("name"));
                        focus_window_ = call.Get("name");

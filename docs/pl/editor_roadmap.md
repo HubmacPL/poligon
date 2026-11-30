@@ -11,7 +11,6 @@ Grę tworzy się, uruchamia, poprawia i pakuje bez wychodzenia z edytora. Edytor
 Przeczytane w kodzie 2026-11-30, poza dwoma oznaczonymi jako historia.
 
 - Biblioteki silnika są statyczne; flecs, SDL3, SDL3_mixer, Jolt, ozz-animation i Assimp to DLL-e. Dear ImGui i ImGuizmo są statyczne. DLL gry dostałby więc własną kopię silnika i Dear ImGui.
-- Skryptów nie ma: logika to komponent i system flecs w C++, wkompilowane w grę i jej edytor.
 - `ModelRenderer` ma tylko `model` i `visible`. Materiału i shadera nie da się ustawić na encji; shader przypisuje lista assetów.
 - Do hot reloadu zasobów istnieją `UnloadModel`, `DestroyTexture`, `DestroyMaterialShader` i cofanie przez odczyt tekstu poziomu. Scena trzyma wskaźniki `LoadedModel` po nazwie, więc zwolniony model trzeba zapomnieć także tam.
 - Słońce i wygląd nowej gry są wpisane w `main.cpp` szablonu; edytor czyta plik `render_settings`, ale go nie edytuje.
@@ -43,16 +42,15 @@ Przeczytane w kodzie 2026-11-30, poza dwoma oznaczonymi jako historia.
 
 ## Etapy (godziny sesji)
 
-Etapy 0 (próba hot reloadu) i 1 (powłoka) są zrobione. Warstwa dla AI idzie dalej w etapach 2, 3 i 6.
+Etapy 0 (próba hot reloadu), 1 (powłoka, [editor.md](editor.md)) i 2 (skrypty i Build, z grą jako DLL i wymianą jej kodu w edytorze, [project.md](project.md)) są zrobione. Warstwa dla AI idzie dalej w etapach 3 i 6.
 
-2. Skrypty i Build (6-9; razem z grą jako DLL w szablonie, przeniesioną tu z etapu 6 przez autora 2026-11-30): „New script” tworzy plik z komponentem i systemem; przypisanie w inspektorze; Build w tle zainstalowanymi Build Tools, błędy jako dane i lista otwierająca plik na linii; Play sam buduje; szablon gry dostaje krótki CLAUDE.md.
 3. Wygoda (10-14): poprawka Add land (encje na środek lądu i na jego wysokość, jeden krok cofania), wiele encji naraz, obrys, kopiuj i wklej, przyciąganie do siatki i ziemi, szukanie, podgląd kolizji, świateł i kamer, zrzuty z podpisami, pytania o scenę, sprawdzenie poziomu.
 4. Prefaby (8-12): zapis encji jako prefab, edycja, zagnieżdżanie, warianty, Apply i Revert, zmienione dzieci.
 5. Materiały i shadery (12-18): materiał jako asset, okno z podglądem na kuli, nadpisanie na encji, wybór shadera i parametrów, „New shader”, błędy kompilacji z linią.
-6. Hot reload i Play w oknie (20-30): shadery, tekstury, modele i prefaby, potem kod gry; Play, pauza, krok o tick, wybór wartości do zachowania; sterowanie poleceniami: uruchom, N ticków, wejście, zrzut stanu i obrazu.
+6. Hot reload i Play w oknie (20-30): shadery, tekstury, modele i prefaby (kod gry w dokumencie jest zrobiony); Play, pauza, krok o tick, wybór wartości do zachowania; sterowanie poleceniami: uruchom, N ticków, wejście, zrzut stanu i obrazu.
 7. Ląd i wygląd (20-28): pędzle terenu, warstw ziemi i roślin, polany; pociągnięcia jako tekst w osobnym pliku obok poziomu; przeliczane tylko dotknięte łaty; przerywanie budowy lądu; czyszczenie `_cache`; słońce, pora dnia, mgła i woda w edytorze. Mapy wody i wilgoci zostają z generatora (nazwane uproszczenie).
-8. Brakujące okna i komponenty (15-25): import i ustawienia modeli, podgląd animacji, cząstki, triggery, dźwięki, ścieżki, siatka nawigacji, klawisze, profiler. Recast/Detour to nowa zależność: zatrzymaj się i zapytaj.
-9. Wydanie z edytora (8-12): gotowanie i paczka gry jednym poleceniem, ikona, wersja, test paczki.
+8. Brakujące okna i komponenty (15-25): import i ustawienia modeli, podgląd animacji, cząstki, triggery, dźwięki, ścieżki, siatka nawigacji, klawisze, profiler. Recast/Detour to nowa zależność, zatwierdzona 2026-11-30: sprawdź licencję u źródła i podaj wynik.
+9. Wydanie z edytora (8-12): gotowanie i paczka gry jednym poleceniem, ikona, wersja, test paczki. Poziomy i prefaby zostają jawnym tekstem (decyzja autora z 2026-11-30).
 
 ## Hot reload: zasady
 
@@ -65,7 +63,7 @@ Etapy 0 (próba hot reloadu) i 1 (powłoka) są zrobione. Warstwa dla AI idzie d
 
 - Każda funkcja wykonana i sprawdzona bez myszy, z testem i przykładem.
 - Edytor uruchomiony także w prawdziwym oknie; test z oknem obejmuje nowe okna.
-- Pełny `tools\check.ps1`: `CHECK PASSED`, dokumentacja po angielsku i polsku, commit po angielsku bez Co-Authored-By.
+- `tools\check.ps1 -Presets dev,analyze`: `CHECK PASSED` (pełny check po etapach 4, 6 i 9; decyzja autora z 2026-11-30), dokumentacja po angielsku i polsku, commit po angielsku bez Co-Authored-By.
 - Krótki raport: co działa, uproszczenia, co autor ma kliknąć sam (najwyżej 5 punktów). Wygody w oknie nie ogłasza się jako potwierdzonej, dopóki autor jej nie potwierdzi.
 
 ## Ograniczenia

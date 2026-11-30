@@ -11,14 +11,14 @@
 namespace poligon {
 
 bool ParseSceneLevel(const std::string& text, Scene& scene, Level& level, std::string& error,
-                     const std::vector<std::string>& other_line_prefixes) {
+                     const std::vector<std::string>& other_line_prefixes, std::vector<std::string>* left_out) {
     std::string rest;
     std::vector<std::pair<int, std::string>> blocks;
     SplitEntityBlocks(text, rest, blocks);
     if (!ParseLevel(rest, level, error, other_line_prefixes)) {
         return false;
     }
-    return scene.LoadEntities(blocks, error);
+    return scene.LoadEntities(blocks, error, nullptr, left_out);
 }
 
 bool LoadSceneLevel(const char* path, Scene& scene, Level& level, std::string& error,

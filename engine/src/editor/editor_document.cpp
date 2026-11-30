@@ -157,16 +157,28 @@ struct EditorDocument::Impl {
         // Entities a game made by hand without the tag of a scene root are not ours to remove.
     }
 
-    bool Load(const std::string& text, std::string& error) {
+    bool Load(const std::string& text, std::string& error, std::vector<std::string>* left_out = nullptr) {
         RemoveEntities();
         selection = EditorSelection{};
         level = Level();
-        return ParseSceneLevel(text, *scene, level, error, level_words);
+        return ParseSceneLevel(text, *scene, level, error, level_words, left_out);
     }
 
-    void Restore(const Snapshot& snapshot) {
+    void MakeScene() {
+        world = std::make_unique<flecs::world>();
+        RegisterEngineTypes(*world);
+        scene = std::make_unique<Scene>(*world, services);
+        scene->SetPrefabSource(prefabs);
+        if (register_components) {
+            register_components(*scene);
+        }
+    }
+
+    // A step made with older code of the game may hold what the code of now does not know.
+    void Restore(const Snapshot& snapshot, std::vector<std::string>* named = nullptr) {
         std::string error;
-        Load(snapshot.text, error);
+        std::vector<std::string> left_out;
+        Load(snapshot.text, error, named != nullptr ? named : &left_out);
         const std::vector<flecs::entity> list = scene->ListEntities();
         if (snapshot.selected_entity >= 0 && static_cast<size_t>(snapshot.selected_entity) < list.size()) {
             selection.entity = list[static_cast<size_t>(snapshot.selected_entity)];
@@ -246,14 +258,27 @@ EditorDocument::EditorDocument(const SceneServices& services, PrefabSource prefa
     impl.register_components = std::move(register_components);
     impl.level_words = std::move(level_words);
     impl.level_words.insert(impl.level_words.end(), GetLevelLandWords().begin(), GetLevelLandWords().end());
-    impl.world = std::make_unique<flecs::world>();
-    RegisterEngineTypes(*impl.world);
-    impl.scene = std::make_unique<Scene>(*impl.world, impl.services);
-    impl.scene->SetPrefabSource(impl.prefabs);
-    if (impl.register_components) {
-        impl.register_components(*impl.scene);
-    }
+    impl.MakeScene();
     New();
+}
+
+void EditorDocument::ExchangeComponents(const std::function<void()>& exchange, std::function<void(Scene&)> register_components,
+                                        std::vector<std::string>& left_out) {
+    Impl& impl = *impl_;
+    const Snapshot before = impl.Take();
+    const bool dirty = IsDirty();
+    impl.selection = EditorSelection{};
+    impl.scene.reset();
+    impl.world.reset();
+    impl.register_components = nullptr;
+    exchange();
+    impl.register_components = std::move(register_components);
+    impl.MakeScene();
+    impl.Restore(before, &left_out);
+    // New members with new defaults write the level differently without anyone having changed it.
+    if (!dirty && left_out.empty()) {
+        impl.saved_text = impl.Text();
+    }
 }
 
 EditorDocument::~EditorDocument() {

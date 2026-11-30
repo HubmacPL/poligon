@@ -24,8 +24,10 @@ namespace poligon {
 //     end
 bool LoadSceneLevel(const char* path, Scene& scene, Level& level, std::string& error,
                     const std::vector<std::string>& other_line_prefixes = {});
+// `left_out`: see Scene::LoadEntities.
 bool ParseSceneLevel(const std::string& text, Scene& scene, Level& level, std::string& error,
-                     const std::vector<std::string>& other_line_prefixes = {});
+                     const std::vector<std::string>& other_line_prefixes = {},
+                     std::vector<std::string>* left_out = nullptr);
 // Writes the level (SaveLevel) and after it the blocks of the scene's entities.
 bool SaveSceneLevel(const char* path, const Scene& scene, const Level& level);
 // The text SaveSceneLevel writes.

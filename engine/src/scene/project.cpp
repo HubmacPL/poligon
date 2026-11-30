@@ -22,7 +22,9 @@ std::vector<std::pair<const char*, std::string*>> ListWords(Project& project) {
             {"cooked", &project.cooked},
             {"land", &project.land},
             {"game", &project.game},
-            {"editor", &project.editor}};
+            {"editor", &project.editor},
+            {"module", &project.module},
+            {"build", &project.build}};
 }
 
 } // namespace

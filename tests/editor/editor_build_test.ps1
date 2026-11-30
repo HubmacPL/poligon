@@ -1,0 +1,149 @@
+# A game's code made, built, exchanged and played from the editor, by commands alone: a new project built
+# at the editor's start, a new script given to an entity, code that does not compile and does not
+# link, members added, retyped and removed with the level's values kept, and Play.
+# Usage: editor_build_test.ps1 -Bin build\dev\bin -Folder FOLDER [-Window]
+param([string]$Bin, [string]$Folder, [switch]$Window)
+$ErrorActionPreference = 'Stop'
+$failures = 0
+function Expect([bool]$good, [string]$what) {
+    if (-not $good) { Write-Host "FAIL: $what"; $script:failures++ }
+}
+$tool = Join-Path $Bin 'poligon.exe'
+if (Test-Path $Folder) { Remove-Item -Recurse -Force $Folder }
+& $tool new $Folder build_game | Out-Null
+Expect ($LASTEXITCODE -eq 0) 'a project is made'
+# A text editor that only writes down what it was asked to open.
+$opened = Join-Path $Folder 'opened.txt'
+$env:POLIGON_CODE_EDITOR = "cmd.exe /d /s /c `"echo {file}:{line}>`"$opened`"`""
+
+$arguments = @("`"$Folder\build_game.poligon`"")
+if (-not $Window) { $arguments += @('--headless', '--serve') }
+$log = Join-Path $Folder 'editor.log'
+$process = Start-Process -FilePath (Join-Path $Bin 'editor.exe') -ArgumentList $arguments -PassThru -WindowStyle Minimized -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+$null = $process.Handle
+try {
+    for ($i = 0; $i -lt 1200 -and -not $process.HasExited; $i++) {
+        if ([IO.Directory]::GetFiles('\\.\pipe\') -contains "\\.\pipe\poligon-editor-$($process.Id)") { break }
+        Start-Sleep -Milliseconds 100
+    }
+    function Send([string[]]$words) {
+        $text = & $tool editor-command --pid $process.Id --json @words
+        $script:code = $LASTEXITCODE
+        return $text | ConvertFrom-Json
+    }
+    function Edit-File([string]$name, [string]$from, [string]$to) {
+        $path = Join-Path $Folder "src\$name"
+        $text = [IO.File]::ReadAllText($path)
+        if (-not $text.Contains($from)) { throw "$name has no $from" }
+        [IO.File]::WriteAllText($path, $text.Replace($from, $to))
+    }
+    # With a window the first build runs while the window is there.
+    for ($i = 0; $i -lt 600; $i++) {
+        if ((Send 'build.status').data.state -ne 'running') { break }
+        Start-Sleep -Milliseconds 100
+    }
+    $info = Send 'editor.info'
+    Expect ($info.data.entities -eq 6) 'the code is built at the start, and the level with its component opens'
+    Expect ((Send 'entity.get', 'entity=sign').data.components.Spinner.degrees_per_second -eq '90') 'with the component''s value'
+
+    # A new script, given to an entity once it is built.
+    $script = Send 'script.new', 'name=BlackBear', 'entity=crate_1'
+    Expect ($script.ok -and $code -eq 0 -and $script.data.state -eq 'succeeded') 'a script is made and built'
+    Expect ((Test-Path "$Folder\src\scripts\black_bear.cpp") -and (Get-Content "$Folder\src\scripts.cpp" -Raw).Contains('RegisterBlackBear(scene);')) 'its files are there and it is called'
+    Expect ((Send 'entity.get', 'entity=crate_1').data.components.BlackBear.speed -eq '1') 'the entity has it'
+    Expect ((Send 'history.list').data.undo[0].command -eq 'component.add component=BlackBear entity=crate_1') 'as a step of the history'
+    Expect ((Send 'describe', 'name=BlackBear').data.components[0].members[0].maximum -eq 100) 'and it is described'
+    Expect (-not (Send 'script.new', 'name=BlackBear').ok) 'not twice'
+    Expect (-not (Send 'script.new', 'name=black bear').ok) 'nor with a name that is none'
+    $null = Send 'entity.set', 'entity=crate_1', 'member=BlackBear.speed', 'value=2.5'
+    $null = Send 'entity.set', 'entity=sign', 'member=Spinner.degrees_per_second', 'value=33.25'
+
+    # A member added: the others keep their values.
+    Edit-File 'scripts\black_bear.h' 'float speed = 1.0f;' "bool hungry = true;`n    float speed = 1.0f;"
+    Edit-File 'scripts\black_bear.cpp' '.member<float>("speed")' '.member<bool>("hungry").member<float>("speed")'
+    $built = Send 'build.run'
+    $bear = (Send 'entity.get', 'entity=crate_1').data.components.BlackBear
+    Expect ($built.ok -and $bear.speed -eq '2.5' -and $bear.hungry -eq '1') 'a member added: the old value stays, the new one has its default'
+    Expect ((Send 'entity.get', 'entity=sign').data.components.Spinner.degrees_per_second -eq '33.25') 'and so does every other component'
+
+    # Code that does not compile, and does not link: errors as data, nothing changes.
+    $before = (Send 'level.text').data
+    Edit-File 'scripts\black_bear.cpp' 'const glm::vec3 forward' 'const glm::vec3 forward = not_there; const glm::vec3 unused'
+    $failed = Send 'build.run'
+    Expect (-not $failed.ok -and $code -eq 1 -and $failed.error.file -match 'black_bear\.cpp$' -and $failed.error.line -gt 10) 'an error has its file and line'
+    $first = $failed.data.errors[0]
+    Expect ($first.code -match '^C\d+$' -and $first.text.Length -gt 3 -and -not $first.text.Contains([char]0xFFFD)) 'its code and its text, in letters that read'
+    Expect ((Send 'level.text').data -ceq $before -and (Send 'entity.set', 'entity=crate_1', 'member=BlackBear.hungry', 'value=0').ok) 'the level stays and the old code goes on'
+    $null = Send 'history.undo', 'steps=1'
+    $open = Send 'files.open', "path=$($failed.error.file)", "line=$($failed.error.line)"
+    for ($i = 0; $i -lt 50 -and -not (Test-Path $opened); $i++) { Start-Sleep -Milliseconds 100 }
+    Expect ($open.ok -and (Get-Content $opened -Raw).Contains("black_bear.cpp:$($failed.error.line)")) 'the file is opened at the line'
+    Expect (-not (Send 'files.open', 'path=src\nothing.cpp').ok) 'a file that is not there is not'
+    Edit-File 'scripts\black_bear.cpp' 'const glm::vec3 forward = not_there; const glm::vec3 unused' 'extern int missing(); const int unused = missing(); (void)unused; const glm::vec3 forward'
+    $failed = Send 'build.run'
+    Expect (-not $failed.ok -and ($failed.data.errors | Where-Object { $_.code -eq 'LNK2019' })) 'so is a linker''s error'
+    Edit-File 'scripts\black_bear.cpp' 'extern int missing(); const int unused = missing(); (void)unused; const glm::vec3 forward' 'const glm::vec3 forward'
+    Edit-File '..\CMakeLists.txt' 'enable_testing()' "enable_testing()`nno_such_command()"
+    $failed = Send 'build.run'
+    Expect (-not $failed.ok -and $failed.error.file -match 'CMakeLists\.txt$' -and $failed.error.line -gt 20) 'and CMake''s'
+    Edit-File '..\CMakeLists.txt' "enable_testing()`nno_such_command()" 'enable_testing()'
+
+    # A member retyped and one removed: what still reads stays, the rest is named and left out.
+    Edit-File 'scripts\black_bear.h' "bool hungry = true;`n    float speed = 1.0f;" 'glm::vec3 speed{0.0f, 0.0f, 7.0f};'
+    Edit-File 'scripts\black_bear.cpp' '.member<bool>("hungry").member<float>("speed")' '.member<glm::vec3>("speed")'
+    Edit-File 'scripts\black_bear.cpp' 'script.speed * it' 'script.speed.z * it'
+    $built = Send 'build.run'
+    Expect ($built.ok -and $built.data.left_out.Count -eq 1 -and $built.data.left_out[0] -match '^BlackBear\.speed 2\.5') 'a value of another type is left out and named'
+    Expect ((Send 'entity.get', 'entity=crate_1').data.components.BlackBear.speed -eq '0 0 7') 'the member has its new default'
+    Expect ((Send 'history.undo', 'steps=1').ok) 'steps made with the old code can be taken back'
+    Expect ((Send 'entity.list').data.Count -eq 6) 'without losing an entity'
+    $null = Send 'history.redo', 'steps=1'
+
+    # Nothing to build; a build stopped.
+    $again = Send 'build.run'
+    Expect ($again.ok -and $again.data.left_out.Count -le 1) 'a build with nothing to do'
+    Expect (-not (Send 'build.stop').ok) 'no build to stop'
+    Edit-File 'scripts\black_bear.h' '// BlackBear:' '// Changed. BlackBear:'
+    $running = Send 'build.run', 'wait=0'
+    Expect ($running.ok -and $running.message -eq 'building') 'a build that is not waited for'
+    Expect (-not (Send 'build.run').ok) 'one at a time'
+    Expect ((Send 'build.stop').ok) 'it is stopped'
+    for ($i = 0; $i -lt 100; $i++) {
+        $state = (Send 'build.status').data.state
+        if ($state -ne 'running') { break }
+        Start-Sleep -Milliseconds 100
+    }
+    Expect ($state -eq 'stopped') 'and says so'
+    Expect ((Send 'build.run').ok) 'the next one builds'
+
+    # Twenty exchanges in a row (three with a window); the level stays as it is.
+    $text = (Send 'level.text').data
+    $count = 20
+    if ($Window) { $count = 3 }
+    for ($i = 1; $i -le $count; $i++) {
+        [IO.File]::WriteAllText("$Folder\src\scripts\version.cpp", "extern `"C`" int version_$i() { return $i; }`n")
+        $built = Send 'build.run'
+        if (-not $built.ok) { break }
+    }
+    Expect ($built.ok -and $i -eq $count + 1 -and (Send 'level.text').data -ceq $text) 'exchanges in a row'
+    Expect (@(Get-ChildItem "$Folder\.poligon_editor\modules" -Directory).Count -eq 1) 'one copy of the module is kept'
+
+    # Play builds first, and starts the game with the level as it is here.
+    $null = Send 'entity.add', 'name=only_here'
+    Edit-File 'game.cpp' 'void OnCreateWorld() override {' "void OnStart() override {`n        if (GetScene().FindEntity(`"only_here`")) { std::ofstream(`"$($Folder.Replace('\', '/'))/played.txt`") << `"played`"; }`n    }`n    void OnCreateWorld() override {"
+    Edit-File 'game.cpp' 'void OnTick(const poligon::TickInfo&) override {' "void OnTick(const poligon::TickInfo&) override {`n        Quit();"
+    Edit-File 'game.cpp' '#include "poligon/core/input.h"' "#include <fstream>`n`n#include `"poligon/core/input.h`""
+    Expect ((Send 'play.run').ok) 'the game is built and started'
+    for ($i = 0; $i -lt 200 -and -not (Test-Path "$Folder\played.txt"); $i++) { Start-Sleep -Milliseconds 100 }
+    Expect (Test-Path "$Folder\played.txt") 'it plays the level as it is in the editor'
+
+    Expect ((Send 'level.save').ok -and (Send 'editor.quit').ok) 'saved and ended'
+    Expect ($process.WaitForExit(20000) -and $process.ExitCode -eq 0) 'cleanly'
+    Expect (-not (Test-Path "$Folder\.poligon_editor\modules") -or @(Get-ChildItem "$Folder\.poligon_editor\modules" -Directory).Count -eq 0) 'without a copy left'
+} finally {
+    if (-not $process.HasExited) { $process.Kill() }
+    Remove-Item Env:\POLIGON_CODE_EDITOR
+}
+if ($failures -gt 0) { Write-Host "$failures check(s) failed"; Get-Content $log, "$log.err" -Tail 40; exit 1 }
+Write-Host 'a game''s code is built and exchanged from the editor'
+exit 0

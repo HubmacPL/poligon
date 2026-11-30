@@ -57,7 +57,7 @@ int main(int argc, char** argv) {
     std::ifstream presets(game / "CMakeUserPresets.json", std::ios::binary);
     const std::string presets_text((std::istreambuf_iterator<char>(presets)), std::istreambuf_iterator<char>());
     Expect(presets_text.find("\"C:/poligon dev\"") != std::string::npos, "the presets say where Poligon is");
-    std::ifstream source(game / "src" / "main.cpp", std::ios::binary);
+    std::ifstream source(game / "src" / "game.cpp", std::ios::binary);
     const std::string source_text((std::istreambuf_iterator<char>(source)), std::istreambuf_iterator<char>());
     Expect(source_text.find("\"hunt.poligon\"") != std::string::npos && source_text.find("@NAME@") == std::string::npos, "the name is filled in");
     Expect(!poligon::CreateProject(game.string(), "hunt", "", file, error) && error.find("there already") != std::string::npos,

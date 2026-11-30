@@ -60,6 +60,12 @@ set(POLIGON_SHADER_LIBRARY_DIR "${POLIGON_PACKAGE_DIR}/include/poligon/shaders")
 set(POLIGON_SHADER_INTERNAL_DIR "${POLIGON_PACKAGE_DIR}/shaders/internal")
 set(POLIGON_DXC_DIR "" CACHE PATH "A folder with another DXC's dxcompiler.dll for the game's shaders (empty: the package's own)")
 include("${CMAKE_CURRENT_LIST_DIR}/PoligonShaders.cmake")
+# Games' modules (poligon_add_game): for the package's editor, which is the optimized build.
+set(POLIGON_DEV_CONFIGURATION RelWithDebInfo)
+if(POLIGON_ASAN)
+  set(POLIGON_DEV_CONFIGURATION none)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/PoligonGame.cmake")
 
 # Copies the DLLs a program needs next to it, after it is built, for its configuration.
 function(poligon_copy_runtime target)

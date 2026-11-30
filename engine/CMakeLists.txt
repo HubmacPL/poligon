@@ -33,7 +33,7 @@ find_package(ozz-animation CONFIG REQUIRED)
 find_package(Jolt CONFIG REQUIRED)
 find_package(SDL3_mixer CONFIG REQUIRED)
 
-set(POLIGON_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include)
+set(POLIGON_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/include CACHE INTERNAL "The engine's public headers")
 # The repository's cmake/ folder, found from here, so that the engine also builds when a game
 # adds this folder (or the repository) from a project of its own.
 set(POLIGON_CMAKE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../cmake)

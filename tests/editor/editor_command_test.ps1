@@ -13,7 +13,9 @@ if (Test-Path $Folder) { Remove-Item -Recurse -Force $Folder }
 & $Tool new $Folder command_game | Out-Null
 Expect ($LASTEXITCODE -eq 0) 'a project is made'
 $level = Join-Path $Folder 'levels\start.level'
-# Without the game's own component: this is Poligon's editor, not the game's.
+# Without the game's code (no module, no component of its own): nothing is built here.
+$file = Join-Path $Folder 'command_game.poligon'
+[IO.File]::WriteAllText($file, ((Get-Content $file) -notmatch '^module' -join "`n") + "`n")
 [IO.File]::WriteAllText($level, ((Get-Content $level) -notmatch 'Spinner' -join "`n") + "`n")
 $project = Join-Path $Folder 'command_game.poligon'
 $data = Join-Path $Folder 'data'

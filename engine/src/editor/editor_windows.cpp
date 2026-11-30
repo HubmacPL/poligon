@@ -15,7 +15,7 @@ namespace poligon {
 
 namespace {
 
-const char* const kWindows[] = {"Scene", "Level", "Inspector", "Land", "Files", "Console", "History"};
+const char* const kWindows[] = {"Scene", "Level", "Inspector", "Land", "Files", "Console", "History", "Problems"};
 
 std::string FormatNumbers(const float* values, int count) {
     std::string text;
@@ -97,6 +97,10 @@ void EditorApp::Windows(const Camera& camera) {
         HistoryWindow();
     }
     ImGui::End();
+    if (BeginWindow("Problems")) {
+        ProblemsWindow();
+    }
+    ImGui::End();
     CommandList();
     Dialogs();
     focus_window_.clear();
@@ -164,6 +168,7 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("Files", bottom);
         ImGui::DockBuilderDockWindow("Console", bottom);
         ImGui::DockBuilderDockWindow("History", bottom);
+        ImGui::DockBuilderDockWindow("Problems", bottom);
         ImGui::DockBuilderFinish(root);
         closed_windows_.clear();
         focus_files_ = 3;  // once the windows are docked
@@ -221,8 +226,15 @@ void EditorApp::MenuBar() {
         ui_.MenuItem("window.reset_layout");
         ImGui::EndMenu();
     }
-    if (!config_.game_program.empty()) {
-        ui_.MenuItem("play.run", {}, "Play");
+    if (ImGui::BeginMenu("Build")) {
+        ui_.MenuItem("build.run", {}, nullptr, false, !project_.module.empty() && !builder_.IsRunning());
+        ui_.MenuItem("build.stop", {}, nullptr, false, builder_.IsRunning());
+        ImGui::Separator();
+        ui_.MenuItem("script.new", {}, "New script...", false, !project_.module.empty());
+        ImGui::EndMenu();
+    }
+    if (!config_.game_program.empty() || !project_.module.empty()) {
+        ui_.MenuItem("play.run", {}, builder_.IsRunning() ? "Play (building...)" : "Play", false, !builder_.IsRunning());
     }
     ImGui::EndMainMenuBar();
 }
@@ -637,6 +649,10 @@ void EditorApp::EntityInspector(flecs::entity entity) {
                     ShowTooltip(description->text);
                 }
             }
+        }
+        if (!project_.module.empty()) {
+            ImGui::Separator();
+            ui_.Selectable("script.new", {{"entity", entity_path}}, "a new script...", false);
         }
         ImGui::EndCombo();
     }
