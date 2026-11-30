@@ -123,6 +123,8 @@ bool EditorApp::StartPlay(const PlayStart& start, std::string& error) {
     setup.level_text = start.text;
     setup.level_path = document_.GetPath().empty() ? LevelPath("untitled") : document_.GetPath();
     setup.render_settings = settings_;
+    setup.strokes_given = true;
+    setup.strokes = document_.GetStrokes();
     setup.headless = headless_;
     setup.first_tick = start.first_tick;
     setup.record_path = start.record_path;

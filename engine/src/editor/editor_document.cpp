@@ -20,6 +20,7 @@ namespace {
 // One step back: the whole document as its text, and what was selected.
 struct Snapshot {
     std::string text;
+    LandStrokes strokes;
     std::vector<std::string> selected_entities;  // their paths; the last is the one shown
     int selected_object = -1;
     EditorStep step;  // what was done from here
@@ -82,6 +83,8 @@ struct EditorDocument::Impl {
     std::unique_ptr<flecs::world> world;
     std::unique_ptr<Scene> scene;
     Level level;
+    LandStrokes strokes;
+    LandStrokes saved_strokes;
     bool is_prefab = false;     // what is edited is a prefab's file
     std::string prefab_folder;
     std::string path;
@@ -190,6 +193,7 @@ struct EditorDocument::Impl {
     Snapshot Take() const {
         Snapshot snapshot;
         snapshot.text = Text();
+        snapshot.strokes = strokes;
         if (selection.entity) {
             std::vector<flecs::entity> selected = more;
             selected.push_back(selection.entity);
@@ -213,7 +217,7 @@ struct EditorDocument::Impl {
 
     // After a change that turned out to change nothing (or failed): forget the step.
     void ForgetIfSame() {
-        if (change_depth == 0 && !undo.empty() && undo.back().text == Text()) {
+        if (change_depth == 0 && !undo.empty() && undo.back().text == Text() && undo.back().strokes == strokes) {
             undo.pop_back();
             if (redo.empty()) {
                 redo.swap(kept_redo);
@@ -286,6 +290,7 @@ struct EditorDocument::Impl {
         std::string error;
         std::vector<std::string> left_out;
         Load(snapshot.text, error, named != nullptr ? named : &left_out);
+        strokes = snapshot.strokes;
         for (const std::string& entity_path : snapshot.selected_entities) {
             const flecs::entity entity = Find(entity_path);
             if (entity) {
@@ -418,6 +423,8 @@ void EditorDocument::New() {
     Impl& impl = *impl_;
     impl.RemoveEntities();
     impl.level = Level();
+    impl.strokes.clear();
+    impl.saved_strokes.clear();
     impl.is_prefab = false;
     impl.path.clear();
     impl.selection = EditorSelection{};
@@ -436,6 +443,8 @@ bool EditorDocument::OpenText(const std::string& text, std::string& error) {
     }
     impl.undo.clear();
     impl.redo.clear();
+    impl.strokes.clear();
+    impl.saved_strokes.clear();
     impl.saved_text = impl.Text();
     impl.source_text = text;
     return true;
@@ -455,6 +464,13 @@ bool EditorDocument::Open(const std::string& path, std::string& error) {
     }
     impl_->path = path;
     impl_->file_text = impl_->source_text;
+    if (!impl_->level.strokes.empty()) {
+        const std::string file_name = (std::filesystem::path(path).parent_path() / impl_->level.strokes).lexically_normal().string();
+        if (!LoadLandStrokes(file_name, impl_->strokes, error)) {
+            return false;
+        }
+        impl_->saved_strokes = impl_->strokes;
+    }
     return true;
 }
 
@@ -472,6 +488,18 @@ bool EditorDocument::Save(std::string& error, bool overwrite) {
 
 bool EditorDocument::SaveAs(const std::string& path, std::string& error) {
     Impl& impl = *impl_;
+    if (!impl.is_prefab && (!impl.strokes.empty() || !impl.level.strokes.empty())) {
+        // The strokes first: a level never names a file that is not there.
+        const std::filesystem::path file = std::filesystem::path(path).replace_extension(".strokes");
+        std::ofstream stream(file, std::ios::binary);
+        stream << WriteLandStrokes(impl.strokes);
+        stream.flush();
+        if (!stream) {
+            error = "cannot write " + file.string();
+            return false;
+        }
+        impl.level.strokes = file.filename().string();
+    }
     const std::string text = GetText();
     if (impl.is_prefab) {
         if (impl.scene->GetRoots().size() != 1) {
@@ -501,6 +529,7 @@ bool EditorDocument::SaveAs(const std::string& path, std::string& error) {
         return false;
     }
     impl.path = path;
+    impl.saved_strokes = impl.strokes;
     impl.saved_text = impl.Text();
     impl.source_text = text;
     impl.file_text = text;
@@ -591,7 +620,7 @@ const std::string& EditorDocument::GetPath() const {
 }
 
 bool EditorDocument::IsDirty() const {
-    return impl_->Text() != impl_->saved_text;
+    return impl_->Text() != impl_->saved_text || impl_->strokes != impl_->saved_strokes;
 }
 
 Scene& EditorDocument::GetScene() {
@@ -1021,6 +1050,49 @@ bool EditorDocument::RefreshPrefabs(std::string& error) {
     return impl_->ReadAgain(error);
 }
 
+const LandStrokes& EditorDocument::GetStrokes() const {
+    return impl_->strokes;
+}
+
+void EditorDocument::AddStroke(const LandStroke& stroke) {
+    impl_->Remember();
+    impl_->strokes.push_back(std::make_shared<const LandStroke>(stroke));
+    NameStrokes();
+}
+
+bool EditorDocument::RemoveStroke(int index) {
+    if (index < 0 || static_cast<size_t>(index) >= impl_->strokes.size()) {
+        return false;
+    }
+    impl_->Remember();
+    impl_->strokes.erase(impl_->strokes.begin() + index);
+    return true;
+}
+
+void EditorDocument::ClearStrokes() {
+    impl_->Remember();
+    impl_->strokes.clear();
+    impl_->ForgetIfSame();
+}
+
+bool EditorDocument::SetStrokes(const std::string& text, std::string& error) {
+    LandStrokes read;
+    if (!ParseLandStrokes(text, read, error)) {
+        return false;
+    }
+    impl_->Remember();
+    impl_->strokes = read;
+    NameStrokes();
+    return true;
+}
+
+// The level names its strokes' file as soon as it has strokes.
+void EditorDocument::NameStrokes() {
+    if (impl_->level.strokes.empty() && !impl_->strokes.empty()) {
+        impl_->level.strokes = impl_->path.empty() ? "untitled.strokes" : std::filesystem::path(impl_->path).filename().replace_extension(".strokes").string();
+    }
+}
+
 int EditorDocument::AddObject(const LevelObject& object) {
     Impl& impl = *impl_;
     impl.Remember();
@@ -1152,7 +1224,7 @@ void EditorDocument::CancelChange() {
     impl.undo.pop_back();
     impl.redo.swap(impl.kept_redo);
     impl.kept_redo.clear();
-    if (impl.Text() != before.text) {
+    if (impl.Text() != before.text || impl.strokes != before.strokes) {
         impl.Restore(before);
     }
 }

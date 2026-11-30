@@ -87,6 +87,8 @@ struct WorldStreamer::Impl {
         std::set<PatchCoord> attached;
         std::set<PatchCoord> pending;  // queued, loading, or loaded and not yet handed over
         std::set<PatchCoord> wanted;   // the current window
+        std::set<PatchCoord> stale;    // attached, being loaded again (Reload)
+        std::set<PatchCoord> again;    // pending with data that is old by now
         std::vector<PatchCoord> attach_order;
     };
     std::vector<Source> sources;
@@ -109,6 +111,7 @@ struct WorldStreamer::Impl {
         Source& source = sources[static_cast<size_t>(index)];
         source.source->Detach(patch);
         source.attached.erase(patch);
+        source.stale.erase(patch);
         ++stats.detached;
     }
 
@@ -124,6 +127,14 @@ struct WorldStreamer::Impl {
             return [this, index, patch, box] {
                 Source& owner = sources[static_cast<size_t>(index)];
                 owner.pending.erase(patch);
+                if (owner.again.erase(patch) != 0 && owner.wanted.count(patch) != 0) {
+                    ++stats.discarded;
+                    Queue(index, patch);
+                    return;
+                }
+                if (owner.stale.erase(patch) != 0 && owner.attached.count(patch) != 0) {
+                    Detach(index, patch);
+                }
                 if (owner.wanted.count(patch) == 0 || owner.attached.count(patch) != 0) {
                     ++stats.discarded;
                     return;
@@ -161,6 +172,7 @@ void WorldStreamer::Update(const glm::dvec3& observer) {
         // New windows; loads still queued are dropped and queued again nearest first.
         for (const std::uint64_t tag : impl.worker.CancelAll()) {
             impl.sources[static_cast<size_t>(TagSource(tag))].pending.erase(TagPatch(tag));
+            impl.sources[static_cast<size_t>(TagSource(tag))].again.erase(TagPatch(tag));
             --impl.stats.loads_started;
         }
     }
@@ -195,8 +207,8 @@ void WorldStreamer::Update(const glm::dvec3& observer) {
             const int ring = StreamingGrid::GetRing(center, patch);
             for (size_t index = 0; index < impl.sources.size(); ++index) {
                 Impl::Source& source = impl.sources[index];
-                if (source.mode != StreamingMode::Background || ring > source.radius || source.attached.count(patch) != 0 ||
-                    source.pending.count(patch) != 0) {
+                if (source.mode != StreamingMode::Background || ring > source.radius ||
+                    (source.attached.count(patch) != 0 && source.stale.count(patch) == 0) || source.pending.count(patch) != 0) {
                     continue;
                 }
                 if (impl.synchronous) {
@@ -270,6 +282,28 @@ void WorldStreamer::SetMaxAttachPerFrame(int count) {
 
 void WorldStreamer::SetLoadDelayMilliseconds(int milliseconds) {
     impl_->worker.SetDelayMilliseconds(milliseconds);
+}
+
+void WorldStreamer::Reload(int source_index, const std::vector<PatchCoord>& patches, bool now) {
+    Impl& impl = *impl_;
+    Impl::Source& source = impl.sources.at(static_cast<size_t>(source_index));
+    for (const PatchCoord patch : patches) {
+        if (source.pending.count(patch) != 0) {
+            source.again.insert(patch);
+        }
+        if (source.attached.count(patch) == 0) {
+            continue;
+        }
+        if (now || impl.synchronous || source.mode == StreamingMode::Immediate) {
+            ++impl.stats.loads_started;
+            std::unique_ptr<PatchData> data = source.source->Load(patch);
+            impl.Detach(source_index, patch);
+            impl.AttachLoaded(source_index, patch, std::move(data));
+        } else if (source.pending.count(patch) == 0) {
+            source.stale.insert(patch);
+            impl.Queue(source_index, patch);
+        }
+    }
 }
 
 void WorldStreamer::DetachAll() {

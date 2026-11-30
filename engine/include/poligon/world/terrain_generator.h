@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -176,7 +177,8 @@ const std::vector<std::string>& GetMapConditionWords();
 std::vector<std::string> WriteMapConditions(const MapConditions& conditions);
 
 // Runs the whole simulation. Ends the process with FatalError on invalid settings.
-void GenerateTerrain(const TerrainGeneratorSettings& settings, TerrainMaps& maps);
+// `stop`, set from another thread, ends it early: false then, and the maps are not to be used.
+bool GenerateTerrain(const TerrainGeneratorSettings& settings, TerrainMaps& maps, const std::atomic<bool>* stop = nullptr);
 
 // A window of the maps over the rectangle [low, high] (meters), widened by `margin` meters
 // and kept inside the maps: the height map and every map, with their grids' first points
@@ -219,8 +221,10 @@ bool FindLakeViewpoint(const TerrainMaps& maps, float eye_height, LakeViewpoint&
 
 // Loads the land for these settings from `cache_directory` if it was generated before;
 // otherwise generates it and saves it there (the folder is created when missing).
-// `generated` says which happened. Returns false only when the file cannot be written.
+// `generated` says which happened. Returns false when the file cannot be written, or `stop` was set meanwhile.
 bool LoadOrGenerateTerrain(const TerrainGeneratorSettings& settings, const char* cache_directory, TerrainMaps& maps,
-                           bool& generated, std::string& error);
+                           bool& generated, std::string& error, const std::atomic<bool>* stop = nullptr);
+// The file LoadOrGenerateTerrain keeps these settings' land in.
+std::string GetTerrainCacheFile(const TerrainGeneratorSettings& settings, const char* cache_directory);
 
 } // namespace poligon

@@ -41,9 +41,8 @@ Przeczytane w kodzie 2026-11-30, poza dwoma oznaczonymi jako historia.
 
 ## Etapy (godziny sesji)
 
-Etapy 0 (próba hot reloadu), 1 (powłoka, [editor.md](editor.md)), 2 (skrypty i Build, z grą jako DLL i wymianą jej kodu w edytorze, [project.md](project.md)), 3 (wygoda, [editor.md](editor.md)), 4 (prefaby), 5 (materiały i shadery) i 6 (hot reload i Play w oknie; te trzy w [scene.md](scene.md) i [editor.md](editor.md)) są zrobione.
+Etapy 0 (próba hot reloadu), 1 (powłoka, [editor.md](editor.md)), 2 (skrypty i Build, z grą jako DLL i wymianą jej kodu w edytorze, [project.md](project.md)), 3 (wygoda, [editor.md](editor.md)), 4 (prefaby), 5 (materiały i shadery), 6 (hot reload i Play w oknie; te trzy w [scene.md](scene.md) i [editor.md](editor.md)) i 7 (ląd i wygląd, [assets.md](assets.md) i [editor.md](editor.md)) są zrobione.
 
-7. Ląd i wygląd (20-28): pędzle terenu, warstw ziemi i roślin, polany; pociągnięcia jako tekst w osobnym pliku obok poziomu; przeliczane tylko dotknięte łaty; przerywanie budowy lądu; czyszczenie `_cache`; słońce, pora dnia, mgła i woda w edytorze. Mapy wody i wilgoci zostają z generatora (nazwane uproszczenie).
 8. Brakujące okna i komponenty (15-25): import i ustawienia modeli, podgląd animacji, cząstki, triggery, dźwięki, ścieżki, siatka nawigacji, klawisze, profiler. Recast/Detour to nowa zależność, zatwierdzona 2026-11-30: sprawdź licencję u źródła i podaj wynik.
 9. Wydanie z edytora (8-12): gotowanie i paczka gry jednym poleceniem, ikona, wersja, test paczki. Poziomy i prefaby zostają jawnym tekstem (decyzja autora z 2026-11-30).
 

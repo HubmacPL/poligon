@@ -82,7 +82,7 @@ void SimulateLargeScale(const TerrainGeneratorSettings& s, CoarseResult& result)
     const double diffusion_dt = dt / diffusion_steps;
 
     const int basin_step = static_cast<int>(std::lround(s.basin_start * s.erosion_steps));
-    for (int step = 0; step < s.erosion_steps; ++step) {
+    for (int step = 0; step < s.erosion_steps && !IsStopped(); ++step) {
         if (step == basin_step) {
             uplift.swap(basin_uplift);
         }

@@ -28,6 +28,9 @@ namespace poligon {
 //     world.patch_size 512
 //     world.background_spacing 64
 //
+//     # What was painted on the land (poligon/world/land_strokes.h), relative to this file.
+//     strokes forest.strokes
+//
 //     # The water's look: WaterMaterial by name (poligon/world/water.h).
 //     water.wave_strength 0.15
 //
@@ -54,6 +57,8 @@ struct Level {
     // The cooked streamed world (poligon/world/land.h: CookLevelWorld, LandFromFiles); empty
     // = the land is generated and held whole.
     std::string world;
+    // The file of the land's strokes, relative to the level file; empty = none.
+    std::string strokes;
     double world_patch_size = 512.0;
     float world_background_spacing = 64.0f;
     // true: above the largest lake (FindLakeViewpoint); false: start_position and start_turn.

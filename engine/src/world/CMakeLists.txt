@@ -3,6 +3,7 @@ add_library(poligon_world STATIC
   footprints/footprints.cpp
   level/level.cpp
   level/level_land.cpp
+  level/land_strokes.cpp
   particles/particles.cpp
   streaming/streaming.cpp
   terrain/ground_strip.cpp

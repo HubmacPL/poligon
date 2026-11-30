@@ -58,6 +58,8 @@ struct Application::Context {
     std::vector<PlacedObject> objects;
     std::string land_folder;
     std::unique_ptr<LevelLand> land;
+    bool strokes_given = false;  // by the host, instead of the level's file
+    LandStrokes given_strokes;
     // Seconds of game time, for the wind.
     double time_seconds = 0.0;
     FreeCamera free_camera;
@@ -106,6 +108,12 @@ bool OpenLand(Application::Context& context, std::string& error) {
     LevelLandSettings settings;
     settings.folder = context.land_folder;
     settings.synchronous = context.options.headless;
+    if (context.strokes_given) {
+        settings.strokes = context.given_strokes;
+    } else if (!context.level.strokes.empty() &&
+               !LoadLandStrokes((std::filesystem::path(context.level_path).parent_path() / context.level.strokes).lexically_normal().string(), settings.strokes, error)) {
+        return false;
+    }
     context.land = std::make_unique<LevelLand>();
     if (!context.land->Open(services, context.level, settings, error)) {
         context.land.reset();
@@ -503,6 +511,8 @@ bool GameSession::Start(Application& application, const ApplicationConfig& given
         context.assets = setup.assets;
     }
     context.settings = setup.render_settings;
+    context.strokes_given = setup.strokes_given;
+    context.given_strokes = setup.strokes;
     context.land_folder = setup.land_folder.empty() ? Resolve(context.program_folder, context.config.land_folder) : setup.land_folder;
     application.context_ = &context;
     impl_->application = &application;

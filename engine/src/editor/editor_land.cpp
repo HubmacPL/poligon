@@ -195,6 +195,7 @@ EditorLand::EditorLand(const CommandUi& ui, Renderer& renderer, AssetLibrary* as
     : ui_(ui), document_(ui.GetCommands().GetDocument()), renderer_(renderer), assets_(assets), folder_(folder), synchronous_(synchronous) {}
 
 EditorLand::~EditorLand() {
+    stop_ = true;
     if (worker_.joinable()) {
         std::printf("editor: waiting for the land that is being built\n");
         std::fflush(stdout);
@@ -229,6 +230,7 @@ void EditorLand::Open(const Level& level, bool cook) {
     settings.folder = folder_;
     settings.cook = cook;
     settings.synchronous = synchronous_;
+    settings.strokes = document_.GetStrokes();
     auto land = std::make_unique<LevelLand>();
     std::string error;
     if (!land->Open({&renderer_, assets_, nullptr}, level, settings, error)) {
@@ -239,6 +241,8 @@ void EditorLand::Open(const Level& level, bool cook) {
     land_key_ = MakeLandKey(level);
     plant_key_ = MakePlantKey(level);
     document_.SetLand(land_.get());
+    shown_strokes_ = settings.strokes;
+    shown_live_ = false;
     message_ = "land: shown";
     if (!land_->GetWarnings().empty()) {
         message_ = "land: " + land_->GetWarnings()[0];
@@ -459,9 +463,10 @@ std::string EditorLand::GetStatus() const {
 // The slow part first, with the old land still shown; then the land goes, its files are cooked again.
 void EditorLand::RunBuildStep() {
     worker_done_ = false;
+    stop_ = false;
     worker_ = std::thread([this, step = build_] {
         bool cooked = false;
-        worker_ok_ = step == Build::Generating ? GenerateLevelTerrain(build_level_, folder_, worker_error_)
+        worker_ok_ = step == Build::Generating ? GenerateLevelTerrain(build_level_, folder_, worker_error_, &stop_)
                                                : CookLevelLand(build_level_, folder_, cooked, worker_error_);
         worker_done_ = true;
     });
@@ -471,7 +476,7 @@ void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality
     if (build_ != Build::None && worker_done_) {
         worker_.join();
         if (!worker_ok_) {
-            message_ = "land: " + worker_error_;
+            message_ = stop_ ? std::string("land: stopped") : "land: " + worker_error_;
             build_ = Build::None;
             adding_ = false;
             if (!land_) {
@@ -496,6 +501,7 @@ void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality
         return;
     }
     land_->SetWater(document_.GetLevel().water);
+    ShowStrokes();
     if (!editing) {
         const std::string key = MakePlantKey(document_.GetLevel());
         if (key != plant_key_) {
@@ -524,6 +530,10 @@ void EditorLand::Window() {
     const Level& level = document_.GetLevel();
     if (build_ != Build::None) {
         ImGui::Text("%s... (minutes for a large land)", build_ == Build::Generating ? "generating" : "cooking into patches");
+        if (build_ == Build::Generating) {
+            ImGui::SameLine();
+            ui_.SmallButton("land.stop_build", {}, stop_ ? "stopping..." : "stop");
+        }
     } else if (folder_.empty()) {
         ImGui::TextWrapped("The land cannot be built: there is nowhere to put it. Open a project (File), or start the editor with --land FOLDER.");
     } else {
@@ -549,7 +559,7 @@ void EditorLand::Window() {
         ui_.Run(level.world.empty() ? "land.add" : "land.build");
     }
     const auto tab_flags = [this](int tab) {
-        return show_all_ && (shown_frames_ / 4) % 4 == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+        return show_all_ && (shown_frames_ / 4) % 5 == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
     };
     if (ImGui::BeginTabBar("land_tabs")) {
         if (ImGui::BeginTabItem("Terrain", nullptr, tab_flags(0))) {
@@ -566,6 +576,10 @@ void EditorLand::Window() {
         }
         if (ImGui::BeginTabItem("Water", nullptr, tab_flags(3))) {
             WaterTab();
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Brushes", nullptr, tab_flags(4))) {
+            BrushTab();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
@@ -604,6 +618,9 @@ void EditorLand::TerrainTab() {
         std::snprintf(z, sizeof(z), "%.17g", position.y);
         std::snprintf(number, sizeof(number), "%.9g", static_cast<double>(turn));
         ui_.Run("level.set_start", {{"at_lake", at_lake ? "1" : "0"}, {"x", x}, {"z", z}, {"turn", number}});
+    }
+    if (!folder_.empty()) {
+        ui_.SmallButton("land.clear_cache");
     }
     ImGui::SeparatorText("Generator (docs: terrain_generator.h)");
     for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {

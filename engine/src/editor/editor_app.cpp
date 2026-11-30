@@ -835,7 +835,8 @@ bool EditorApp::Autosave(std::string& error) {
         return true;
     }
     const std::string text = document_.GetText();
-    if (text == autosaved_text_) {
+    const std::string strokes = document_.GetStrokes().empty() ? std::string() : WriteLandStrokes(document_.GetStrokes());
+    if (text + strokes == autosaved_text_) {
         return true;
     }
     const fs::path path = AutosaveFile();
@@ -856,7 +857,12 @@ bool EditorApp::Autosave(std::string& error) {
         error = "cannot write " + path.string() + ": " + ec.message();
         return false;
     }
-    autosaved_text_ = text;
+    if (!strokes.empty()) {
+        std::ofstream(path.string() + ".strokes", std::ios::binary) << strokes;
+    } else {
+        fs::remove(path.string() + ".strokes", ec);
+    }
+    autosaved_text_ = text + strokes;
     return true;
 }
 
@@ -864,6 +870,7 @@ void EditorApp::RemoveAutosave() {
     std::error_code ec;
     fs::remove(AutosaveFile(), ec);
     fs::remove(AutosaveFile() + ".path", ec);
+    fs::remove(AutosaveFile() + ".strokes", ec);
     autosaved_text_.clear();
 }
 
@@ -895,9 +902,11 @@ void EditorApp::FindRecovered() {
         if (!mine) {
             continue;
         }
-        if (ReadText(file) == document_.GetText()) {
+        const bool same_strokes = !fs::exists(file.string() + ".strokes", ec) || ReadText(file.string() + ".strokes") == WriteLandStrokes(document_.GetStrokes());
+        if (ReadText(file) == document_.GetText() && same_strokes) {
             fs::remove(file, ec);  // the file holds all of it
             fs::remove(file.string() + ".path", ec);
+            fs::remove(file.string() + ".strokes", ec);
             continue;
         }
         const fs::file_time_type time = fs::last_write_time(file, ec);

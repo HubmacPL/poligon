@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <string>
@@ -41,6 +42,17 @@ public:
     // The commands land.add and land.build.
     void AddLand(CommandResult& result);
     void StartBuild(CommandResult& result);
+    // Brushes: what the left mouse button paints with in the scene, when it is on and a land is shown.
+    bool IsBrushOn() const { return brush_on_ && land_ != nullptr; }
+    const LandStroke& GetBrush() const { return brush_; }
+    void SetBrush(const LandStroke& brush, bool on) {
+        brush_ = brush;
+        brush_on_ = on;
+    }
+    // The mouse in the scene; false when the brush is off.
+    bool Paint(const glm::dvec3* place, bool pressed, bool held, bool inverted);
+    void StopBuild(CommandResult& result);
+    bool IsBuilding() const { return build_ != Build::None; }
     // What land.settle does, once the land that land.add asked for is there.
     void SettleEntities();
     // What land.status says: "none", "shown", "not built", "changed", "generating" or "cooking".
@@ -67,6 +79,8 @@ private:
     void GroundTab();
     void PlantsTab();
     void WaterTab();
+    void BrushTab();
+    void ShowStrokes();
 
     const CommandUi& ui_;
     EditorDocument& document_;
@@ -87,6 +101,14 @@ private:
 
     Build build_ = Build::None;
     Level build_level_;
+    std::atomic<bool> stop_{false};
+    LandStroke brush_;
+    bool brush_on_ = false;
+    bool painting_ = false;
+    LandStroke live_;
+    LandStrokes shown_strokes_;
+    bool shown_live_ = false;
+    std::chrono::steady_clock::time_point painted_time_ = std::chrono::steady_clock::now();
     bool adding_ = false;
     bool added_ = false;
     std::thread worker_;

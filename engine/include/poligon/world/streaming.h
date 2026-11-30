@@ -137,6 +137,10 @@ public:
     void SetMaxAttachPerFrame(int count);
     // For tests: each background load waits this long first, as a slow disk would.
     void SetLoadDelayMilliseconds(int milliseconds);
+    // Loads patches of a source again, whose data changed: at once (`now`), or in the background with the old
+    // ones attached until the new are there. Those it does not hold are left as they are; ones being loaded are
+    // loaded again.
+    void Reload(int source, const std::vector<PatchCoord>& patches, bool now);
     // Detaches every patch of every source.
     void DetachAll();
 

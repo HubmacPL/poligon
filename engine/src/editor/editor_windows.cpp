@@ -17,7 +17,7 @@ namespace poligon {
 
 namespace {
 
-const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Game", "Land", "Files", "Console", "History", "Problems"};
+const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Files", "Console", "History", "Problems"};
 
 std::string FormatNumbers(const float* values, int count) {
     std::string text;
@@ -97,6 +97,10 @@ void EditorApp::Windows(const Camera& camera) {
     ImGui::End();
     if (BeginWindow("History")) {
         HistoryWindow();
+    }
+    ImGui::End();
+    if (BeginWindow("Look")) {
+        LookWindow();
     }
     ImGui::End();
     if (BeginWindow("Game")) {
@@ -181,6 +185,7 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("Inspector", right);
         ImGui::DockBuilderDockWindow("Material", right);
         ImGui::DockBuilderDockWindow("Game", right);
+        ImGui::DockBuilderDockWindow("Look", right);
         ImGui::DockBuilderDockWindow("Land", right);
         ImGui::DockBuilderDockWindow("Files", bottom);
         ImGui::DockBuilderDockWindow("Console", bottom);
@@ -360,6 +365,39 @@ void EditorApp::SceneWindow(const Camera& camera) {
         draw->AddText(ImVec2(at.x + 3.0f, at.y + 1.0f), IM_COL32_WHITE, text.text.c_str());
     }
     draw->PopClipRect();
+    // A brush takes the left mouse button.
+    if (land_.IsBrushOn()) {
+        glm::dvec3 place;
+        const bool over = (scene_hovered_ || ImGui::IsMouseDown(ImGuiMouseButton_Left)) && land_.GetLand()->FindGround(ray.origin, ray.direction, 2000.0, place);
+        land_.Paint(over ? &place : nullptr, scene_hovered_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left), ImGui::IsMouseDown(ImGuiMouseButton_Left), ImGui::GetIO().KeyShift);
+        if (over) {
+            // A circle on the ground, and where it begins to fade.
+            const glm::mat4 view = glm::lookAt(glm::vec3(0.0f), glm::vec3(camera.target - camera.position), camera.up);
+            const glm::mat4 projection = glm::perspective(glm::radians(camera.vertical_fov_degrees), aspect, 0.1f, 10000.0f);
+            for (const float share : {1.0f, 1.0f - land_.GetBrush().falloff}) {
+                ImVec2 before(0.0f, 0.0f);
+                bool has_before = false;
+                for (int i = 0; i <= 48 && share > 0.02f; ++i) {
+                    const double angle = glm::two_pi<double>() * i / 48.0;
+                    const double radius = static_cast<double>(land_.GetBrush().radius * share);
+                    glm::dvec3 at = place + glm::dvec3(std::cos(angle) * radius, 0.0, std::sin(angle) * radius);
+                    at.y = land_.GetLand()->GetHeight(at.x, at.z) + 0.1;
+                    const glm::vec4 clip = projection * view * glm::vec4(glm::vec3(at - camera.position), 1.0f);
+                    if (clip.w <= 0.1f) {
+                        has_before = false;
+                        continue;
+                    }
+                    const ImVec2 now(corner.x + (clip.x / clip.w * 0.5f + 0.5f) * size.x, corner.y + (0.5f - clip.y / clip.w * 0.5f) * size.y);
+                    if (has_before) {
+                        draw->AddLine(before, now, share == 1.0f ? IM_COL32(255, 220, 80, 255) : IM_COL32(255, 220, 80, 120), 2.0f);
+                    }
+                    before = now;
+                    has_before = true;
+                }
+            }
+        }
+        return;
+    }
     Handles(camera, corner, size);
     if (scene_hovered_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGuizmo::IsOver() && !ImGuizmo::IsUsing()) {
         const EditorSelection picked = document_.Pick(ray);

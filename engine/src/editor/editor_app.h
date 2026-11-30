@@ -168,6 +168,14 @@ private:
     void AddPlayCommands();
     void GameWindow();
 
+    // --- editor_brush.cpp ---
+    void AddBrushCommands();
+
+    // --- editor_look.cpp ---
+    bool SetLook(const std::string& name, const std::string& value, CommandResult& result);
+    void AddLookCommands();
+    void LookWindow();
+
     // --- editor_materials.cpp ---
     std::string MaterialPath(const std::string& name) const;
     bool ReadMaterialText(const std::string& name, std::string& text) const;
@@ -305,6 +313,13 @@ private:
     std::vector<MaterialStep> material_redo_;
     std::string seen_materials_;
     std::string new_materials_;
+    std::vector<RenderSettings> look_undo_;
+    std::vector<RenderSettings> look_redo_;
+    RenderSettings look_before_;  // when a slider was taken hold of
+    std::string look_value_;
+    bool look_live_ = false;
+    bool look_changed_ = false;
+    char look_filter_[64] = {};
     std::string seen_sources_;
     std::string new_sources_;
     std::chrono::steady_clock::time_point source_time_ = std::chrono::steady_clock::now();

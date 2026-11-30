@@ -11,6 +11,11 @@ add_executable(height_map_test height_map_test.cpp)
 target_link_libraries(height_map_test PRIVATE poligon_engine poligon_build_options)
 add_test(NAME height_map_test COMMAND height_map_test ${CMAKE_BINARY_DIR}/test_output)
 
+# Strokes painted on a land: text, patches that meet, only touched ones computed, bodies.
+add_executable(land_strokes_test land_strokes_test.cpp)
+target_link_libraries(land_strokes_test PRIVATE poligon_engine poligon_build_options)
+add_test(NAME land_strokes_test COMMAND land_strokes_test ${CMAKE_BINARY_DIR}/test_output)
+
 # Pixel-level checks on both graphics backends, with the debug layer on.
 poligon_add_render_test(vegetation_render_test)
 poligon_add_render_test(terrain_render_test)

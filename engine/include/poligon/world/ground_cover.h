@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -95,6 +96,9 @@ public:
     // tried again on every Update); a patch the land source has let go is read again.
     // nullptr turns it off. The land source must outlive the ground cover.
     void SetLand(LandSource* land);
+    // The share of all layers' plants kept at a world place (x, z), on top of the layers' own rules: clearings.
+    // Cells are built again. nullptr: all.
+    void SetMask(std::function<float(const glm::dvec2& place)> mask);
     // Plants per square meter that `layer` grows at a world place on average: its density
     // where its clumps, slope, height and map conditions allow it, as placement decides,
     // without the density scale (so that what a game decides from it does not change with

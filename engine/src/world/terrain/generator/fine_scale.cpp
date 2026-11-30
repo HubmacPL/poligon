@@ -64,7 +64,7 @@ void ThermalErosion(const TerrainGeneratorSettings& s, int map_width, int iterat
     const int width = fine.width;
     const float limit = static_cast<float>(std::tan(s.talus_degrees * 3.14159265358979 / 180.0) * s.spacing);
     std::vector<float> change(fine.heights.size());
-    for (int iteration = 0; iteration < iterations; ++iteration) {
+    for (int iteration = 0; iteration < iterations && !IsStopped(); ++iteration) {
         std::fill(change.begin(), change.end(), 0.0f);
         for (int z = 0; z < width; ++z) {
             for (int x = 0; x < width; ++x) {
@@ -173,6 +173,9 @@ void DropletErosion(const TerrainGeneratorSettings& s, int map_width, FineState&
     Random random(s.seed * 0xD1B54A32D192ED03ull + 7u);
     const float edge = static_cast<float>(width - 1 - radius - 1);
     for (long long droplet = 0; droplet < droplet_count; ++droplet) {
+        if ((droplet & 0xFFFF) == 0 && IsStopped()) {
+            return;
+        }
         float px = static_cast<float>(radius + 1 + random.Uniform() * (edge - radius - 1));
         float pz = static_cast<float>(radius + 1 + random.Uniform() * (edge - radius - 1));
         float dir_x = 0.0f;

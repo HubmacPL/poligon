@@ -8,6 +8,20 @@ namespace poligon {
 
 namespace terrain_generator_internal {
 
+namespace {
+thread_local const std::atomic<bool>* t_stop = nullptr;
+} // namespace
+
+bool IsStopped() {
+    return t_stop != nullptr && t_stop->load();
+}
+
+// The flag of one GenerateTerrain.
+struct StopScope {
+    explicit StopScope(const std::atomic<bool>* stop) { t_stop = stop; }
+    ~StopScope() { t_stop = nullptr; }
+};
+
 void ValidateSettings(const TerrainGeneratorSettings& s) {
     const auto multiple = [&](float value) {
         const double ratio = value / s.spacing;
@@ -119,10 +133,14 @@ TerrainMaps CutTerrainMaps(const TerrainMaps& maps, glm::vec2 low, glm::vec2 hig
     return part;
 }
 
-void GenerateTerrain(const TerrainGeneratorSettings& settings, TerrainMaps& maps) {
+bool GenerateTerrain(const TerrainGeneratorSettings& settings, TerrainMaps& maps, const std::atomic<bool>* stop) {
     ValidateSettings(settings);
+    const StopScope scope(stop);
     CoarseResult coarse;
     SimulateLargeScale(settings, coarse);
+    if (IsStopped()) {
+        return false;
+    }
 
     maps = TerrainMaps{};
     maps.map_spacing = settings.map_spacing;
@@ -136,12 +154,16 @@ void GenerateTerrain(const TerrainGeneratorSettings& settings, TerrainMaps& maps
     DropletErosion(settings, maps.map_width, fine);
     // A few more slides settle the sharp edges raindrops leave.
     ThermalErosion(settings, maps.map_width, std::min(settings.thermal_iterations, 4), fine);
+    if (IsStopped()) {
+        return false;
+    }
     BuildMaps(settings, coarse, fine, maps);
 
     maps.height.width = fine.width;
     maps.height.depth = fine.width;
     maps.height.spacing = settings.spacing;
     maps.height.heights = std::move(fine.heights);
+    return true;
 }
 
 std::uint64_t HashTerrainMaps(const TerrainMaps& maps) {
@@ -504,18 +526,24 @@ bool LoadTerrainMaps(const char* path, TerrainMaps& maps, std::string& error) {
     return true;
 }
 
-bool LoadOrGenerateTerrain(const TerrainGeneratorSettings& settings, const char* cache_directory, TerrainMaps& maps,
-                           bool& generated, std::string& error) {
+std::string GetTerrainCacheFile(const TerrainGeneratorSettings& settings, const char* cache_directory) {
     char name[64];
-    std::snprintf(name, sizeof(name), "terrain_%016llx.bin",
-                  static_cast<unsigned long long>(HashTerrainGeneratorSettings(settings)));
-    const std::filesystem::path path = std::filesystem::path(cache_directory) / name;
+    std::snprintf(name, sizeof(name), "terrain_%016llx.bin", static_cast<unsigned long long>(HashTerrainGeneratorSettings(settings)));
+    return (std::filesystem::path(cache_directory) / name).string();
+}
+
+bool LoadOrGenerateTerrain(const TerrainGeneratorSettings& settings, const char* cache_directory, TerrainMaps& maps,
+                           bool& generated, std::string& error, const std::atomic<bool>* stop) {
+    const std::filesystem::path path = GetTerrainCacheFile(settings, cache_directory);
     std::string load_error;
     if (std::filesystem::exists(path) && LoadTerrainMaps(path.string().c_str(), maps, load_error)) {
         generated = false;
         return true;
     }
-    GenerateTerrain(settings, maps);
+    if (!GenerateTerrain(settings, maps, stop)) {
+        error = "stopped";
+        return false;
+    }
     generated = true;
     std::error_code ignored;
     std::filesystem::create_directories(cache_directory, ignored);

@@ -78,6 +78,11 @@ bool ParseLevel(const std::string& text, Level& level, std::string& error, const
                 return fail("\"world\" takes the name of a cooked world");
             }
             parsed.world = values[0];
+        } else if (key == "strokes") {
+            if (values.size() != 1) {
+                return fail("\"strokes\" takes one file name");
+            }
+            parsed.strokes = values[0];
         } else if (key == "world.patch_size" || key == "world.background_spacing") {
             double value = -1.0;
             if (values.size() != 1 || !ParseNumber(values[0], value) || !(value > 0.0)) {
@@ -159,6 +164,9 @@ std::string WriteLevel(const Level& level) {
         std::snprintf(text, sizeof(text), "world.patch_size %.17g\nworld.background_spacing %.9g\n", level.world_patch_size,
                       static_cast<double>(level.world_background_spacing));
         file << "\n# The streamed world\nworld " << level.world << '\n' << text;
+    }
+    if (!level.strokes.empty()) {
+        file << "strokes " << level.strokes << '\n';
     }
     const std::vector<std::pair<std::string, std::string>> plain = GetWaterMaterialSettings(WaterMaterial{});
     const std::vector<std::pair<std::string, std::string>> water = GetWaterMaterialSettings(level.water);

@@ -77,6 +77,7 @@ struct GroundCover::Impl {
     float density_scale = 1.0f;
     const TerrainMaps* maps = nullptr;
     LandSource* land = nullptr;
+    std::function<float(const glm::dvec2&)> mask;
     // Cells that could not be grown yet (their land was not held), tried again on Update.
     bool waiting = false;
 
@@ -176,6 +177,13 @@ struct GroundCover::Impl {
                 }
                 if (here != nullptr && map_roll >= layer.conditions.Weight(*here, glm::vec2(glm::dvec2(x, z) + world_to_map))) {
                     continue;
+                }
+                if (mask) {
+                    const float share = mask(glm::dvec2(x, z));
+                    const std::uint32_t roll = Hash(static_cast<std::int32_t>(std::floor(x * 1000.0)), static_cast<std::int32_t>(std::floor(z * 1000.0)), layer.seed + 104729);
+                    if (share < 1.0f && static_cast<float>(roll & 0xFFFFu) / 65536.0f >= share) {
+                        continue;
+                    }
                 }
                 const float height = static_cast<float>(terrain->GetHeight(x, z));
                 if (height < layer.min_height || height > layer.max_height) {
@@ -322,6 +330,12 @@ void GroundCover::SetDensityScale(float scale) {
     impl_->has_camera = false;  // the next Update builds every cell again
 }
 
+void GroundCover::SetMask(std::function<float(const glm::dvec2& place)> mask) {
+    impl_->mask = std::move(mask);
+    impl_->cells.clear();
+    impl_->has_camera = false;  // the next Update builds every cell again
+}
+
 void GroundCover::SetMaps(const TerrainMaps* maps, const glm::dvec2& world_to_map) {
     impl_->maps = maps;
     impl_->land = nullptr;
@@ -363,6 +377,9 @@ float GroundCover::GetDensity(int layer_index, double x, double z) const {
     }
     if (maps != nullptr) {
         share *= layer.conditions.Weight(*maps, glm::vec2(glm::dvec2(x, z) + impl_->world_to_map));
+    }
+    if (impl_->mask) {
+        share *= impl_->mask(glm::dvec2(x, z));
     }
     return layer.density * share;
 }

@@ -273,6 +273,11 @@ struct FineState {
     std::vector<float> eroded;
 };
 
+// --- Stopping early ---
+
+// Asked between the steps of the long loops, on the thread GenerateTerrain runs on.
+bool IsStopped();
+
 // --- The stages ---
 
 void SimulateLargeScale(const TerrainGeneratorSettings& s, CoarseResult& result);

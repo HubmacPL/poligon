@@ -6,6 +6,7 @@
 
 #include "poligon/render/renderer.h"
 #include "poligon/scene/application.h"
+#include "poligon/world/land_strokes.h"
 
 namespace poligon {
 
@@ -20,6 +21,9 @@ struct GameSessionSetup {
     std::string land_folder;
     std::string level_text;
     std::string level_path;  // the file it would be in, for what it names beside it
+    // The land's strokes, instead of those in the level's file.
+    bool strokes_given = false;
+    LandStrokes strokes;
     RenderSettings render_settings;
     bool headless = false;        // sound into memory, the land loaded at once
     std::int64_t first_tick = 0;  // of a game that goes on after its code was exchanged

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "poligon/scene/scene.h"
+#include "poligon/world/land_strokes.h"
 #include "poligon/world/level.h"
 #include "poligon/world/plant_rules.h"
 #include "poligon/world/terrain.h"
@@ -185,6 +186,12 @@ public:
     bool SetGroundLayers(const std::vector<GroundLayer>& layers, std::string& error);
     std::vector<PlantRule> GetPlantRules() const;
     bool SetPlantRules(const std::vector<PlantRule>& rules, std::string& error);
+    // Strokes painted on the land, in a file of their own beside the level (LEVEL.strokes), saved with it.
+    const LandStrokes& GetStrokes() const;
+    void AddStroke(const LandStroke& stroke);
+    bool RemoveStroke(int index);
+    void ClearStrokes();
+    bool SetStrokes(const std::string& text, std::string& error);
     // Changes that the editor's windows make while a slider or a handle is dragged: BeginChange
     // remembers the document once, the changes in between are made directly (SetTransform,
     // SetObject, SetMember), EndChange makes them one step to undo.
@@ -237,6 +244,8 @@ public:
     double FindSurface(const glm::dvec3& place, const std::vector<flecs::entity>& without) const;
 
 private:
+    void NameStrokes();
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

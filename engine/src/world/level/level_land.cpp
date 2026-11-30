@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <set>
 #include <map>
 #include <sstream>
 
@@ -84,6 +85,16 @@ struct PlantGroup {
     std::vector<const PlantKind*> kinds;
     std::vector<int> variant_counts;
 };
+
+// 0 to 1, of a place alone.
+float PlaceNumber(glm::vec2 place) {
+    std::uint32_t value = static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(place.x * 100.0f))) * 73856093u;
+    value ^= static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(place.y * 100.0f))) * 19349663u;
+    value ^= value >> 15;
+    value *= 2246822519u;
+    value ^= value >> 13;
+    return static_cast<float>(value & 0xFFFFFu) / 1048576.0f;
+}
 
 } // namespace
 
@@ -183,10 +194,38 @@ bool IsLevelLandCooked(const Level& level, const std::string& folder) {
     return !level.world.empty() && ReadLevelLand(level, layers, rules, error) && IsLevelWorldCooked(level, layers, folder.c_str());
 }
 
-bool GenerateLevelTerrain(const Level& level, const std::string& folder, std::string& error) {
+bool GenerateLevelTerrain(const Level& level, const std::string& folder, std::string& error, const std::atomic<bool>* stop) {
     TerrainMaps maps;
     bool generated = false;
-    return CheckLevelLand(level, error) && LoadOrGenerateTerrain(level.terrain, CacheFolder(folder).c_str(), maps, generated, error);
+    return CheckLevelLand(level, error) && LoadOrGenerateTerrain(level.terrain, CacheFolder(folder).c_str(), maps, generated, error, stop);
+}
+
+std::uint64_t GetLevelLandCacheSize(const std::string& folder) {
+    std::uint64_t bytes = 0;
+    std::error_code ec;
+    for (const auto& file : std::filesystem::directory_iterator(CacheFolder(folder), ec)) {
+        bytes += file.is_regular_file(ec) ? static_cast<std::uint64_t>(file.file_size(ec)) : 0;
+    }
+    return bytes;
+}
+
+std::uint64_t ClearLevelLandCache(const Level& level, const std::string& folder) {
+    std::uint64_t bytes = 0;
+    std::error_code ec;
+    const std::filesystem::path own = std::filesystem::path(GetTerrainCacheFile(level.terrain, CacheFolder(folder).c_str())).filename();
+    std::vector<std::filesystem::path> others;
+    for (const auto& file : std::filesystem::directory_iterator(CacheFolder(folder), ec)) {
+        if (file.is_regular_file(ec) && file.path().filename() != own && file.path().extension() == own.extension()) {
+            others.push_back(file.path());
+        }
+    }
+    for (const std::filesystem::path& file : others) {
+        const std::uintmax_t size = std::filesystem::file_size(file, ec);
+        if (std::filesystem::remove(file, ec)) {
+            bytes += static_cast<std::uint64_t>(size);
+        }
+    }
+    return bytes;
 }
 
 bool CookLevelLand(const Level& level, const std::string& folder, bool& cooked, std::string& error) {
@@ -207,7 +246,8 @@ struct LevelLand::Impl {
     LevelStart start;
 
     AssetLibrary land_files;  // of LevelLandSettings::folder
-    std::unique_ptr<LandFromFiles> land;
+    std::unique_ptr<LandFromFiles> cooked;
+    std::unique_ptr<LandWithStrokes> land;  // the cooked one with the strokes over it
     std::unique_ptr<StreamingGrid> grid;
     TextureHandle ground_colors;
     TextureHandle ground_normals;
@@ -239,6 +279,16 @@ struct LevelLand::Impl {
     glm::dvec3 camera{0.0};
     bool updated = false;
     std::vector<glm::dvec3> required;
+    int terrain_index = -1;
+    int water_index = -1;
+    int bodies_index = -1;
+    int plants_index = -1;
+    int sky_index = -1;
+    int plant_bodies_index = -1;
+    std::vector<PlantRule> made_rules;        // the plants were made with
+    std::set<std::string> added_kinds;        // of plant strokes, whose kinds are made
+    std::set<PatchCoord> waiting_for_plants;  // touched while a brush was drawn
+    int touched = 0;
 
     void Warn(const std::string& text) { warnings.push_back(text); }
 
@@ -367,6 +417,7 @@ struct LevelLand::Impl {
     }
 
     void MakePlants(const std::vector<PlantRule>& rules) {
+        made_rules = rules;
         RemovePlants();
         vegetation = std::make_unique<Vegetation>();
         vegetation->SetOcclusion(&occlusion);
@@ -380,6 +431,42 @@ struct LevelLand::Impl {
             }
             services.assets->RequestModels(names);
             services.assets->FinishLoading(*services.renderer);
+        }
+
+        // Kinds that strokes plant, beside the rules: one rule each, kept where the strokes say.
+        added_kinds.clear();
+        for (const std::shared_ptr<const LandStroke>& stroke : land->GetStrokes()) {
+            if (stroke->kind == LandStroke::Kind::Plant) {
+                added_kinds.insert(stroke->what);
+            }
+        }
+        auto added = std::make_shared<std::vector<PlantGroup>>();
+        for (const std::string& name : added_kinds) {
+            const PlantKind* kind = FindKind(name);
+            if (kind == nullptr || kind->variants.empty()) {
+                continue;
+            }
+            PlantRule rule;
+            rule.kind = name;
+            for (const PlantRule& own : rules) {
+                if (own.kind == name && !own.is_cover) {
+                    rule = own;
+                    break;
+                }
+            }
+            rule.conditions = MapConditions();
+            if (!rule.on_water) {
+                rule.conditions.water_depth = {0.0f, 0.0f, 0.01f};
+            }
+            rule.patch_size = 0.0f;
+            rule.area = 0.0f;
+            rule.group.clear();
+            rule.seed += 7001;
+            PlantGroup group;
+            group.rules.push_back(rule);
+            group.kinds.push_back(kind);
+            group.variant_counts.push_back(static_cast<int>(kind->variants.size()));
+            added->push_back(std::move(group));
         }
 
         auto made = std::make_shared<std::vector<PlantGroup>>();
@@ -405,14 +492,23 @@ struct LevelLand::Impl {
         const LandInfo& info = land->GetInfo();
         const float everywhere = info.size_x + info.size_z;
         const glm::vec2 center(static_cast<float>(start.position.x), static_cast<float>(start.position.z));
-        planter = [shared = groups, everywhere, center](const LandPatch& patch, glm::vec2 low, glm::vec2 high, std::vector<PlacedPlant>& out) {
-            for (const PlantGroup& group : *shared) {
+        planter = [shared = groups, added, everywhere, center, strokes = land.get()](const LandPatch& patch, glm::vec2 low, glm::vec2 high,
+                                                                                     std::vector<PlacedPlant>& out) {
+            const size_t own = shared->size();
+            for (size_t index = 0; index < own + added->size(); ++index) {
+                const PlantGroup& group = index < own ? (*shared)[index] : (*added)[index - own];
                 std::vector<const PlantRule*> group_rules;
                 for (const PlantRule& rule : group.rules) {
                     group_rules.push_back(&rule);
                 }
+                // A place's own number against the share the strokes leave or add there.
+                const auto keep = [&](int rule, glm::vec2 place) {
+                    const std::string& kind = group.rules[static_cast<size_t>(rule)].kind;
+                    const float share = index < own ? strokes->GetKeptShare(place, kind) : strokes->GetAddedShare(place, kind);
+                    return share >= 1.0f || (share > 0.0f && PlaceNumber(place) < share);
+                };
                 for (const auto& [rule, placement] :
-                     PlacePlantGroupInRectangle(patch.maps, group_rules, center, everywhere, low, high, group.variant_counts)) {
+                     PlacePlantGroupInRectangle(patch.maps, group_rules, center, everywhere, low, high, group.variant_counts, keep)) {
                     const PlantKind& kind = *group.kinds[static_cast<size_t>(rule)];
                     const PlantVariant& variant = kind.variants[static_cast<size_t>(placement.variant)];
                     const float sink = group.rules[static_cast<size_t>(rule)].sink;
@@ -432,18 +528,34 @@ struct LevelLand::Impl {
         plant_streamer = std::make_unique<WorldStreamer>(*grid);
         plant_streamer->SetSynchronous(settings.synchronous);
         plants = std::make_unique<PlantPatchSource>(*vegetation, *land, planter);
-        plant_streamer->AddSource(*plants, settings.plant_window, StreamingMode::Background);
+        plants_index = plant_streamer->AddSource(*plants, settings.plant_window, StreamingMode::Background);
         sky = std::make_unique<SkyOcclusionPatchSource>(*land, settings.sky_window, 4.0f,
                                                         static_cast<float>(std::min(160.0, info.grid.patch_size)));
         sky->SetCanopy(planter);
-        plant_streamer->AddSource(*sky, settings.sky_window, StreamingMode::Background);
+        sky_index = plant_streamer->AddSource(*sky, settings.sky_window, StreamingMode::Background);
         services.renderer->SetSkyOcclusion(sky.get());
         if (services.physics != nullptr) {
             plant_bodies = std::make_unique<PlantColliderSource>(*services.physics, *land, planter);
-            plant_streamer->AddSource(*plant_bodies, settings.collision_window, StreamingMode::Immediate);
+            plant_bodies_index = plant_streamer->AddSource(*plant_bodies, settings.collision_window, StreamingMode::Immediate);
         }
         MakeGroundCover(rules);
     }
+
+    // Clearings in the ground cover; without any the mask is left out.
+    void SetCoverMask() {
+        bool clears = false;
+        for (const std::shared_ptr<const LandStroke>& stroke : land->GetStrokes()) {
+            clears = clears || (stroke->kind == LandStroke::Kind::Clear && stroke->what.empty());
+        }
+        if (clears) {
+            ground_cover->SetMask([strokes = land.get()](const glm::dvec2& place) { return strokes->GetKeptShare(glm::vec2(place), std::string()); });
+            masked = true;
+        } else if (masked) {
+            ground_cover->SetMask(nullptr);
+            masked = false;
+        }
+    }
+    bool masked = false;
 
     // One layer per variant of a rule's kind, sharing the rule's density between them. A kind's
     // levels are cut at the radius, so that plants fade out before their cell goes. Dense cover
@@ -452,6 +564,7 @@ struct LevelLand::Impl {
         ground_cover = std::make_unique<GroundCover>(*terrain, settings.ground_cover_radius);
         ground_cover->GetVegetation().SetOcclusion(&occlusion);
         ground_cover->SetLand(land.get());
+        SetCoverMask();
         for (const PlantRule& rule : rules) {
             const PlantKind* kind = rule.is_cover ? FindKind(rule.kind) : nullptr;
             if (kind == nullptr) {
@@ -535,6 +648,7 @@ struct LevelLand::Impl {
         procedural.clear();
         grid.reset();
         land.reset();
+        cooked.reset();
         open = false;
     }
 };
@@ -580,12 +694,13 @@ bool LevelLand::Open(const LevelLandServices& services, const Level& level, cons
         error = "no folder and no assets to read the land \"" + level.world + "\" from";
         return false;
     }
-    impl.land = std::make_unique<LandFromFiles>(*files, level.world, glm::dvec3(0.0));
-    if (!impl.land->IsOpen()) {
-        error = impl.land->GetError();
-        impl.land.reset();
+    impl.cooked = std::make_unique<LandFromFiles>(*files, level.world, glm::dvec3(0.0));
+    if (!impl.cooked->IsOpen()) {
+        error = impl.cooked->GetError();
+        impl.cooked.reset();
         return false;
     }
+    impl.land = std::make_unique<LandWithStrokes>(*impl.cooked, impl.layers, settings.strokes);
     const LandInfo& info = impl.land->GetInfo();
     StreamingGridSettings grid = info.grid;
     grid.origin = glm::dvec2(0.0);
@@ -603,12 +718,12 @@ bool LevelLand::Open(const LevelLandServices& services, const Level& level, cons
         impl.terrain->SetOcclusion(&impl.occlusion);
         impl.terrain_source = std::make_unique<TerrainPatchSource>(*impl.terrain, *impl.land);
         impl.water = std::make_unique<WaterPatchSource>(*services.renderer, *impl.land);
-        impl.land_streamer->AddSource(*impl.terrain_source, settings.terrain_window, StreamingMode::Background);
-        impl.land_streamer->AddSource(*impl.water, settings.terrain_window, StreamingMode::Background);
+        impl.terrain_index = impl.land_streamer->AddSource(*impl.terrain_source, settings.terrain_window, StreamingMode::Background);
+        impl.water_index = impl.land_streamer->AddSource(*impl.water, settings.terrain_window, StreamingMode::Background);
     }
     if (services.physics != nullptr) {
         impl.terrain_bodies = std::make_unique<TerrainPhysicsSource>(*services.physics, *impl.land);
-        impl.land_streamer->AddSource(*impl.terrain_bodies, settings.collision_window, StreamingMode::Immediate);
+        impl.bodies_index = impl.land_streamer->AddSource(*impl.terrain_bodies, settings.collision_window, StreamingMode::Immediate);
     }
     if (services.renderer != nullptr) {
         impl.MakePlants(rules);
@@ -649,6 +764,53 @@ bool LevelLand::RebuildPlants(const Level& level, std::string& error) {
 
 void LevelLand::SetWater(const WaterMaterial& water) {
     impl_->level.water = water;
+}
+
+void LevelLand::SetStrokes(const LandStrokes& strokes, bool plants) {
+    Impl& impl = *impl_;
+    const std::set<PatchCoord> changed = impl.land->SetStrokes(strokes);
+    impl.touched = static_cast<int>(changed.size());
+    const std::vector<PatchCoord> patches(changed.begin(), changed.end());
+    if (impl.terrain_index >= 0) {
+        impl.land_streamer->Reload(impl.terrain_index, patches, true);
+        impl.land_streamer->Reload(impl.water_index, patches, false);
+    }
+    if (impl.bodies_index >= 0) {
+        impl.land_streamer->Reload(impl.bodies_index, patches, true);
+    }
+    impl.waiting_for_plants.insert(changed.begin(), changed.end());
+    if (!plants || !impl.plant_streamer || impl.waiting_for_plants.empty()) {
+        return;
+    }
+    std::set<std::string> added;
+    for (const std::shared_ptr<const LandStroke>& stroke : strokes) {
+        if (stroke->kind == LandStroke::Kind::Plant) {
+            added.insert(stroke->what);
+        }
+    }
+    const std::vector<PatchCoord> waiting(impl.waiting_for_plants.begin(), impl.waiting_for_plants.end());
+    impl.waiting_for_plants.clear();
+    if (added != impl.added_kinds) {
+        impl.MakePlants(std::vector<PlantRule>(impl.made_rules));  // a kind that was not there
+        if (impl.plant_bodies) {
+            impl.plant_streamer->RequirePatches(impl.required);
+        }
+        return;
+    }
+    impl.plant_streamer->Reload(impl.plants_index, waiting, false);
+    impl.plant_streamer->Reload(impl.sky_index, waiting, false);
+    if (impl.plant_bodies_index >= 0) {
+        impl.plant_streamer->Reload(impl.plant_bodies_index, waiting, true);
+    }
+    impl.SetCoverMask();
+    if (impl.ground_cover) {
+        impl.ground_cover->SetMaps(nullptr, glm::dvec2(0.0));  // every cell is grown again
+        impl.ground_cover->SetLand(impl.land.get());
+    }
+}
+
+int LevelLand::GetTouchedPatchCount() const {
+    return impl_->touched;
 }
 
 void LevelLand::RequirePatches(const std::vector<glm::dvec3>& positions) {

@@ -6,6 +6,7 @@
 
 #include "poligon/render/graphics_quality.h"
 #include "poligon/world/land.h"
+#include "poligon/world/land_strokes.h"
 #include "poligon/world/level.h"
 #include "poligon/world/plant_rules.h"
 #include "poligon/world/terrain.h"
@@ -60,7 +61,10 @@ bool CheckLevelLand(const Level& level, std::string& error);
 bool IsLevelLandCooked(const Level& level, const std::string& folder);
 // The slow part alone (minutes for 6 x 6 km): generates the land with the level's settings into
 // the cache beside `folder` (named FOLDER_cache) unless it is there. Safe on any thread.
-bool GenerateLevelTerrain(const Level& level, const std::string& folder, std::string& error);
+bool GenerateLevelTerrain(const Level& level, const std::string& folder, std::string& error, const std::atomic<bool>* stop = nullptr);
+// The generated lands kept beside `folder` and their bytes; and deleting them but for the level's own.
+std::uint64_t GetLevelLandCacheSize(const std::string& folder);
+std::uint64_t ClearLevelLandCache(const Level& level, const std::string& folder);
 // CookLevelWorld into `folder` with the level's ground layers. Safe on any thread, but no LevelLand
 // may have the folder's world open meanwhile.
 bool CookLevelLand(const Level& level, const std::string& folder, bool& cooked, std::string& error);
@@ -81,6 +85,8 @@ struct LevelLandSettings {
     // `cook` is false: then that is an error). Empty: the world is read from the assets as it is.
     std::string folder;
     bool cook = true;
+    // Painted over it (poligon/world/land_strokes.h: LoadLandStrokes of Level::strokes).
+    LandStrokes strokes;
     // Windows in patches around the camera (radius 4 = 9 x 9), and around each position of
     // RequirePatches for bodies.
     int terrain_window = 4;
@@ -117,6 +123,12 @@ public:
     // itself stays. Outside BeginFrame and EndFrame. False and unchanged when the rules do not read.
     bool RebuildPlants(const Level& level, std::string& error);
     void SetWater(const WaterMaterial& water);
+    // Takes other strokes: the patches they touch are computed again, the ground at once, what else is on it in
+    // the background; with `plants` false (while a brush is being drawn) the plants wait for the next call.
+    // Outside BeginFrame and EndFrame. The far background keeps the strokes it was opened with.
+    void SetStrokes(const LandStrokes& strokes, bool plants = true);
+    // What is in the patch under a place of the map; for tests: how many patches the last SetStrokes touched.
+    int GetTouchedPatchCount() const;
 
     // Before every tick: the bodies of the land and the plants around every position, loaded now if
     // missing and let go elsewhere. Depends on the positions only (determinism: docs/en/streaming.md).

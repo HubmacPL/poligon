@@ -59,6 +59,8 @@ void EditorApp::AddCommands() {
     AddSceneCommands();
     AddMaterialCommands();
     AddPlayCommands();
+    AddBrushCommands();
+    AddLookCommands();
 }
 
 void EditorApp::AddFileCommands() {
@@ -245,12 +247,23 @@ void EditorApp::AddFileCommands() {
                            FailWithFile(result, recovered_file_, error);
                            return;
                        }
+                       std::ifstream strokes(recovered_file_ + ".strokes", std::ios::binary);
+                       if (strokes) {
+                           std::ostringstream strokes_text;
+                           strokes_text << strokes.rdbuf();
+                           strokes.close();
+                           if (!document_.SetStrokes(strokes_text.str(), error)) {
+                               FailWithFile(result, recovered_file_ + ".strokes", error);
+                               return;
+                           }
+                       }
                        // Recorded as what it does: the copy will be gone.
                        call.name = "level.set_text";
                        call.arguments = {{"text", stream.str()}};
                        std::error_code ec;
                        fs::remove(recovered_file_, ec);
                        fs::remove(recovered_file_ + ".path", ec);
+                       fs::remove(recovered_file_ + ".strokes", ec);
                        recovered_file_.clear();
                        land_.LevelReloaded();
                        result.message = "the copy is taken (Ctrl+Z goes back to the file)";
@@ -263,6 +276,7 @@ void EditorApp::AddFileCommands() {
                        std::error_code ec;
                        fs::remove(recovered_file_, ec);
                        fs::remove(recovered_file_ + ".path", ec);
+                       fs::remove(recovered_file_ + ".strokes", ec);
                        recovered_file_.clear();
                    }});
     commands_.Add({"commands.run_script", "Run commands", "Runs the commands of a file until one fails.", CommandKind::File, {Argument("path", "path", "the script's file", true)}, "",
@@ -712,7 +726,7 @@ void EditorApp::AddSceneCommands() {
 
 void EditorApp::AddProgramCommands() {
     CommandParameter window = Argument("name", "text", "the window", true);
-    window.choices = {"Scene", "Level", "Inspector", "Material", "Game", "Land", "Files", "Console", "History", "Problems"};
+    window.choices = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Files", "Console", "History", "Problems"};
     commands_.Add({"window.show", "Show window", "Shows a window and puts it in front.", CommandKind::View, {window}, "", [this](CommandCall& call, R&) {
                        closed_windows_.erase(call.Get("name"));
                        focus_window_ = call.Get("name");

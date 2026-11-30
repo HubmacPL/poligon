@@ -36,6 +36,15 @@ if(TARGET editor)
            --data ${CMAKE_BINARY_DIR}/test_output/editor_data_added --commands ${CMAKE_CURRENT_SOURCE_DIR}/add_land.txt)
   set_tests_properties(editor_adds_land PROPERTIES PASS_REGULAR_EXPRESSION "0 errors.*1 step taken back")
 endif()
+# Strokes on a land and the look, by commands; saved beside the level and read back.
+if(TARGET editor)
+  add_test(NAME editor_paints_land COMMAND editor --headless --ticks 1 --level ${CMAKE_CURRENT_SOURCE_DIR}/test.level
+           --prefabs ${PROJECT_SOURCE_DIR}/examples/scene/scene/prefabs --land ${CMAKE_BINARY_DIR}/test_output/editor_added_land
+           --data ${CMAKE_BINARY_DIR}/test_output/editor_data_painted --commands ${CMAKE_CURRENT_SOURCE_DIR}/paint_land.txt
+           WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/test_output)
+  set_tests_properties(editor_paints_land PROPERTIES PASS_REGULAR_EXPRESSION "smooth at 520 480[ \r\n]*flatten at 500 520[ \r\n]*editor: land: shown" RESOURCE_LOCK editor_added_land)
+  set_tests_properties(editor_adds_land PROPERTIES RESOURCE_LOCK editor_added_land)
+endif()
 # What a build wrote, read as data.
 poligon_add_test(build_output_test)
 target_include_directories(build_output_test PRIVATE ${PROJECT_SOURCE_DIR}/engine/src/editor)

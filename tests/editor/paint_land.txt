@@ -1,0 +1,20 @@
+poligon-commands 1
+land.add
+land.stroke kind=raise points="512 480 530 480" radius=25 strength=8
+view.picture path=painted.png width=320 height=180 position="512 70 560" turn=0 tilt=-25
+land.stroke kind=smooth points="520 480" radius=40 strength=1
+land.stroke kind=flatten points="500 520" radius=15 strength=1
+land.stroke kind=clear points="512 512" radius=20
+land.strokes
+history.undo steps=1
+land.remove_stroke index=0
+look.set name=sky.time_of_day value=8
+look.set name=fog.density value=0.002
+look.undo
+look.list name=fog.density
+land.cache
+land.clear_cache
+view.picture path=cleared.png width=320 height=180
+level.save_as path=painted.level
+level.open path=painted.level
+land.strokes
