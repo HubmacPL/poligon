@@ -77,6 +77,18 @@ struct AssetRef {
     std::uint64_t id = 0;  // 0 = none
 };
 
+// Another entity, as a value in a component: the button that opens a door, the target of a turret. In the
+// editor an entity is dragged onto it; levels and prefabs write where it is, from the holder on ("./lid",
+// "../key") when both are under the same entity at the top, else from the top ("gate/button"). Renaming or
+// moving the entity breaks nothing. In a system:
+//     .each([](flecs::entity entity, Door& door) { const flecs::entity button = door.button.Get(entity.world()); if (button) ... })
+struct EntityRef {
+    std::uint64_t id = 0;  // the entity's; 0 = none
+
+    // The entity, or 0 when there is none (any more).
+    flecs::entity Get(const flecs::world& world) const;
+};
+
 // A cooked model drawn where the entity is: its meshes, posed by the entity's Animator if it
 // has one.
 struct ModelRenderer {
@@ -306,6 +318,20 @@ struct ParticleSource {
 // from the prefab, so of it only what is changed is saved.
 struct FromPrefab {};
 
+// An EntityRef that points at nothing though it should: the member ("Door.button") and what a level says of
+// it; "" when the entity was deleted since.
+struct LostEntityRef {
+    flecs::entity holder;
+    std::string member;
+    std::string text;
+};
+
+// A component an entity has without one it needs (Scene::RequireComponent).
+struct MissingComponent {
+    std::string component;
+    std::string needed;
+};
+
 // One thing that is changed of what a prefab made: of which entity, and how, as a level has it
 // ("Transform.position 0 1 0", "without_component X", "without_child key", "entity coins" for one added).
 struct PrefabChange {
@@ -370,7 +396,7 @@ public:
 
     // A game's own component, saved in levels and prefabs and shown in the editor like the
     // scene's own: its members must be registered (world.component<T>().member...), with
-    // numbers, bools, enums, glm vectors, Color, AssetRef or structs of these.
+    // numbers, bools, enums, glm vectors, Color, AssetRef, EntityRef or structs of these.
     //     scene.RegisterComponent<Deer>();
     template <typename T>
     void RegisterComponent() {
@@ -383,6 +409,15 @@ public:
     // agent is told by its "describe". The editor refuses numbers out of the range; levels do not.
     void Describe(const std::string& path, const std::string& text, double minimum = 0.0, double maximum = 0.0);
     const MemberDescription* FindDescription(const std::string& path) const;  // nullptr: none
+    // Says that a component does nothing without another on the same entity ("Player", "CharacterController").
+    // The editor adds what is needed with it, does not take it away before, and the level check names what
+    // is missing. Code that adds components itself adds both.
+    void RequireComponent(const std::string& component, const std::string& required);
+    std::vector<std::string> GetRequiredComponents(const std::string& component) const;
+    std::vector<MissingComponent> FindMissingComponents(flecs::entity entity) const;
+    // Which of an entity's components need this one.
+    std::vector<std::string> FindComponentsNeeding(flecs::entity entity, const std::string& component) const;
+    flecs::entity_t FindComponentByName(const std::string& name) const;  // of GetComponents; 0: none
 
     // --- Entities ---
 
@@ -429,6 +464,19 @@ public:
     // voice) from its components, at the next tick: after a tool changed its Transform, Collider or
     // model by hand.
     void Refresh(flecs::entity entity);
+
+    // --- References to entities ---
+
+    // An EntityRef of `holder` as levels have it ("-" for none), what such a text (or a path from the top)
+    // means there, and the same as a value.
+    std::string GetEntityRefText(flecs::entity holder, EntityRef ref) const;
+    flecs::entity FindEntityByRefText(flecs::entity holder, const std::string& text) const;
+    bool ReadEntityRef(flecs::entity holder, const std::string& text, EntityRef& ref, std::string& error);
+    // A level may name an entity that is not there: the text is kept, and looked up again here.
+    std::vector<LostEntityRef> FindLostEntityRefs() const;
+    void ResolveEntityRefs();
+    // Says on the error stream what of this and of RequireComponent is wrong; LoadSceneLevel does.
+    void PrintProblems() const;
 
     // --- Assets ---
 

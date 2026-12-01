@@ -34,6 +34,7 @@ bool LoadSceneLevel(const char* path, Scene& scene, Level& level, std::string& e
         error = std::string(path) + ": " + error;
         return false;
     }
+    scene.PrintProblems();
     return true;
 }
 

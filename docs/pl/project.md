@@ -34,7 +34,7 @@ hunt/
 
 ## Skrypty
 
-Skrypt to komponent (zwykłe wartości, zapisywane w poziomach, widoczne w edytorze) i system, który w każdym ticku działa na każdej encji z tym komponentem, w `src/scripts/NAZWA.h` i `.cpp`. `script.new name=BlackBear` (Build, New script; albo „a new script...” na liście komponentów w inspektorze, co od razu daje go encji) robi skrypt z komponentem o jednej składowej i systemem, który przesuwa encję, i dopisuje jego wiersze do `src/scripts.cpp`, który woła wszystkie skrypty w tej kolejności. Kod skryptu zrobionego w oknie od razu otwiera się w edytorze tekstu; później przez „open the code” w inspektorze (`script.open`) albo podwójnym kliknięciem pliku w Files, Project. Tylko C++ (decyzja 1 planu); zasady systemów są w [ecs.md](ecs.md).
+Skrypt to komponent (zwykłe wartości, zapisywane w poziomach, widoczne w edytorze) i system, który w każdym ticku działa na każdej encji z tym komponentem, w `src/scripts/NAZWA.h` i `.cpp`. `script.new name=BlackBear` (Build, New script; albo „a new script...” na liście komponentów w inspektorze, co od razu daje go encji) robi skrypt z komponentem o jednej składowej i systemem, który przesuwa encję, i dopisuje jego wiersze do `src/scripts.cpp`, który woła wszystkie skrypty w tej kolejności. Kod skryptu zrobionego w oknie od razu otwiera się w edytorze tekstu; później przez „open the code” w inspektorze (`script.open`) albo podwójnym kliknięciem pliku w Files, Project. Skrypt, który wymaga innych komponentów, mówi o tym (`scene.RequireComponent`), a na inne encje wskazuje składowymi `poligon::EntityRef` ([scene.md](scene.md)). Tylko C++ (decyzja 1 planu); zasady systemów są w [ecs.md](ecs.md).
 
 ## Kod gry jako moduł
 

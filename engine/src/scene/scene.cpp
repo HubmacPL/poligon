@@ -16,15 +16,6 @@ namespace poligon {
 
 namespace {
 
-std::uint64_t HashName(const std::string& name) {
-    std::uint64_t hash = 14695981039346656037ull;  // FNV-1a
-    for (const char c : name) {
-        hash ^= static_cast<unsigned char>(c);
-        hash *= 1099511628211ull;
-    }
-    return hash == 0 ? 1 : hash;
-}
-
 WorldTransform Compose(const WorldTransform& parent, const glm::dvec3& position, const glm::quat& rotation, const glm::vec3& scale) {
     WorldTransform out;
     out.position = parent.position + glm::dvec3(parent.rotation * (parent.scale * glm::vec3(position)));
@@ -72,6 +63,7 @@ Scene::Scene(flecs::world& world, const SceneServices& services) : world_(world)
     }
 
     world.component<AssetRef>("AssetRef").member<std::uint64_t>("id");
+    world.component<EntityRef>("EntityRef").member<std::uint64_t>("id");
     world.component<WorldTransform>("WorldTransform")
         .member<glm::dvec3>("position")
         .member<glm::quat>("rotation")

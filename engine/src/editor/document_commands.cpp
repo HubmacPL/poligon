@@ -227,6 +227,14 @@ bool SetMember(EditorDocument& document, flecs::entity entity, const std::string
     std::string error;
     if (!document.SetMember(entity, path, value, error)) {
         std::vector<std::string> allowed = EnumValues(document, member->type);
+        if (member->type == document.GetWorld().component<EntityRef>().id()) {
+            allowed.push_back("-");
+            for (const flecs::entity one : document.GetScene().ListEntities(true)) {
+                if (allowed.size() < 40) {
+                    allowed.push_back(document.GetEntityPath(one));
+                }
+            }
+        }
         if (allowed.empty()) {
             for (const std::string& line : document.GetScene().GetDefaultLines(component)) {
                 if (line.rfind(path + " ", 0) == 0) {
@@ -262,6 +270,10 @@ void WriteComponent(JsonWriter& json, EditorDocument& document, flecs::entity_t 
     json.BeginObject().Key("name").Text(name);
     if (const MemberDescription* description = document.GetScene().FindDescription(name)) {
         json.Key("description").Text(description->text);
+    }
+    const std::vector<std::string> needed = document.GetScene().GetRequiredComponents(name);
+    if (!needed.empty()) {
+        json.Key("requires").Texts(needed);
     }
     json.Key("members").BeginArray();
     const std::vector<std::string> defaults = document.GetScene().GetDefaultLines(component);
@@ -898,7 +910,7 @@ void AddEntityCommands(EditorCommands& commands) {
                   }});
 
     const CommandParameter component = Argument("component", "component", "the component's name", true);
-    commands.Add({"component.add", "Add component", "Gives entities a component with its default values; those that have it keep theirs.", CommandKind::Change, {kEntities, component}, "",
+    commands.Add({"component.add", "Add component", "Gives entities a component with its default values, and the components it needs; those that have it keep theirs.", CommandKind::Change, {kEntities, component}, "",
                   [&document](CommandCall& call, R& result) {
                       std::vector<flecs::entity> entities;
                       if (!GetEntities(document, call, result, entities)) {
@@ -918,7 +930,7 @@ void AddEntityCommands(EditorCommands& commands) {
                           }
                       }
                   }});
-    commands.Add({"component.remove", "Remove component", "Takes a component from entities (not the Transform).", CommandKind::Change, {kEntities, component}, "",
+    commands.Add({"component.remove", "Remove component", "Takes a component from entities (not the Transform, nor one another component of the entity needs).", CommandKind::Change, {kEntities, component}, "",
                   [&document](CommandCall& call, R& result) {
                       std::vector<flecs::entity> entities;
                       if (!GetEntities(document, call, result, entities)) {
@@ -937,6 +949,14 @@ void AddEntityCommands(EditorCommands& commands) {
                           result.Fail(call.Get("component") == "Transform" ? "every entity has a Transform" : call.Get("entity") + " has no " + call.Get("component"), has);
                           result.error.argument = "component";
                       } else {
+                          for (const flecs::entity one : entities) {
+                              const std::vector<std::string> needing = document.GetScene().FindComponentsNeeding(one, call.Get("component"));
+                              if (one.has(id) && !needing.empty()) {
+                                  result.Fail(needing[0] + " of " + document.GetEntityPath(one) + " needs it: remove that first");
+                                  result.error.argument = "component";
+                                  return;
+                              }
+                          }
                           for (const flecs::entity one : entities) {
                               if (one.has(id)) {
                                   document.RemoveComponent(one, id);

@@ -195,6 +195,7 @@ bool LoadLevelText(Application::Context& context, const std::string& text, const
         error = path + ": " + error;
         return false;
     }
+    context.scene->PrintProblems();
     context.level_path = path;
     if (!context.level.render_settings.empty()) {
         const std::string settings_path =

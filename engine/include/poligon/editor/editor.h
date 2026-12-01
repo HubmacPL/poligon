@@ -144,6 +144,7 @@ public:
     std::string CopyText(const std::vector<flecs::entity>& entities) const;
     std::vector<flecs::entity> Paste(const std::string& text, std::string& error);
     bool SetMember(flecs::entity entity, const std::string& member_path, const std::string& value, std::string& error);
+    // With the components it needs (Scene::RequireComponent).
     void AddComponent(flecs::entity entity, flecs::entity_t component);
     void RemoveComponent(flecs::entity entity, flecs::entity_t component);
     bool Rename(flecs::entity entity, const std::string& name);

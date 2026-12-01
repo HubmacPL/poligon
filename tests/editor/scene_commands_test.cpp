@@ -279,9 +279,66 @@ void TestCheck() {
     }
 }
 
+struct Switch {
+    poligon::EntityRef lamp;
+};
+
+void TestRefs() {
+    poligon::EditorDocument document(poligon::SceneServices{}, kPrefabs, [](poligon::Scene& scene) {
+        scene.GetWorld().component<Switch>("Switch").member<poligon::EntityRef>("lamp");
+        scene.RegisterComponent<Switch>();
+        scene.RequireComponent("Switch", "Collider");
+        scene.RequireComponent("Collider", "RigidBody");
+    });
+    poligon::EditorCommands commands(document);
+    std::string error;
+    Expect(document.OpenText("poligon-level 1\nentity a\nend\nentity b\nend\nentity room\n    entity lamp\n    end\n    entity wall\n        Switch.lamp ../lamp\n    end\nend\n", error), "a level opens");
+    poligon::CommandResult last;
+    const auto run = [&](const std::string& line) {
+        last = commands.Run(line, "ai");
+        return last.ok;
+    };
+    const auto lamp = [&](const char* path) {
+        const flecs::entity target = document.FindEntity(path).get<Switch>().lamp.Get(document.GetWorld());
+        return target ? document.GetEntityPath(target) : std::string("none");
+    };
+    const auto problem = [&](const char* kind, const char* where) {
+        for (const poligon::LevelProblem& one : poligon::CheckLevel(document, poligon::LevelCheckContext{})) {
+            if (one.kind == std::string(kind) && one.where == where) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // What is needed comes along, as one step, and is not taken away before.
+    Expect(problem("setup", "room/wall"), "what is missing is found");
+    Expect(run("component.add entity=a component=Switch") && document.FindEntity("a").has<poligon::Collider>() && document.FindEntity("a").has<poligon::RigidBody>(), "needed ones are added");
+    Expect(document.GetHistory().size() == 1, "in one step");
+    Expect(!run("component.remove entity=a component=RigidBody") && last.error.reason.find("Collider") != std::string::npos, "one that is needed stays");
+    Expect(!run("component.remove entity=a component=Collider") && last.error.reason.find("Switch") != std::string::npos && !problem("setup", "a"), "and says by what");
+    Expect(run("component.add entity=room/wall component=Collider") && document.GetScene().FindMissingComponents(document.FindEntity("room/wall")).empty(), "added by itself");
+    Expect(run("component.remove entity=room/wall component=Switch") && run("component.remove entity=room/wall component=Collider") && run("history.undo steps=2"), "in the right order it goes");
+    Expect(run("describe name=Switch") && last.data.find("\"requires\":[\"Collider\"]") != std::string::npos && last.data.find("EntityRef") != std::string::npos, "described");
+
+    // References.
+    Expect(run("entity.set entity=a member=Switch.lamp value=room/lamp") && lamp("a") == "room/lamp", "set");
+    Expect(!run("entity.set entity=a member=Switch.lamp value=room/nothing") && last.error.allowed.size() > 4 && lamp("a") == "room/lamp", "not to nothing; what there is is said");
+    Expect(run("entity.rename entity=room name=hall") && lamp("a") == "hall/lamp" && document.GetText().find("Switch.lamp hall/lamp") != std::string::npos, "a new name is followed");
+    Expect(run("entity.reparent entity=hall/lamp parent=b") && lamp("a") == "b/lamp" && lamp("hall/wall") == "b/lamp", "and a new parent");
+    Expect(run("history.undo steps=1") && lamp("a") == "hall/lamp", "undone");
+    Expect(run("entity.duplicate entity=hall") && lamp("hall_2/wall") == "hall_2/lamp" && lamp("hall/wall") == "hall/lamp", "a copy points at its own");
+    Expect(run("entity.duplicate entity=hall/wall") && lamp("hall/wall_2") == "hall/lamp", "one copied beside points at the same");
+    Expect(run("entity.delete entity=hall/lamp") && lamp("a") == "none" && problem("missing_entity", "a") && problem("missing_entity", "hall/wall"), "deleted: the check says so");
+    Expect(run("history.undo steps=1") && lamp("a") == "hall/lamp" && !problem("missing_entity", "a"), "and it is back");
+    Expect(document.OpenText("poligon-level 1\nentity a\n    Switch.lamp gone\n    Collider\n    RigidBody\nend\n", error) && problem("missing_entity", "a") &&
+               document.GetText().find("Switch.lamp gone") != std::string::npos,
+           "one a level names wrongly is kept and found");
+}
+
 } // namespace
 
 int main() {
+    TestRefs();
     TestMany();
     TestPlaces();
     TestMarks();

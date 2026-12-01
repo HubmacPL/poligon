@@ -34,7 +34,7 @@ hunt/
 
 ## Scripts
 
-A script is a component (plain values, saved in levels, shown in the editor) and the system that runs each tick on every entity that has it, in `src/scripts/NAME.h` and `.cpp`. `script.new name=BlackBear` (Build, New script; or "a new script..." in the inspector's list of components, which also gives it to the entity) makes one with a component of one member and a system that moves the entity, and adds its lines to `src/scripts.cpp`, which calls all scripts in that order. Made in the window, its code opens in the text editor at once; later by "open the code" in the inspector (`script.open`) or a double click on the file in Files, Project. C++ only (decision 1 of the roadmap); the rules of systems are in [ecs.md](ecs.md).
+A script is a component (plain values, saved in levels, shown in the editor) and the system that runs each tick on every entity that has it, in `src/scripts/NAME.h` and `.cpp`. `script.new name=BlackBear` (Build, New script; or "a new script..." in the inspector's list of components, which also gives it to the entity) makes one with a component of one member and a system that moves the entity, and adds its lines to `src/scripts.cpp`, which calls all scripts in that order. Made in the window, its code opens in the text editor at once; later by "open the code" in the inspector (`script.open`) or a double click on the file in Files, Project. A script that needs other components says so (`scene.RequireComponent`), and points at other entities by `poligon::EntityRef` members ([scene.md](scene.md)). C++ only (decision 1 of the roadmap); the rules of systems are in [ecs.md](ecs.md).
 
 ## The game's code as a module
 

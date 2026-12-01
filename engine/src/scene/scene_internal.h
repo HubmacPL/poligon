@@ -3,6 +3,7 @@
 // The Scene's state beside the flecs world (scene.cpp: systems; scene_text.cpp: levels and prefabs).
 
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -18,6 +19,15 @@
 #include "poligon/world/particles.h"
 
 namespace poligon {
+
+inline std::uint64_t HashName(const std::string& name) {
+    std::uint64_t hash = 14695981039346656037ull;  // FNV-1a
+    for (const char c : name) {
+        hash ^= static_cast<unsigned char>(c);
+        hash *= 1099511628211ull;
+    }
+    return hash == 0 ? 1 : hash;
+}
 
 // One "entity ... end" block of a level or a prefab, read but not made yet.
 struct EntityBlock {
@@ -54,6 +64,16 @@ struct Scene::Impl {
     std::vector<flecs::entity_t> components;
     std::map<std::string, MemberDescription> descriptions;
     std::map<std::uint64_t, std::string> asset_names;
+    // scene_refs.cpp
+    std::map<std::uint64_t, std::string> lost_refs;  // EntityRefs whose entity is not there, as text
+    bool keeps_lost_refs = false;                    // while a level or a prefab is read: they are no errors
+    flecs::entity refs_within;                       // while a prefab is written: others are none
+    std::map<std::string, std::vector<std::string>> required;  // component: those it needs
+    EntityRef MakeLostRef(const std::string& text);
+    bool HoldsRefs(flecs::entity_t type) const;
+    void ForEachRef(const std::function<void(flecs::entity, const std::string&, EntityRef&)>& visit) const;
+    // What points at something under `top`, which is about to be made anew, is kept as text (ResolveEntityRefs).
+    void LoseRefsInto(const Scene& scene, flecs::entity top);
     std::map<std::uint64_t, const LoadedModel*> models;
     std::map<std::uint64_t, SoundHandle> sounds;
     std::map<flecs::entity_t, std::unique_ptr<AnimationPlayer>> players;

@@ -121,6 +121,11 @@ std::vector<LevelProblem> CheckLevel(EditorDocument& document, const LevelCheckC
     const Level& level = document.GetLevel();
     const auto missing = [](const std::set<std::string>* names, const std::string& name) { return names != nullptr && names->count(name) == 0; };
 
+    for (const LostEntityRef& lost : scene.FindLostEntityRefs()) {
+        add(true, "missing_entity", document.GetEntityPath(lost.holder),
+            lost.member + (lost.text.empty() ? " points at an entity that was deleted" : " points at " + lost.text + ", which is not there"));
+    }
+
     int cameras = 0;
     int active_cameras = 0;
     std::vector<Body> bodies;
@@ -131,6 +136,10 @@ std::vector<LevelProblem> CheckLevel(EditorDocument& document, const LevelCheckC
         const WorldTransform place = document.GetWorldTransform(entity);
         const flecs::entity parent = entity.parent();
         const bool is_child = parent && parent.has<SceneEntity>();
+
+        for (const MissingComponent& missing_one : scene.FindMissingComponents(entity)) {
+            add(true, "setup", path, missing_one.component + " needs a " + missing_one.needed + " on the same entity: it does nothing without");
+        }
 
         // Assets.
         if (const ModelRenderer* model = entity.try_get<ModelRenderer>()) {

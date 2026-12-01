@@ -238,6 +238,7 @@ private:
     void Handles(const Camera& camera, const ImVec2& corner, const ImVec2& size);
     void LevelWindow();
     void EntityNode(flecs::entity entity);
+    void EntityRefWidget(flecs::entity holder, std::map<std::string, std::string> arguments, const std::string& label, EntityRef value);
     void InspectorWindow();
     void EntityInspector(flecs::entity entity);
     void MemberWidget(flecs::entity entity, const std::string& entity_path, flecs::entity_t component, const ecs_member_t& member);
@@ -406,6 +407,8 @@ private:
     // A command that waits for an answer: about unsaved changes, or for its arguments in the list.
     bool ask_unsaved_ = false;
     CommandCall asked_;
+    char entity_filter_[128] = {};         // of the list of entities of a reference
+    flecs::entity_t pressed_entity_ = 0;  // in the level's tree, until the button goes up
     bool command_list_ = false;
     bool command_list_open_ = false;  // its popup was open in the last frame
     char command_filter_[128] = {};

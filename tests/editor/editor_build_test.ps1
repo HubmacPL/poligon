@@ -72,6 +72,18 @@ try {
     Expect ($built.ok -and $bear.speed -eq '2.5' -and $bear.hungry -eq '1') 'a member added: the old value stays, the new one has its default'
     Expect ((Send 'entity.get', 'entity=sign').data.components.Spinner.degrees_per_second -eq '33.25') 'and so does every other component'
 
+    # It points at another entity and needs a component beside it.
+    Edit-File 'scripts\black_bear.h' 'bool hungry = true;' "poligon::EntityRef home;`n    bool hungry = true;"
+    Edit-File 'scripts\black_bear.cpp' '.member<bool>("hungry")' '.member<poligon::EntityRef>("home").member<bool>("hungry")'
+    Edit-File 'scripts\black_bear.cpp' 'scene.RegisterComponent<BlackBear>();' "scene.RegisterComponent<BlackBear>();`n    scene.RequireComponent(`"BlackBear`", `"Light`");"
+    Edit-File 'scripts\black_bear.cpp' 'const glm::vec3 forward' "(void)script.home.Get(it.world());`n            const glm::vec3 forward"
+    Expect ((Send 'build.run').ok -and (Send 'entity.set', 'entity=crate_1', 'member=BlackBear.home', 'value=sign').ok) 'a member that points at an entity'
+    $null = Send 'selection.set', 'entity=crate_1'
+    Start-Sleep -Milliseconds 300
+    Expect ((Send 'entity.get', 'entity=crate_1').data.components.BlackBear.home -eq 'sign') 'it does'
+    Expect (@((Send 'level.check').data | Where-Object { $_.text -match 'needs a Light' }).Count -eq 1 -or (Send 'level.check').message -match 'needs a Light') 'the check says what it needs'
+    Expect ((Send 'component.add', 'entity=crate_1', 'component=Light').ok -and -not (Send 'component.remove', 'entity=crate_1', 'component=Light').ok) 'which is not taken away once it is there'
+
     # Code that does not compile, and does not link: errors as data, nothing changes.
     $before = (Send 'level.text').data
     Edit-File 'scripts\black_bear.cpp' 'const glm::vec3 forward' 'const glm::vec3 forward = not_there; const glm::vec3 unused'

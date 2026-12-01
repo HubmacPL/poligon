@@ -4,6 +4,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <set>
 #include <sstream>
 
 #include "poligon/assets/assets.h"
@@ -835,6 +836,7 @@ void EditorDocument::DuplicateSelection() {
             if (copy && std::find(roots_before.begin(), roots_before.end(), copy) == roots_before.end()) {
                 if (parent && parent.has<SceneEntity>()) {
                     impl.MoveUnder(copy, parent);  // the same place under the same parent as the original
+                    impl.scene->ResolveEntityRefs();
                 }
                 copies.push_back(copy);
             }
@@ -877,6 +879,7 @@ std::vector<flecs::entity> EditorDocument::Paste(const std::string& text, std::s
                 impl.MoveUnder(root, top);
             }
         }
+        impl.scene->ResolveEntityRefs();
         SelectEntities(made);
     } else {
         impl.Restore(before);
@@ -897,6 +900,20 @@ void EditorDocument::AddComponent(flecs::entity entity, flecs::entity_t componen
     Impl& impl = *impl_;
     impl.Remember();
     entity.add(component);
+    std::set<std::string> needed_by_new;
+    // And what it needs, and what that needs.
+    for (bool added = true; added;) {
+        added = false;
+        for (const MissingComponent& missing : impl.scene->FindMissingComponents(entity)) {
+            const flecs::entity_t needed = impl.scene->FindComponentByName(missing.needed);
+            const bool is_new = missing.component == ecs_get_name(impl.world->c_ptr(), component) || needed_by_new.count(missing.component) != 0;
+            if (needed != 0 && is_new && !entity.has(needed)) {
+                entity.add(needed);
+                needed_by_new.insert(missing.needed);
+                added = true;
+            }
+        }
+    }
     impl.ForgetIfSame();
 }
 

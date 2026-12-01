@@ -114,6 +114,10 @@ bool FormatValue(const ValueContext& context, ecs_entity_t type, const void* poi
         words.push_back(name.empty() ? (ReadAs<AssetRef>(pointer).id == 0 ? "-" : std::to_string(ReadAs<AssetRef>(pointer).id)) : name);
         return true;
     }
+    if (type == world.component<EntityRef>().id()) {
+        words.push_back(context.scene->GetEntityRefText(context.entity, ReadAs<EntityRef>(pointer)));
+        return true;
+    }
     if (const EcsPrimitive* primitive = ecs_get(c_world, type, EcsPrimitive)) {
         switch (primitive->kind) {
         case EcsBool:
@@ -220,6 +224,15 @@ bool ParseValue(const ValueContext& context, ecs_entity_t type, void* pointer, c
     const std::string& word = words[index];
     if (type == world.component<AssetRef>().id()) {
         WriteAs(pointer, word == "-" ? AssetRef{} : context.scene->GetAssetRef(word));
+        ++index;
+        return true;
+    }
+    if (type == world.component<EntityRef>().id()) {
+        EntityRef ref;
+        if (!context.scene->ReadEntityRef(context.entity, word, ref, error)) {
+            return false;
+        }
+        WriteAs(pointer, ref);
         ++index;
         return true;
     }
@@ -521,7 +534,8 @@ std::vector<std::pair<int, std::string>> NumberLines(const std::string& text) {
     return lines;
 }
 
-// Lines whose value needs the entity's models (clips, joints); applied after the models load.
+// Lines whose value needs the entity's models (clips, joints), or all entities (references); applied after
+// the models load.
 struct DeferredLine {
     flecs::entity entity;
     int line = 0;
@@ -1002,6 +1016,8 @@ struct BlockMaker {
     std::string error;
     std::vector<std::string>* left_out = nullptr;
     int in_prefab = 0;  // how deep in prefabs what is being made is
+    bool ref_components_known = false;
+    std::map<std::string, flecs::entity_t> ref_components{};
 
     // A line that cannot be read: an error, or left out and named.
     bool LeaveOut(flecs::entity entity, const std::string& line, const std::string& where) {
@@ -1052,9 +1068,38 @@ struct BlockMaker {
         return &(impl.prefabs[name] = std::move(blocks[0]));
     }
 
+    // "Component.member VALUE" of a member that holds an EntityRef.
+    bool IsRef(const std::string& line, flecs::entity_t& component) {
+        if (!ref_components_known) {
+            ref_components_known = true;
+            for (const flecs::entity_t one : scene.GetComponents()) {
+                if (impl.HoldsRefs(one)) {
+                    ref_components[ComponentName(scene.GetWorld(), one)] = one;
+                }
+            }
+        }
+        const std::string key = line.substr(0, line.find_first_of(" \t"));
+        const size_t dot = key.find('.');
+        const auto found = dot == std::string::npos ? ref_components.end() : ref_components.find(key.substr(0, dot));
+        if (found == ref_components.end()) {
+            return false;
+        }
+        component = found->second;
+        size_t offset = 0;
+        ecs_entity_t type = 0;
+        std::string top;
+        return FindMember(scene.GetWorld().c_ptr(), component, key.substr(dot + 1), offset, type, top) && impl.HoldsRefs(type);
+    }
+
     bool ApplyLines(flecs::entity entity, const EntityBlock& block, const std::string& where) {
         for (const auto& [number, line] : block.lines) {
+            flecs::entity_t component = 0;
             if (NeedsModels(line)) {
+                deferred.push_back({entity, number, line, in_prefab > 0});
+                continue;
+            }
+            if (IsRef(line, component)) {
+                entity.add(component);
                 deferred.push_back({entity, number, line, in_prefab > 0});
                 continue;
             }
@@ -1256,7 +1301,10 @@ struct BlockMaker {
             std::fprintf(stderr, "scene: %s\n", load_error.c_str());
         }
         for (const DeferredLine& line : deferred) {
-            if (!ApplyLine(scene, line.entity, line.line, line.text, error) && !LeaveOut(line.entity, line.text, "")) {
+            impl.keeps_lost_refs = true;
+            const bool applied = ApplyLine(scene, line.entity, line.line, line.text, error);
+            impl.keeps_lost_refs = false;
+            if (!applied && !LeaveOut(line.entity, line.text, "")) {
                 return false;
             }
             const auto base = impl.bases.find(line.entity.id());
@@ -1455,6 +1503,7 @@ bool GetChanges(const Scene& scene, const Scene::Impl& impl, flecs::entity entit
 // Makes everything of an entity anew from a block; its name, its parent and its place among its siblings
 // stay.
 bool Remake(Scene& scene, Scene::Impl& impl, flecs::entity entity, const EntityBlock& block, std::string& error) {
+    impl.LoseRefsInto(scene, entity);
     for (const flecs::entity child : scene.GetChildren(entity, true)) {
         child.destruct();
     }
@@ -1470,7 +1519,33 @@ bool Remake(Scene& scene, Scene::Impl& impl, flecs::entity entity, const EntityB
         error = maker.error;
         return false;
     }
+    scene.ResolveEntityRefs();
     return true;
+}
+
+// What of an entity and those under it points outside it: which prefabs cannot hold. Where the holder is
+// from the entity on, and the line of it, from the top.
+struct OutsideRef {
+    std::string holder;
+    std::string member;
+    std::string target;
+};
+
+std::vector<OutsideRef> FindOutsideRefs(const Scene& scene, const Scene::Impl& impl, flecs::entity entity) {
+    std::vector<OutsideRef> outside;
+    const std::string top = scene.GetEntityPath(entity);
+    impl.ForEachRef([&](flecs::entity holder, const std::string& member, EntityRef& ref) {
+        const std::string path = scene.GetEntityPath(holder);
+        const flecs::entity target = ref.Get(scene.GetWorld());
+        if ((path != top && path.rfind(top + "/", 0) != 0) || !target) {
+            return;
+        }
+        const std::string target_path = scene.GetEntityPath(target);
+        if (target_path != top && target_path.rfind(top + "/", 0) != 0) {
+            outside.push_back({path.substr(top.size()), member, target_path});
+        }
+    });
+    return outside;
 }
 
 } // namespace
@@ -1489,8 +1564,10 @@ std::string Scene::MakePrefabText(flecs::entity entity, const std::string& name,
         return std::string();
     }
     plain.bases.swap(impl_->bases);
+    impl_->refs_within = entity;
     std::string inside;
     AppendInside(*this, &impl_->bases, entity, 0, inside);
+    impl_->refs_within = flecs::entity();
     plain.bases.swap(impl_->bases);
     std::string text = "poligon-prefab 1\nentity" + (name.empty() ? name : " " + name) + "\n" + (base.empty() ? base : "    prefab " + base + "\n");
     int depth = 0;
@@ -1511,8 +1588,17 @@ bool Scene::TurnIntoPrefab(flecs::entity entity, const std::string& prefab, std:
     const Transform place = entity.get<Transform>();
     EntityBlock block;
     block.prefab = prefab;
+    const std::vector<OutsideRef> outside = FindOutsideRefs(*this, *impl_, entity);
     if (!Remake(*this, *impl_, entity, block, error)) {
         return false;
+    }
+    // The prefab has them not: they stay this one's own.
+    for (const OutsideRef& ref : outside) {
+        const flecs::entity holder = FindEntityByPath(GetEntityPath(entity) + ref.holder);
+        std::string passed_over;
+        if (holder) {
+            SetMemberFromText(holder, ref.member, ref.target, passed_over);
+        }
     }
     Transform now = entity.get<Transform>();
     now.position = place.position;
@@ -1561,6 +1647,11 @@ std::string Scene::MakeAppliedPrefab(flecs::entity entity, const std::string& ch
     std::string text;
     error.clear();
     if (Remake(*this, *impl_, root, part, error)) {
+        for (const OutsideRef& ref : FindOutsideRefs(*this, *impl_, root)) {
+            error = ref.member + " points at " + ref.target + ", which is not of the prefab";
+        }
+    }
+    if (error.empty()) {
         text = MakePrefabText(root, file.name, file.prefab, error);
         // The prefab's own place, if it has one, is not the level's.
         for (const auto& [number, line] : file.lines) {

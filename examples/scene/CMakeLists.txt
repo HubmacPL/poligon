@@ -10,6 +10,8 @@ poligon_add_example(materials ${CMAKE_BINARY_DIR}/test_output/example_materials.
 poligon_add_example(game_session ${CMAKE_BINARY_DIR}/test_output/example_game_session.png)
 # A trigger, a path, an agent on a navigation mesh, particles.
 poligon_add_example(parts)
+# A component that points at another entity, and one that needs another.
+poligon_add_example(references)
 # A level with land: cooked on the first run, with water, plants made by the engine and bodies on it.
 poligon_add_example(scene_land --headless --ticks 150 --resolution 640x360 --land ${CMAKE_BINARY_DIR}/test_output/example_scene_land
                     --dump-frame ${CMAKE_BINARY_DIR}/test_output/example_scene_land.png)

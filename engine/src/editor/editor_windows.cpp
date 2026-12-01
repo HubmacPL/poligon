@@ -633,8 +633,16 @@ void EditorApp::EntityNode(flecs::entity entity) {
         }
         return;
     }
+    // Selected when the button goes up, or dragging an entity would put it into the inspector in place of
+    // the one it is dragged onto.
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
-        ui_.Run(ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift ? "selection.toggle" : "selection.set", {{"entity", path}});
+        pressed_entity_ = entity.id();
+    }
+    if (pressed_entity_ == entity.id() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        pressed_entity_ = 0;
+        if (ImGui::IsItemHovered() && ImGui::GetDragDropPayload() == nullptr) {
+            ui_.Run(ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyShift ? "selection.toggle" : "selection.set", {{"entity", path}});
+        }
     }
     if (ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload("poligon_entity", path.data(), path.size());
@@ -825,6 +833,10 @@ void EditorApp::MemberWidget(flecs::entity entity, const std::string& entity_pat
             }
             ImGui::EndCombo();
         }
+    } else if (type == world.component<EntityRef>().id()) {
+        EntityRef value;
+        std::memcpy(&value, data, sizeof(value));
+        EntityRefWidget(entity, call("").arguments, label, value);
     } else {
         std::string now;
         for (const std::string& line : document_.GetScene().GetComponentLines(entity, component, false)) {
@@ -851,6 +863,46 @@ void EditorApp::MemberWidget(flecs::entity entity, const std::string& entity_pat
         }
     }
     tooltip();
+}
+
+// Another entity: dragged here from the Level window, or chosen from the list.
+void EditorApp::EntityRefWidget(flecs::entity holder, std::map<std::string, std::string> arguments, const std::string& label, EntityRef value) {
+    const flecs::entity target = value.Get(document_.GetWorld());
+    const std::string path = target ? document_.GetEntityPath(target) : std::string();
+    const std::string text = target ? path : document_.GetScene().GetEntityRefText(holder, value);
+    const bool lost = !target && value.id != 0;
+    const auto give = [&arguments](const std::string& to) {
+        arguments["value"] = to;
+        return arguments;
+    };
+    if (lost) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.35f, 0.3f, 1.0f));
+    }
+    const bool open = ImGui::BeginCombo(label.c_str(), lost ? (text == "-" ? "(deleted)" : (text + " (not there)").c_str()) : path.empty() ? "- (drag an entity here)" : path.c_str());
+    if (lost) {
+        ImGui::PopStyleColor();
+    }
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("poligon_entity")) {
+            ui_.Run("entity.set", give(std::string(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize))));
+        }
+        ImGui::EndDragDropTarget();
+    }
+    if (open) {
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint("##find", "find", entity_filter_, sizeof(entity_filter_));
+        ui_.Selectable("entity.set", give("-"), "-", value.id == 0);
+        if (target) {
+            ui_.Selectable("selection.set", {{"entity", path}}, "(select it)", false);
+        }
+        for (const flecs::entity one : entity_filter_[0] != '\0' ? FindEntities(document_, entity_filter_) : document_.GetScene().ListEntities(true)) {
+            const std::string one_path = document_.GetEntityPath(one);
+            ui_.Selectable("entity.set", give(one_path), one_path.c_str(), one == target);
+        }
+        ImGui::EndCombo();
+    } else if (ImGui::IsItemDeactivated()) {
+        entity_filter_[0] = '\0';
+    }
 }
 
 void EditorApp::InspectorWindow() {
@@ -919,6 +971,11 @@ void EditorApp::EntityInspector(flecs::entity entity) {
     if (selected.size() > 1) {
         ImGui::TextDisabled("and %d more: a change goes to all that have the component", static_cast<int>(selected.size()) - 1);
     }
+    for (const MissingComponent& missing : document_.GetScene().FindMissingComponents(entity)) {
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s does nothing without a %s", missing.component.c_str(), missing.needed.c_str());
+        ImGui::SameLine();
+        ui_.SmallButton("component.add", {{"entity", entity_path}, {"component", missing.needed}}, ("add it##" + missing.component + missing.needed).c_str());
+    }
     for (const flecs::entity_t component : document_.GetScene().GetComponents()) {
         if (!entity.is_alive() || !entity.has(component)) {
             continue;
@@ -932,10 +989,11 @@ void EditorApp::EntityInspector(flecs::entity entity) {
             }
         }
         bool keep = true;
-        const bool can_remove = component != world.component<Transform>().id();
+        const std::vector<std::string> needing = document_.GetScene().FindComponentsNeeding(entity, component_name);
+        const bool can_remove = component != world.component<Transform>().id() && needing.empty();
         const bool open = ImGui::CollapsingHeader(component_name.c_str(), can_remove ? &keep : nullptr, ImGuiTreeNodeFlags_DefaultOpen);
         if (const MemberDescription* description = document_.GetScene().FindDescription(component_name)) {
-            ShowTooltip(description->text);
+            ShowTooltip(needing.empty() ? description->text : description->text + "\nneeded by " + needing[0]);
         }
         if (open && !FindScript(component_name).empty()) {
             ImGui::PushID(component_name.c_str());
