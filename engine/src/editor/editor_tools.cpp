@@ -144,11 +144,20 @@ void EditorApp::ItemTile(const Item& item, float size) {
     }
     const std::string file = item.kind == ItemKind::Prefab ? (fs::path(config_.prefab_folder) / (item.name + ".prefab")).string()
                              : item.kind == ItemKind::Material ? MaterialPath(item.name) : item.kind == ItemKind::Folder ? std::string() : item.path;
+    if (item.kind == ItemKind::Sound && ImGui::BeginPopupContextItem("tile_menu")) {
+        ui_.MenuItem("sound.play", {{"sound", item.name}});
+        ui_.MenuItem("sound.stop");
+        ImGui::EndPopup();
+    }
     if (!file.empty() && ImGui::BeginPopupContextItem("tile_menu")) {
         if (item.kind == ItemKind::Prefab) {
             ui_.MenuItem("prefab.open", {{"prefab", item.name}});
         } else if (item.kind == ItemKind::Level) {
             ui_.MenuItem("level.open", {{"path", item.name}});
+            if (!project_.folder.empty()) {
+                const std::string inside = fs::path(file).lexically_relative(fs::path(project_.folder)).generic_string();
+                ui_.MenuItem("project.set", {{"setting", "start_level"}, {"value", inside}}, "The game starts with it", project_.start_level == inside);
+            }
         } else if (item.kind == ItemKind::Material) {
             ui_.MenuItem("material.show", {{"name", item.name}}, "Edit");
         }
@@ -181,7 +190,7 @@ void EditorApp::DropItem(const Item& item, const glm::dvec3& place) {
     } else if (item.kind == ItemKind::Material) {
         ui_.Run("material.show", {{"name", item.name}});
     } else if (item.kind == ItemKind::Prefab) {
-        ui_.Run("entity.add_prefab", {{"prefab", item.name}, {"position", position}});
+        ui_.Run("entity.add_prefab", {{"prefab", item.name}, {"position", position}, {"stand", "1"}});
     } else if (item.kind == ItemKind::Model && ImGui::GetIO().KeyShift) {
         char x[40];
         char z[40];
@@ -191,7 +200,7 @@ void EditorApp::DropItem(const Item& item, const glm::dvec3& place) {
     } else if (item.kind == ItemKind::Model) {
         std::string name = LastPart(item.name);
         std::replace(name.begin(), name.end(), '.', '_');
-        ui_.Run("entity.add", {{"name", name}, {"model", item.name}, {"position", position}});
+        ui_.Run("entity.add", {{"name", name}, {"model", item.name}, {"position", position}, {"stand", "1"}});
     } else if (item.kind == ItemKind::Sound) {
         std::string name = LastPart(item.name);
         std::replace(name.begin(), name.end(), '.', '_');
@@ -496,6 +505,24 @@ void EditorApp::CommandList() {
 // --- Questions ---
 
 void EditorApp::Dialogs() {
+    if (!replace_asked_.name.empty()) {
+        ImGui::OpenPopup("Replace");
+        if (ImGui::BeginPopupModal("Replace", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            ImGui::TextUnformatted(replace_reason_.c_str());
+            std::map<std::string, std::string> arguments = replace_asked_.arguments;
+            arguments["overwrite"] = "1";
+            bool close = ui_.Button(replace_asked_.name, arguments, "Replace it");
+            ImGui::SameLine();
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {  // view: nothing is done
+                close = true;
+            }
+            if (close) {
+                replace_asked_ = CommandCall();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+    }
     if (!delete_asked_.empty()) {
         ImGui::OpenPopup("Delete");
         if (ImGui::BeginPopupModal("Delete", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {

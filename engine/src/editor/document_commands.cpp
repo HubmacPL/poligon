@@ -195,6 +195,18 @@ std::vector<std::string> MemberNames(EditorDocument& document, flecs::entity_t c
     return names;
 }
 
+// What is dropped on the ground stands on it, though its own place may be in its middle.
+void StandOnItsPlace(EditorDocument& document, flecs::entity entity) {
+    glm::dvec3 low;
+    glm::dvec3 high;
+    if (entity.has<CharacterController>() || !document.GetWorldBounds(entity, low, high)) {
+        return;
+    }
+    Transform transform = entity.get<Transform>();
+    transform.position.y += transform.position.y - low.y;
+    document.SetTransform(entity, transform);
+}
+
 // Sets one member, with what would have been right when it does not.
 bool SetMember(EditorDocument& document, flecs::entity entity, const std::string& path, const std::string& value, CommandResult& result) {
     const size_t dot = path.find('.');
@@ -579,12 +591,13 @@ void AddEntityCommands(EditorCommands& commands) {
     EditorDocument& document = commands.GetDocument();
     using R = CommandResult;
 
+    const CommandParameter kStand = Argument("stand", "bool", "1: its lowest point comes to the position, not its middle", false, "0");
     commands.Add({"entity.add", "Add entity", "Adds an empty entity, or one with a model, and selects it.", CommandKind::Change,
                   {Argument("name", "text", "its name; a taken one gets _2, _3", false, "entity"),
                    Argument("parent", "entity", "the entity it is put under", false, "none"),
                    Argument("position", "position", "where, in meters (relative to the parent)", false, "0 0 0"),
                    Argument("model", "text", "a model of the asset list it draws", false, "none"),
-                   Argument("sound", "text", "a sound of the asset list it plays", false, "none")},
+                   Argument("sound", "text", "a sound of the asset list it plays", false, "none"), kStand},
                   "", [&document](CommandCall& call, R& result) {
                       flecs::entity parent;
                       if (call.Has("parent") && !call.Get("parent").empty()) {
@@ -614,11 +627,14 @@ void AddEntityCommands(EditorCommands& commands) {
                           result.error.argument = "sound";
                           return;
                       }
+                      if (call.GetBool("stand", false)) {
+                          StandOnItsPlace(document, entity);
+                      }
                       result.message = "added " + document.GetEntityPath(entity);
                       result.data = JsonWriter().BeginObject().Key("path").Text(document.GetEntityPath(entity)).EndObject().GetText();
                   }});
     commands.Add({"entity.add_prefab", "Add prefab", "Adds an entity made from a prefab and selects it.", CommandKind::Change,
-                  {Argument("prefab", "text", "the prefab's name", true), Argument("position", "position", "where, in meters", false, "0 0 0")}, "",
+                  {Argument("prefab", "text", "the prefab's name", true), Argument("position", "position", "where, in meters", false, "0 0 0"), kStand}, "",
                   [&document](CommandCall& call, R& result) {
                       Transform place;
                       if (call.Has("position")) {
@@ -631,6 +647,9 @@ void AddEntityCommands(EditorCommands& commands) {
                           result.Fail(error);
                           result.error.argument = "prefab";
                           return;
+                      }
+                      if (call.GetBool("stand", false)) {
+                          StandOnItsPlace(document, entity);
                       }
                       result.message = "added " + document.GetEntityPath(entity);
                       result.data = JsonWriter().BeginObject().Key("path").Text(document.GetEntityPath(entity)).EndObject().GetText();

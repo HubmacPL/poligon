@@ -32,7 +32,7 @@ const char* const kSource = R"(#include "scripts/@FILE@.h"
 
 void Register@NAME@(poligon::Scene& scene) {
     // Every member, or levels and the state dump do not have it.
-    scene.GetWorld().component<@NAME@>("@NAME@").member<float>("speed");
+    scene.GetWorld().component<@NAME@>("@NAME@").member("speed", &@NAME@::speed);
     scene.RegisterComponent<@NAME@>();
     // What else the entity must have, if it does: scene.RequireComponent("@NAME@", "CharacterController");
     scene.Describe("@NAME@", "What @NAME@ is for.");

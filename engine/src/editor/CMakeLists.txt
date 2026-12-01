@@ -20,6 +20,7 @@ add_library(poligon_editor STATIC
   editor_look.cpp
   editor_assets.cpp
   editor_files.cpp
+  editor_input.cpp
   editor_game_tools.cpp
   shader_builder.cpp
   run_program.cpp

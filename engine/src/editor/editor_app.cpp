@@ -166,6 +166,7 @@ EditorApp::EditorApp(const EditorConfig& config, Project& project, const std::st
         renderer.SetMainRenderTarget(scene_target_);
         ImGuiIO& io = ImGui::GetIO();
         io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+        ImGui::GetStyle().Colors[ImGuiCol_PopupBg].w = 1.0f;
         io.ConfigWindowsMoveFromTitleBarOnly = true;  // a drag in the scene is the handle's, not the window's
         std::error_code ec;
         fs::create_directories(data_folder_, ec);
@@ -250,6 +251,7 @@ void EditorApp::LevelChanged() {
     LoadLookOfLevel();
     land_.LevelChanged();
     LoadNavMeshOfLevel();
+    camera_.SetFromCamera(Camera{});  // not where another level had it, perhaps far from everything
     GoToStart();
     FindRecovered();
 }
@@ -797,7 +799,11 @@ void EditorApp::RunPerson(const CommandCall& call) {
     if (commands_.IsLive()) {
         commands_.EndLive();  // a button pressed while a field still has its value
     }
-    commands_.Run(call);
+    const CommandResult result = commands_.Run(call);
+    if (!result.ok && std::find(result.error.allowed.begin(), result.error.allowed.end(), "overwrite=1") != result.error.allowed.end() && !headless_) {
+        replace_asked_ = call;
+        replace_reason_ = result.error.reason;
+    }
 }
 
 // --- The system's file dialogs ---

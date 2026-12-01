@@ -14,7 +14,7 @@ struct Spinner {
 };
 
 void RegisterComponents(poligon::Scene& scene) {
-    scene.GetWorld().component<Spinner>("Spinner").member<float>("degrees_per_second");
+    scene.GetWorld().component<Spinner>("Spinner").member("degrees_per_second", &Spinner::degrees_per_second);
     scene.RegisterComponent<Spinner>();
     scene.Describe("Spinner.degrees_per_second", "How fast it turns about the vertical.", -3600.0, 3600.0);
 }

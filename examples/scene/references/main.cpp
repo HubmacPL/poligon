@@ -18,8 +18,8 @@ int main() {
     flecs::world world;
     poligon::RegisterEngineTypes(world);
     poligon::Scene scene(world, poligon::SceneServices{});
-    world.component<Button>("Button").member<poligon::EntityRef>("door").member<bool>("pressed");
-    world.component<Door>("Door").member<float>("open");
+    world.component<Button>("Button").member("door", &Button::door).member("pressed", &Button::pressed);
+    world.component<Door>("Door").member("open", &Door::open);
     scene.RegisterComponent<Button>();
     scene.RegisterComponent<Door>();
     scene.RequireComponent("Door", "Collider");  // the editor adds it with a Door

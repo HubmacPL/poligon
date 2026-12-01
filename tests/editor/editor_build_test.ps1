@@ -66,7 +66,7 @@ try {
 
     # A member added: the others keep their values.
     Edit-File 'scripts\black_bear.h' 'float speed = 1.0f;' "bool hungry = true;`n    float speed = 1.0f;"
-    Edit-File 'scripts\black_bear.cpp' '.member<float>("speed")' '.member<bool>("hungry").member<float>("speed")'
+    Edit-File 'scripts\black_bear.cpp' '.member("speed", &BlackBear::speed)' '.member("hungry", &BlackBear::hungry).member("speed", &BlackBear::speed)'
     $built = Send 'build.run'
     $bear = (Send 'entity.get', 'entity=crate_1').data.components.BlackBear
     Expect ($built.ok -and $bear.speed -eq '2.5' -and $bear.hungry -eq '1') 'a member added: the old value stays, the new one has its default'
@@ -74,7 +74,7 @@ try {
 
     # It points at another entity and needs a component beside it.
     Edit-File 'scripts\black_bear.h' 'bool hungry = true;' "poligon::EntityRef home;`n    bool hungry = true;"
-    Edit-File 'scripts\black_bear.cpp' '.member<bool>("hungry")' '.member<poligon::EntityRef>("home").member<bool>("hungry")'
+    Edit-File 'scripts\black_bear.cpp' '.member("hungry", &BlackBear::hungry)' '.member("home", &BlackBear::home).member("hungry", &BlackBear::hungry)'
     Edit-File 'scripts\black_bear.cpp' 'scene.RegisterComponent<BlackBear>();' "scene.RegisterComponent<BlackBear>();`n    scene.RequireComponent(`"BlackBear`", `"Light`");"
     Edit-File 'scripts\black_bear.cpp' 'const glm::vec3 forward' "(void)script.home.Get(it.world());`n            const glm::vec3 forward"
     Expect ((Send 'build.run').ok -and (Send 'entity.set', 'entity=crate_1', 'member=BlackBear.home', 'value=sign').ok) 'a member that points at an entity'
@@ -108,7 +108,7 @@ try {
 
     # A member retyped and one removed: what still reads stays, the rest is named and left out.
     Edit-File 'scripts\black_bear.h' "bool hungry = true;`n    float speed = 1.0f;" 'glm::vec3 speed{0.0f, 0.0f, 7.0f};'
-    Edit-File 'scripts\black_bear.cpp' '.member<bool>("hungry").member<float>("speed")' '.member<glm::vec3>("speed")'
+    Edit-File 'scripts\black_bear.cpp' '.member("hungry", &BlackBear::hungry).member("speed", &BlackBear::speed)' '.member("speed", &BlackBear::speed)'
     Edit-File 'scripts\black_bear.cpp' 'script.speed * it' 'script.speed.z * it'
     $built = Send 'build.run'
     Expect ($built.ok -and $built.data.left_out.Count -eq 1 -and $built.data.left_out[0] -match '^BlackBear\.speed 2\.5') 'a value of another type is left out and named'
@@ -207,8 +207,21 @@ try {
     $null = Send 'play.stop'
     Expect ((Send 'keys.reset').ok -and -not (Test-Path "$Folder\bindings.txt")) 'the game''s own again'
 
+    # A sound, played twice and stopped.
+    $wave = New-Object IO.MemoryStream
+    $writer = New-Object IO.BinaryWriter $wave
+    $writer.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $writer.Write([int](36 + 4410)); $writer.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $writer.Write([int]16); $writer.Write([int16]1); $writer.Write([int16]1)
+    $writer.Write([int]22050); $writer.Write([int]44100); $writer.Write([int16]2); $writer.Write([int16]16); $writer.Write([Text.Encoding]::ASCII.GetBytes('data')); $writer.Write([int]4410); $writer.Write((New-Object byte[] 4410))
+    [IO.File]::WriteAllBytes("$Folder\silence.wav", $wave.ToArray())
+    Expect ((Send 'asset.import', "path=$Folder\silence.wav").ok -and (Send 'sound.stop').ok -and (Send 'sound.play', 'sound=silence').ok -and (Send 'sound.play', 'sound=silence').ok -and (Send 'sound.stop').ok) 'a sound is imported, played and stopped'
+    $null = Send 'asset.remove', 'name=silence'
+
     # Buttons: commands in the middle of a frame, where no texture may be destroyed.
     if ($Window) {
+        # A mouse and keys given: the command list opens by its shortcut, and Escape closes it.
+        Expect (-not (Send 'window.input', 'steps=fly away').ok -and (Send 'window.input', 'steps=key Ctrl+P; wait 10; key Escape; wait 2; move 5 5; click 5 5; text x; real').ok) 'a mouse and keys are given'
+        for ($i = 0; $i -lt 100 -and (Send 'window.input').data.left -gt 0; $i++) { Start-Sleep -Milliseconds 50 }
+        Expect ((Send 'window.input').data.left -eq 0 -and -not $process.HasExited) 'and done'
         function Press([string]$command, [string]$until = '') {
             $escaped = $command.Replace('"', '\"')
             Expect ((Send 'window.press', "command=$escaped").ok) "pressed: $command"

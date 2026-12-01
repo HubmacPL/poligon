@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
     };
     poligon::EditorDocument document(poligon::SceneServices{}, poligon::MakePrefabFolderSource(POLIGON_EXAMPLE_FOLDER "/prefabs"),
                                      [](poligon::Scene& scene) {
-                                         scene.GetWorld().component<Spinner>("Spinner").member<float>("degrees_per_second");
+                                         scene.GetWorld().component<Spinner>("Spinner").member("degrees_per_second", &Spinner::degrees_per_second);
                                          scene.RegisterComponent<Spinner>();
                                      });
     std::string error;

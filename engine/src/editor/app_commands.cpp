@@ -57,6 +57,7 @@ void EditorApp::AddCommands() {
     AddProgramCommands();
     AddBuildCommands();
     AddReleaseCommands();
+    AddInputCommands();
     AddSceneCommands();
     AddMaterialCommands();
     AddPlayCommands();

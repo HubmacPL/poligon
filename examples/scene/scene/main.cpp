@@ -17,7 +17,7 @@ class SceneExample : public poligon::Application {
 public:
     void OnCreateWorld() override {
         flecs::world& world = GetWorld();
-        world.component<Spinner>("Spinner").member<float>("degrees_per_second");
+        world.component<Spinner>("Spinner").member("degrees_per_second", &Spinner::degrees_per_second);
         GetScene().RegisterComponent<Spinner>();
         // A game's systems run in the game's phases; the scene's run before (PreUpdate) and after
         // (PostUpdate) them.

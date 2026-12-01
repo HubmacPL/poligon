@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -118,6 +119,12 @@ private:
     bool in_windows_ = false;
     std::vector<std::function<void()>> pressed_;
     std::vector<CommandCall> to_press_;  // window.press
+    // A mouse and keys given by window.input, a step each frame (editor_input.cpp).
+    void AddInputCommands();
+    void GiveInput();
+    std::deque<std::vector<std::string>> given_input_;
+    bool has_given_mouse_ = false;
+    glm::vec2 given_mouse_{0.0f};
     void AskForFile(const CommandCall& call, const std::string& argument);
     void TakeFileDialogs();
     EditorRay GetRay(const Camera& camera, float x, float y, float aspect) const;
@@ -151,6 +158,8 @@ private:
     bool CanDelete(const std::string& path, std::string& error) const;
     std::vector<std::string> FindUsers(const std::string& path);
     static bool MoveToRecycleBin(const std::string& path);
+    CommandCall replace_asked_;  // what would write over something
+    std::string replace_reason_;
     std::string delete_asked_;                // the file asked about
     std::vector<std::string> delete_users_;  // and what uses it
     bool OpenFile(const std::string& file, int line_number, std::string& error) const;
@@ -418,6 +427,9 @@ private:
     bool ask_unsaved_ = false;
     CommandCall asked_;
     bool land_selected_ = false;
+    bool has_brush_place_ = false;  // where the brush was in the last frame, and the mouse
+    glm::dvec3 brush_place_{0.0};
+    glm::vec2 brush_mouse_{0.0f};
     glm::dvec3 land_drag_{0.0};  // how far the handle has taken it; moved when it is let go
     void LandHandle(const Camera& camera, const ImVec2& corner, const ImVec2& size);
     char entity_filter_[128] = {};         // of the list of entities of a reference

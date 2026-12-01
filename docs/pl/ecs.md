@@ -13,7 +13,7 @@ Silnik nie opakowuje flecs: gra używa `flecs::world`, `flecs::entity` i system�
 ## Reguły projektu
 
 1. Tylko typowane API C++. Żadnych zapytań w napisach ani skryptów flecs.
-2. Każdy komponent rejestruje swoje pola: `world.component<T>().member<float>("x")...`. Bez tego jego wartości nie trafią do zrzutu stanu.
+2. Każdy komponent rejestruje swoje pola: `world.component<T>().member("x", &T::x)...` (albo `.member<float>("x")` dokładnie w kolejności pól struktury: flecs liczy położenie pola z poprzednich, więc pole nie po kolei czyta i pisze cudzą pamięć, a nic o tym nie mówi). Bez tego jego wartości nie trafią do zrzutu stanu.
 3. Wszystkie systemy tworzymy na starcie, zanim jakikolwiek obiekt zostanie usunięty, każdy z jawną fazą `.kind(...)`.
 4. Jeden wątek: nie wywoływać `world.set_threads`.
 5. Czas tylko z kroku: `world.progress(delta)` zawsze z podanym krokiem, w systemach `it.delta_time()`.

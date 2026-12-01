@@ -83,7 +83,7 @@ const char* const kSpinner = R"(#include "scripts/spinner.h"
 
 void RegisterSpinner(poligon::Scene& scene) {
     // Every member, or levels and the state dump do not have it.
-    scene.GetWorld().component<Spinner>("Spinner").member<float>("degrees_per_second");
+    scene.GetWorld().component<Spinner>("Spinner").member("degrees_per_second", &Spinner::degrees_per_second);
     scene.RegisterComponent<Spinner>();
     scene.Describe("Spinner", "Turns the entity about the vertical.");
     scene.Describe("Spinner.degrees_per_second", "How fast; negative the other way.", -3600.0, 3600.0);
@@ -186,7 +186,7 @@ const char* const kAgentNotes = R"(# @NAME@
 
 A game on the Poligon engine. C++20, MSVC x64, CMake. The engine's documentation is in `docs/en` of its repository (start with `scene.md`, `project.md`, `editor.md`); its headers are the reference: `poligon/scene/scene.h`, `poligon/scene/application.h`.
 
-- `src/scripts/NAME.h/.cpp`: one script each, a component (plain values, every member registered; another entity is a member `poligon::EntityRef`, `ref.Get(world)`; what else the entity must have is `scene.RequireComponent("Mine", "CharacterController")`) and the systems that use it. `src/scripts.cpp` calls them, in that order. `src/game.cpp`: the game's class (keys, what happens every tick).
+- `src/scripts/NAME.h/.cpp`: one script each, a component (plain values, every member registered by its pointer, `.member("speed", &Mine::speed)`: by type alone, `.member<float>("speed")`, members out of the struct's order take each other's memory; another entity is a member `poligon::EntityRef`, `ref.Get(world)`; what else the entity must have is `scene.RequireComponent("Mine", "CharacterController")`) and the systems that use it. `src/scripts.cpp` calls them, in that order. `src/game.cpp`: the game's class (keys, what happens every tick).
 - `levels/*.level`, `prefabs/*.prefab`: text. `assets/assets.txt`: the asset list. `@NAME@.poligon`: where everything is.
 - Rules of systems (`docs/en/ecs.md`): created once at the start, each with a phase (`flecs::OnUpdate`); time only from `it.delta_time()`; state only in components; random numbers from a generator kept in a component; no static state (a reload of the code loses it).
 

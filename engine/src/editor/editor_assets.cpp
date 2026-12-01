@@ -484,6 +484,18 @@ void EditorApp::AddAssetCommands() {
                        result.message = "imported " + asset + " (" + std::to_string(copies.size()) + (copies.size() == 1 ? " file)" : " files)");
                        result.data = JsonWriter().BeginObject().Key("name").Text(asset).Key("files").Integer(static_cast<long long>(copies.size())).EndObject().GetText();
                        CookNow(result);
+                       // Files in centimeters come in a hundred times too large.
+                       std::string load_error;
+                       const LoadedModel* model = result.ok && assets_ != nullptr && std::find(models_.begin(), models_.end(), asset) != models_.end() ? assets_->LoadModel(renderer_, asset, load_error) : nullptr;
+                       if (model != nullptr) {
+                           const glm::vec3 size = model->model.bounds_max - model->model.bounds_min;
+                           const float largest = std::max(size.x, std::max(size.y, size.z));
+                           if (largest > 30.0f) {
+                               char text[160];
+                               std::snprintf(text, sizeof(text), "\nit is %.0f m large: in centimeters? An entity with it can have Transform.scale 0.01 0.01 0.01", static_cast<double>(largest));
+                               result.message += text;
+                           }
+                       }
                    }});
     commands_.Add({"asset.remove", "Remove from the asset list", "Takes an asset out of the list; its source file stays.", CommandKind::File, {name}, "", [this, find](CommandCall& call, R& result) {
                        std::vector<std::string> lines;
@@ -617,7 +629,9 @@ void EditorApp::AddAssetCommands() {
                            result.Fail(sound + ": " + error);
                            return;
                        }
-                       audio_->Stop(playing_sound_);
+                       if (playing_sound_.id != 0) {
+                           audio_->Stop(playing_sound_);
+                       }
                        playing_sound_ = audio_->Play(handle);
                        char text[64];
                        std::snprintf(text, sizeof(text), "%.2f s", static_cast<double>(audio_->GetSoundDuration(handle)));
@@ -625,7 +639,7 @@ void EditorApp::AddAssetCommands() {
                        result.data = JsonWriter().BeginObject().Key("seconds").Number(static_cast<double>(audio_->GetSoundDuration(handle))).EndObject().GetText();
                    }});
     commands_.Add({"sound.stop", "Stop sound", "Stops the sound that is being played.", CommandKind::View, {}, "", [this](CommandCall&, R&) {
-                       if (audio_ != nullptr) {
+                       if (audio_ != nullptr && playing_sound_.id != 0) {
                            audio_->Stop(playing_sound_);
                        }
                    }});

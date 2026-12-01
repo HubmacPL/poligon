@@ -13,7 +13,7 @@ The engine does not wrap flecs: the game uses `flecs::world`, `flecs::entity` an
 ## Project rules
 
 1. Typed C++ API only. No query strings, no flecs script.
-2. Every component registers its members: `world.component<T>().member<float>("x")...`. Without that its values are missing from state dumps.
+2. Every component registers its members: `world.component<T>().member("x", &T::x)...` (or `.member<float>("x")` in exactly the struct's order: flecs counts where a member is from those before, so one out of order reads and writes another's memory, and nothing says so). Without that its values are missing from state dumps.
 3. All systems are created at startup, before any entity is deleted, each with an explicit phase `.kind(...)`.
 4. One thread: do not call `world.set_threads`.
 5. Time only from the step: `world.progress(delta)` always with the step given; inside systems `it.delta_time()`.

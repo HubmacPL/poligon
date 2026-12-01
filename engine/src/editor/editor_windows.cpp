@@ -421,7 +421,16 @@ void EditorApp::SceneWindow(const Camera& camera) {
     // A brush takes the left mouse button.
     if (land_.IsBrushOn()) {
         glm::dvec3 place;
-        const bool over = (scene_hovered_ || ImGui::IsMouseDown(ImGuiMouseButton_Left)) && land_.GetLand()->FindGround(ray.origin, ray.direction, 2000.0, place);
+        bool over = (scene_hovered_ || ImGui::IsMouseDown(ImGuiMouseButton_Left)) && land_.GetLand()->FindGround(ray.origin, ray.direction, 2000.0, place);
+        // Ground that rises under a mouse that stands still comes nearer: the brush would walk to the eye.
+        const ImVec2 pointer = ImGui::GetMousePos();
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseClicked(ImGuiMouseButton_Left) && has_brush_place_ && pointer.x == brush_mouse_.x && pointer.y == brush_mouse_.y) {
+            place = brush_place_;
+            over = true;
+        }
+        has_brush_place_ = over;
+        brush_place_ = place;
+        brush_mouse_ = {pointer.x, pointer.y};
         land_.Paint(over ? &place : nullptr, scene_hovered_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left), ImGui::IsMouseDown(ImGuiMouseButton_Left), ImGui::GetIO().KeyShift, ImGui::GetIO().DeltaTime);
         if (over) {
             // A circle on the ground, and where it begins to fade.
@@ -636,7 +645,8 @@ void EditorApp::LandHandle(const Camera& camera, const ImVec2& corner, const ImV
         land_drag_ += camera.position + glm::dvec3(glm::vec3(matrix[3])) - middle;
     }
     if (!ImGuizmo::IsUsing() && land_drag_ != glm::dvec3(0.0)) {
-        const glm::dvec3 origin = document_.GetLevel().world_origin + land_drag_;
+        // To the millimeter: the handle works in floats.
+        const glm::dvec3 origin = glm::round((document_.GetLevel().world_origin + land_drag_) * 1000.0) / 1000.0;
         land_drag_ = glm::dvec3(0.0);
         char text[128];
         std::snprintf(text, sizeof(text), "%.10g %.10g %.10g", origin.x, origin.y, origin.z);
