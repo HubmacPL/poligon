@@ -422,7 +422,7 @@ void EditorApp::SceneWindow(const Camera& camera) {
     if (land_.IsBrushOn()) {
         glm::dvec3 place;
         const bool over = (scene_hovered_ || ImGui::IsMouseDown(ImGuiMouseButton_Left)) && land_.GetLand()->FindGround(ray.origin, ray.direction, 2000.0, place);
-        land_.Paint(over ? &place : nullptr, scene_hovered_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left), ImGui::IsMouseDown(ImGuiMouseButton_Left), ImGui::GetIO().KeyShift);
+        land_.Paint(over ? &place : nullptr, scene_hovered_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left), ImGui::IsMouseDown(ImGuiMouseButton_Left), ImGui::GetIO().KeyShift, ImGui::GetIO().DeltaTime);
         if (over) {
             // A circle on the ground, and where it begins to fade.
             const glm::mat4 view = glm::lookAt(glm::vec3(0.0f), glm::vec3(camera.target - camera.position), camera.up);

@@ -91,6 +91,11 @@ public:
     // points. All patches of a terrain must use the same mode. The patch files of a cooked
     // land (poligon/world/land.h) hold weights only, so layer indices come from the caller.
     void SetPatch(PatchCoord patch, const HeightMap& heights, const TerrainPatchGround& ground);
+    // Other heights of a patch that is there, between points of the land (x0 to x1, z0 to z1); or other
+    // ground weights (of a part of their pictures).
+    // For tools, every frame.
+    void SetPatchHeights(PatchCoord patch, const HeightMap& heights, int x0, int z0, int x1, int z1);
+    void SetPatchGround(PatchCoord patch, const TerrainPatchGround& ground, int first_x, int first_z, int count_x, int count_z);
     void RemovePatch(PatchCoord patch);
     bool HasPatch(PatchCoord patch) const;
     int GetPatchCount() const;

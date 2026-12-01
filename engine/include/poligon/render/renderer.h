@@ -1083,6 +1083,14 @@ public:
     // the rest (a patch at the world's edge) is never drawn, as beyond a terrain of one map.
     void SetTerrainPage(TerrainHandle terrain, int page, const float* heights, const glm::dvec3& origin, const Image* weights,
                         int land_points_x = 0, int land_points_z = 0);
+    // For tools that change a page every frame. All its heights anew, with `room` meters to spare below and
+    // above them; a part of its heights (`count_x` x `count_z` from point first_x, first_z on), false and
+    // nothing done when one lies beyond what the page has room for; its ground alone, or a part of it (of
+    // weights, as it was given).
+    void SetTerrainPageHeights(TerrainHandle terrain, int page, const float* heights, const glm::dvec3& origin, float room);
+    bool UpdateTerrainPage(TerrainHandle terrain, int page, const float* heights, double origin_y, int first_x, int first_z, int count_x, int count_z);
+    void SetTerrainPageGround(TerrainHandle terrain, int page, const TerrainPatchGround& ground);
+    void UpdateTerrainPageGround(TerrainHandle terrain, int page, const TerrainPatchGround& ground, int first_x, int first_z, int count_x, int count_z);
     // The same with the page's ground given in either of TerrainMaterial's two ways (see
     // TerrainPatchGround). All pages of a terrain must use the same way; a page given layer
     // indices is drawn in that mode whatever the material says.

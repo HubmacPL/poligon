@@ -15,6 +15,9 @@
 
 namespace poligon {
 
+// What the raising brush begins with.
+const float kRaisePerSecond = 4.0f;
+
 // The land as the editor shows it: the document's land opened, its settings in a window, plants
 // made again as their rules change, and the land built again (generated and cooked on a thread of
 // its own) when asked.
@@ -50,7 +53,7 @@ public:
         brush_on_ = on;
     }
     // The mouse in the scene; false when the brush is off.
-    bool Paint(const glm::dvec3* place, bool pressed, bool held, bool inverted);
+    bool Paint(const glm::dvec3* place, bool pressed, bool held, bool inverted, float seconds);
     void StopBuild(CommandResult& result);
     bool IsBuilding() const { return build_ != Build::None; }
     // The land shown where the document has it: it is opened there again when that changed.
@@ -111,7 +114,8 @@ private:
     LandStroke live_;
     LandStrokes shown_strokes_;
     bool shown_live_ = false;
-    std::chrono::steady_clock::time_point painted_time_ = std::chrono::steady_clock::now();
+    glm::vec2 last_place_{0.0f};  // of the mouse on the map
+    float smooth_time_ = 0.0f;
     bool adding_ = false;
     bool added_ = false;
     std::thread worker_;

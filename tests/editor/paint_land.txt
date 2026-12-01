@@ -4,6 +4,8 @@ land.stroke kind=raise points="512 480 530 480" radius=25 strength=8
 view.picture path=painted.png width=320 height=180 position="0 25 48" turn=0 tilt=-25
 land.stroke kind=smooth points="520 480" radius=40 strength=1
 land.stroke kind=flatten points="500 520" radius=15 strength=1
+land.stroke kind=raise points="500 540 503 541" amounts="0.5 0.2" radius=12 strength=4
+history.undo steps=1
 land.stroke kind=clear points="512 512" radius=20
 land.strokes
 history.undo steps=1

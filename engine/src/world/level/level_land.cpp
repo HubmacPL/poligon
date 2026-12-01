@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <set>
 #include <map>
 #include <sstream>
@@ -289,6 +290,11 @@ struct LevelLand::Impl {
     std::set<std::string> added_kinds;        // of plant strokes, whose kinds are made
     std::set<PatchCoord> waiting_for_plants;  // touched while a brush was drawn
     int touched = 0;
+    // A stroke being drawn: the heights with it, and how long each point of it has been held in them.
+    std::map<PatchCoord, HeightMap> live_heights;
+    std::vector<float> live_amounts;
+    std::set<PatchCoord> live_patches;
+    void ShowLiveGround(const LandStroke& stroke);
 
     void Warn(const std::string& text) { warnings.push_back(text); }
 
@@ -775,7 +781,11 @@ void LevelLand::SetWater(const WaterMaterial& water) {
 
 void LevelLand::SetStrokes(const LandStrokes& strokes, bool plants) {
     Impl& impl = *impl_;
-    const std::set<PatchCoord> changed = impl.land->SetStrokes(strokes);
+    std::set<PatchCoord> changed = impl.land->SetStrokes(strokes);
+    changed.insert(impl.live_patches.begin(), impl.live_patches.end());
+    impl.live_patches.clear();
+    impl.live_heights.clear();
+    impl.live_amounts.clear();
     impl.touched = static_cast<int>(changed.size());
     const std::vector<PatchCoord> patches(changed.begin(), changed.end());
     if (impl.terrain_index >= 0) {
@@ -813,6 +823,120 @@ void LevelLand::SetStrokes(const LandStrokes& strokes, bool plants) {
     if (impl.ground_cover) {
         impl.ground_cover->SetMaps(nullptr, glm::dvec2(0.0));  // every cell is grown again
         impl.ground_cover->SetLand(impl.land.get());
+    }
+}
+
+void LevelLand::Impl::ShowLiveGround(const LandStroke& stroke) {
+    // What came to it since.
+    glm::vec2 low(std::numeric_limits<float>::max());
+    glm::vec2 high(std::numeric_limits<float>::lowest());
+    live_amounts.resize(stroke.amounts.size(), 0.0f);
+    for (size_t i = 0; i < stroke.amounts.size(); ++i) {
+        if (stroke.amounts[i] > live_amounts[i]) {
+            live_amounts[i] = stroke.amounts[i];
+            low = glm::min(low, stroke.points[i] - glm::vec2(stroke.radius));
+            high = glm::max(high, stroke.points[i] + glm::vec2(stroke.radius));
+        }
+    }
+    const float size = static_cast<float>(land->GetInfo().grid.patch_size);
+    for (const PatchCoord patch : land->FindTouched(stroke)) {
+        const glm::vec2 corner(static_cast<float>(patch.x) * size, static_cast<float>(patch.z) * size);
+        if (!terrain->HasPatch(patch) || low.x >= corner.x + size || low.y >= corner.y + size || high.x <= corner.x || high.y <= corner.y) {
+            continue;
+        }
+        Image weights[2];
+        land->MakeGround(stroke, patch, weights);
+        if (weights[0].pixels.empty() || weights[1].pixels.empty() || weights[0].width < 2) {
+            continue;
+        }
+        TerrainPatchGround ground;
+        ground.low_weights = &weights[0];
+        ground.high_weights = &weights[1];
+        const int last = weights[0].width - 1;
+        const float step = size / static_cast<float>(last);
+        const glm::ivec2 from = glm::clamp(glm::ivec2(glm::floor((low - corner) / step)), glm::ivec2(0), glm::ivec2(last));
+        const glm::ivec2 to = glm::clamp(glm::ivec2(glm::ceil((high - corner) / step)), glm::ivec2(0), glm::ivec2(last));
+        terrain->SetPatchGround(patch, ground, from.x, from.y, to.x - from.x + 1, to.y - from.y + 1);
+        live_patches.insert(patch);
+    }
+}
+
+void LevelLand::ShowLive(const LandStroke& stroke) {
+    Impl& impl = *impl_;
+    if (!impl.terrain || !stroke.IsHeld()) {
+        return;
+    }
+    if (stroke.kind == LandStroke::Kind::Ground) {
+        impl.ShowLiveGround(stroke);
+        return;
+    }
+    if (!stroke.IsHeight()) {
+        return;
+    }
+    const LandInfo& info = impl.land->GetInfo();
+    const int last_x = static_cast<int>(std::lround(info.size_x / info.spacing));
+    const int last_z = static_cast<int>(std::lround(info.size_z / info.spacing));
+    const int points = std::max(1, static_cast<int>(std::lround(info.grid.patch_size / static_cast<double>(info.spacing))));
+    // What changed: between which points, and in which patches.
+    glm::ivec2 low(std::numeric_limits<int>::max());
+    glm::ivec2 high(std::numeric_limits<int>::min());
+    impl.live_amounts.resize(stroke.amounts.size(), 0.0f);
+    for (size_t i = 0; i < stroke.amounts.size(); ++i) {
+        const float seconds = stroke.amounts[i] - impl.live_amounts[i];
+        if (seconds <= 0.0f) {
+            continue;
+        }
+        impl.live_amounts[i] = stroke.amounts[i];
+        LandStroke dab = stroke;
+        dab.points = {stroke.points[i]};
+        dab.amounts = {seconds};
+        std::vector<HeightMap*> maps;
+        for (const PatchCoord patch : impl.land->FindTouched(dab)) {
+            auto found = impl.live_heights.find(patch);
+            if (found == impl.live_heights.end()) {
+                found = impl.live_heights.emplace(patch, impl.land->GetPatch(patch)->maps.height).first;
+            }
+            maps.push_back(&found->second);
+        }
+        const glm::vec2 reach(stroke.radius);
+        low = glm::min(low, glm::ivec2(glm::floor((dab.points[0] - reach) / info.spacing)));
+        high = glm::max(high, glm::ivec2(glm::ceil((dab.points[0] + reach) / info.spacing)));
+        const HeightMap* last = nullptr;
+        PatchCoord last_coord{-1, -1};
+        const auto get = [&](int px, int pz) {
+            const int x = std::clamp(px, 0, last_x);
+            const int z = std::clamp(pz, 0, last_z);
+            const PatchCoord coord{std::min(x / points, info.grid.patch_count_x - 1), std::min(z / points, info.grid.patch_count_z - 1)};
+            if (last == nullptr || !(coord == last_coord)) {
+                const auto found = impl.live_heights.find(coord);
+                if (found != impl.live_heights.end()) {
+                    last = &found->second;
+                    last_coord = coord;
+                } else if (last == nullptr) {
+                    last = &impl.live_heights.begin()->second;
+                }
+            }
+            const int ix = std::clamp(x - last->first_x, 0, last->width - 1);
+            const int iz = std::clamp(z - last->first_z, 0, last->depth - 1);
+            return last->heights[static_cast<size_t>(iz) * static_cast<size_t>(last->width) + static_cast<size_t>(ix)];
+        };
+        const auto set = [&maps](int x, int z, float height) {
+            for (HeightMap* map : maps) {
+                const int ix = x - map->first_x;
+                const int iz = z - map->first_z;
+                if (ix >= 0 && iz >= 0 && ix < map->width && iz < map->depth) {
+                    map->heights[static_cast<size_t>(iz) * static_cast<size_t>(map->width) + static_cast<size_t>(ix)] = height;
+                }
+            }
+        };
+        PutLandDab(dab, dab.points[0], seconds, info.spacing, 0, 0, last_x, last_z, get, set);
+    }
+    for (const auto& [patch, heights] : impl.live_heights) {
+        const bool overlaps = low.x < heights.first_x + heights.width && low.y < heights.first_z + heights.depth && high.x >= heights.first_x && high.y >= heights.first_z;
+        if (overlaps) {
+            impl.terrain->SetPatchHeights(patch, heights, low.x, low.y, high.x, high.y);
+            impl.live_patches.insert(patch);
+        }
     }
 }
 

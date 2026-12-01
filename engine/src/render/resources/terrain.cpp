@@ -27,7 +27,7 @@ SDL_GPUTexture* CreateArrayTexture(SDL_GPUDevice* device, SDL_GPUTextureFormat f
 } // namespace
 
 // Heights become 16-bit values between the page's lowest and highest point.
-void Renderer::Impl::SetTerrainHeights(TerrainData& terrain, int page, const float* heights, const glm::dvec3& first_point) {
+void Renderer::Impl::SetTerrainHeights(TerrainData& terrain, int page, const float* heights, const glm::dvec3& first_point, float room) {
     const size_t point_count = static_cast<size_t>(terrain.width) * static_cast<size_t>(terrain.depth);
     float lowest = heights[0];
     float highest = heights[0];
@@ -35,6 +35,8 @@ void Renderer::Impl::SetTerrainHeights(TerrainData& terrain, int page, const flo
         lowest = glm::min(lowest, heights[i]);
         highest = glm::max(highest, heights[i]);
     }
+    lowest -= room;
+    highest += room;
     TerrainPage& target = terrain.pages[static_cast<size_t>(page)];
     target.origin = {first_point.x, first_point.y + lowest, first_point.z};
     target.last_point = {static_cast<float>(terrain.width - 1), static_cast<float>(terrain.depth - 1)};
@@ -172,10 +174,53 @@ void Renderer::SetTerrainPage(TerrainHandle terrain, int page, const float* heig
     if (heights == nullptr || page < 0 || page >= static_cast<int>(data.pages.size())) {
         FatalError("Renderer::SetTerrainPage: needs heights and a page the terrain has");
     }
-    impl_->SetTerrainHeights(data, page, heights, origin);
+    impl_->SetTerrainHeights(data, page, heights, origin, 0.0f);
     TerrainPage& filled = data.pages[static_cast<size_t>(page)];
     filled.last_point = {static_cast<float>((land_points_x > 0 ? glm::min(land_points_x, data.width) : data.width) - 1),
                          static_cast<float>((land_points_z > 0 ? glm::min(land_points_z, data.depth) : data.depth) - 1)};
+    SetTerrainPageGround(terrain, page, ground);
+}
+
+void Renderer::SetTerrainPageHeights(TerrainHandle terrain, int page, const float* heights, const glm::dvec3& origin, float room) {
+    if (impl_->in_frame || terrain.id == 0 || terrain.id > impl_->terrains.size() || heights == nullptr || page < 0 ||
+        page >= static_cast<int>(impl_->terrains[terrain.id - 1].pages.size())) {
+        FatalError("Renderer::SetTerrainPageHeights: outside BeginFrame and EndFrame, with heights and a page the terrain has");
+    }
+    TerrainData& data = impl_->terrains[terrain.id - 1];
+    const glm::vec2 last_point = data.pages[static_cast<size_t>(page)].last_point;
+    impl_->SetTerrainHeights(data, page, heights, origin, room);
+    data.pages[static_cast<size_t>(page)].last_point = last_point;
+}
+
+bool Renderer::UpdateTerrainPage(TerrainHandle terrain, int page, const float* heights, double origin_y, int first_x, int first_z, int count_x, int count_z) {
+    if (impl_->in_frame || terrain.id == 0 || terrain.id > impl_->terrains.size() || heights == nullptr || page < 0 ||
+        page >= static_cast<int>(impl_->terrains[terrain.id - 1].pages.size())) {
+        FatalError("Renderer::UpdateTerrainPage: outside BeginFrame and EndFrame, with heights and a page the terrain has");
+    }
+    TerrainData& data = impl_->terrains[terrain.id - 1];
+    if (first_x < 0 || first_z < 0 || count_x < 1 || count_z < 1 || first_x + count_x > data.width || first_z + count_z > data.depth) {
+        FatalError("Renderer::UpdateTerrainPage: the part lies outside the page");
+    }
+    const TerrainPage& there = data.pages[static_cast<size_t>(page)];
+    const float lowest = static_cast<float>(there.origin.y - origin_y);
+    const size_t count = static_cast<size_t>(count_x) * static_cast<size_t>(count_z);
+    std::vector<std::uint16_t> values(count);
+    for (size_t i = 0; i < count; ++i) {
+        const float share = (heights[i] - lowest) / there.height_range;
+        if (share < 0.0f || share > 1.0f) {
+            return false;
+        }
+        values[i] = static_cast<std::uint16_t>(share * 65535.0f + 0.5f);
+    }
+    impl_->UploadTextureLayer(data.height_texture, static_cast<Uint32>(page), values.data(), count_x, count_z, 2, first_x, first_z);
+    return true;
+}
+
+void Renderer::SetTerrainPageGround(TerrainHandle terrain, int page, const TerrainPatchGround& ground) {
+    if (impl_->in_frame || terrain.id == 0 || terrain.id > impl_->terrains.size() || page < 0 || page >= static_cast<int>(impl_->terrains[terrain.id - 1].pages.size())) {
+        FatalError("Renderer::SetTerrainPageGround: outside BeginFrame and EndFrame, with a page the terrain has");
+    }
+    TerrainData& data = impl_->terrains[terrain.id - 1];
     const bool has_weights = ground.low_weights != nullptr || ground.high_weights != nullptr;
     const bool has_indices = ground.layer_indices != nullptr || ground.layer_weights != nullptr;
     if (!has_weights && !has_indices) {
@@ -206,6 +251,31 @@ void Renderer::SetTerrainPage(TerrainHandle terrain, int page, const float* heig
         }
         impl_->UploadTextureLayer(i == 0 ? data.low_weights : data.high_weights, static_cast<Uint32>(page), image.pixels.data(),
                                   image.width, image.height, 4);
+    }
+}
+
+void Renderer::UpdateTerrainPageGround(TerrainHandle terrain, int page, const TerrainPatchGround& ground, int first_x, int first_z, int count_x, int count_z) {
+    if (impl_->in_frame || terrain.id == 0 || terrain.id > impl_->terrains.size() || page < 0 || page >= static_cast<int>(impl_->terrains[terrain.id - 1].pages.size()) ||
+        ground.low_weights == nullptr || ground.high_weights == nullptr) {
+        FatalError("Renderer::UpdateTerrainPageGround: outside BeginFrame and EndFrame, with weights and a page the terrain has");
+    }
+    TerrainData& data = impl_->terrains[terrain.id - 1];
+    if (!data.paged_weights || data.page_indices || first_x < 0 || first_z < 0 || count_x < 1 || count_z < 1 || first_x + count_x > data.weight_points ||
+        first_z + count_z > data.weight_points) {
+        FatalError("Renderer::UpdateTerrainPageGround: the part lies outside the page, or its ground is not weights");
+    }
+    for (int i = 0; i < 2; ++i) {
+        const Image& image = i == 0 ? *ground.low_weights : *ground.high_weights;
+        if (image.width != data.weight_points || image.height != data.weight_points) {
+            FatalError("Renderer::UpdateTerrainPageGround: the ground images must be weight_points x weight_points");
+        }
+        std::vector<std::uint8_t> part;
+        part.reserve(static_cast<size_t>(count_x) * static_cast<size_t>(count_z) * 4);
+        for (int z = first_z; z < first_z + count_z; ++z) {
+            const auto row = image.pixels.begin() + (static_cast<std::ptrdiff_t>(z) * image.width + first_x) * 4;
+            part.insert(part.end(), row, row + static_cast<std::ptrdiff_t>(count_x) * 4);
+        }
+        impl_->UploadTextureLayer(i == 0 ? data.low_weights : data.high_weights, static_cast<Uint32>(page), part.data(), count_x, count_z, 4, first_x, first_z);
     }
 }
 

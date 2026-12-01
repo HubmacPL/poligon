@@ -128,6 +128,10 @@ public:
     // the background; with `plants` false (while a brush is being drawn) the plants wait for the next call.
     // Outside BeginFrame and EndFrame. The far background keeps the strokes it was opened with.
     void SetStrokes(const LandStrokes& strokes, bool plants = true);
+    // Shows a held stroke while it is drawn, every frame with what came to it since: the ground alone, at once,
+    // on top of the strokes there are. The next SetStrokes (with it, or without) ends that. Smoothing comes in
+    // new points, the others may hold a point longer. Outside BeginFrame and EndFrame.
+    void ShowLive(const LandStroke& stroke);
     // What is in the patch under a place of the map; for tests: how many patches the last SetStrokes touched.
     int GetTouchedPatchCount() const;
 

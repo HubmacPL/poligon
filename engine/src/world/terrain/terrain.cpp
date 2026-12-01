@@ -89,6 +89,7 @@ struct HeldPatch {
 } // namespace
 
 struct Terrain::Impl {
+    void FillPage(PatchCoord patch, const HeightMap& heights, const TerrainPatchGround& ground, HeldPatch& held);
     Renderer* renderer = nullptr;
     HeightMap map;  // the whole map, or for a streamed terrain the background
     TerrainConfig config;
@@ -343,11 +344,118 @@ void Terrain::SetPatch(PatchCoord patch, const HeightMap& heights, const Terrain
     if (impl.free_pages.empty()) {
         FatalError("Terrain::SetPatch: every page is in use; make the terrain with more pages");
     }
-    // The page: the patch's points and a rim of one around them, in the whole map's points;
-    // beyond the window (the land's edge) the nearest point repeats, as the whole map does.
     HeldPatch held;
     held.page = impl.free_pages.back();
-    held.heights = heights;
+    impl.FillPage(patch, heights, ground, held);
+    impl.free_pages.pop_back();
+    impl.held[patch] = std::move(held);
+}
+
+void Terrain::SetPatchGround(PatchCoord patch, const TerrainPatchGround& ground, int first_x, int first_z, int count_x, int count_z) {
+    const auto found = impl_->held.find(patch);
+    if (found != impl_->held.end()) {
+        impl_->renderer->UpdateTerrainPageGround(impl_->handle, found->second.page, ground, first_x, first_z, count_x, count_z);
+    }
+}
+
+void Terrain::SetPatchHeights(PatchCoord patch, const HeightMap& heights, int x0, int z0, int x1, int z1) {
+    Impl& impl = *impl_;
+    const auto found = impl.held.find(patch);
+    if (found == impl.held.end()) {
+        return;
+    }
+    HeldPatch& there = found->second;
+    const int last_x = heights.first_x + heights.width - 1;
+    const int last_z = heights.first_z + heights.depth - 1;
+    for (int z = std::max(z0, heights.first_z); z <= std::min(z1, last_z); ++z) {
+        for (int x = std::max(x0, heights.first_x); x <= std::min(x1, last_x); ++x) {
+            const size_t at = static_cast<size_t>(z - heights.first_z) * static_cast<size_t>(heights.width) + static_cast<size_t>(x - heights.first_x);
+            there.heights.heights[at] = heights.heights[at];
+        }
+    }
+    // The page's points among them (FillPage): the rim repeats beyond the land's edge, so it goes along there.
+    const int size = impl.page_points;
+    const int first_x = patch.x * impl.patch_points - 1;
+    const int first_z = patch.z * impl.patch_points - 1;
+    const auto reach = [](int from, int low, int high, int low_edge, int high_edge, int count, int& begin, int& end) {
+        begin = low <= low_edge ? 0 : std::max(0, low - from);
+        end = high >= high_edge ? count - 1 : std::min(count - 1, high - from);
+    };
+    int px0 = 0;
+    int px1 = 0;
+    int pz0 = 0;
+    int pz1 = 0;
+    reach(first_x, x0, x1, heights.first_x, last_x, size, px0, px1);
+    reach(first_z, z0, z1, heights.first_z, last_z, size, pz0, pz1);
+    if (px1 < px0 || pz1 < pz0) {
+        return;
+    }
+    const auto value = [&](int x, int z) {
+        const int from_x = glm::clamp(first_x + x, heights.first_x, last_x) - heights.first_x;
+        const int from_z = glm::clamp(first_z + z, heights.first_z, last_z) - heights.first_z;
+        return there.heights.heights[static_cast<size_t>(from_z) * static_cast<size_t>(heights.width) + static_cast<size_t>(from_x)];
+    };
+    std::vector<float> part(static_cast<size_t>(px1 - px0 + 1) * static_cast<size_t>(pz1 - pz0 + 1));
+    size_t at = 0;
+    for (int z = pz0; z <= pz1; ++z) {
+        for (int x = px0; x <= px1; ++x) {
+            part[at++] = value(x, z);
+        }
+    }
+    if (!impl.renderer->UpdateTerrainPage(impl.handle, there.page, part.data(), impl.config.origin.y, px0, pz0, px1 - px0 + 1, pz1 - pz0 + 1)) {
+        std::vector<float> page(static_cast<size_t>(size) * static_cast<size_t>(size));
+        for (int z = 0; z < size; ++z) {
+            for (int x = 0; x < size; ++x) {
+                page[static_cast<size_t>(z) * static_cast<size_t>(size) + static_cast<size_t>(x)] = value(x, z);
+            }
+        }
+        const double step = static_cast<double>(heights.spacing);
+        impl.renderer->SetTerrainPageHeights(impl.handle, there.page, page.data(),
+                                             impl.config.origin + glm::dvec3(static_cast<double>(first_x) * step, 0.0, static_cast<double>(first_z) * step), 20.0f);
+    }
+    // The lowest and highest of the squares they lie in, and of those above.
+    if (there.levels.empty()) {
+        return;
+    }
+    LevelRanges& finest = there.levels[0];
+    const int land_x = glm::min(impl.patch_points, static_cast<int>(std::lround(impl.land_size.x / heights.spacing)) - patch.x * impl.patch_points);
+    const int land_z = glm::min(impl.patch_points, static_cast<int>(std::lround(impl.land_size.y / heights.spacing)) - patch.z * impl.patch_points);
+    for (int row = std::max(0, (pz0 - 2) / kPatchCells); row <= std::min(finest.rows - 1, pz1 / kPatchCells); ++row) {
+        for (int column = std::max(0, (px0 - 2) / kPatchCells); column <= std::min(finest.columns - 1, px1 / kPatchCells); ++column) {
+            float lowest = 1.0e30f;
+            float highest = -1.0e30f;
+            for (int z = 1 + row * kPatchCells; z <= std::min(1 + (row + 1) * kPatchCells, 1 + land_z); ++z) {
+                for (int x = 1 + column * kPatchCells; x <= std::min(1 + (column + 1) * kPatchCells, 1 + land_x); ++x) {
+                    lowest = glm::min(lowest, value(x, z));
+                    highest = glm::max(highest, value(x, z));
+                }
+            }
+            const size_t index = static_cast<size_t>(row) * static_cast<size_t>(finest.columns) + static_cast<size_t>(column);
+            finest.lowest[index] = lowest;
+            finest.highest[index] = highest;
+        }
+    }
+    for (size_t level = 1; level < there.levels.size(); ++level) {
+        const LevelRanges& below = there.levels[level - 1];
+        LevelRanges& above = there.levels[level];
+        above.lowest.assign(above.lowest.size(), 1.0e30f);
+        above.highest.assign(above.highest.size(), -1.0e30f);
+        for (int row = 0; row < below.rows; ++row) {
+            for (int column = 0; column < below.columns; ++column) {
+                const size_t from = static_cast<size_t>(row) * static_cast<size_t>(below.columns) + static_cast<size_t>(column);
+                const size_t to = static_cast<size_t>(row / 2) * static_cast<size_t>(above.columns) + static_cast<size_t>(column / 2);
+                above.lowest[to] = glm::min(above.lowest[to], below.lowest[from]);
+                above.highest[to] = glm::max(above.highest[to], below.highest[from]);
+            }
+        }
+    }
+}
+
+// The page: the patch's points and a rim of one around them, in the whole map's points; beyond the window
+// (the land's edge) the nearest point repeats, as the whole map does.
+void Terrain::Impl::FillPage(PatchCoord patch, const HeightMap& heights, const TerrainPatchGround& ground, HeldPatch& filled) {
+    Impl& impl = *this;
+    filled.heights = heights;
     const int first_x = patch.x * impl.patch_points - 1;
     const int first_z = patch.z * impl.patch_points - 1;
     const int size = impl.page_points;
@@ -361,23 +469,21 @@ void Terrain::SetPatch(PatchCoord patch, const HeightMap& heights, const Terrain
         }
     }
     // Points of the patch that hold land (fewer at the land's far edges), and the squares over them.
-    const float spacing = heights.spacing;
-    const int land_x = glm::min(impl.patch_points, static_cast<int>(std::lround(impl.land_size.x / spacing)) - patch.x * impl.patch_points);
-    const int land_z = glm::min(impl.patch_points, static_cast<int>(std::lround(impl.land_size.y / spacing)) - patch.z * impl.patch_points);
+    const float step = heights.spacing;
+    const int land_x = glm::min(impl.patch_points, static_cast<int>(std::lround(impl.land_size.x / step)) - patch.x * impl.patch_points);
+    const int land_z = glm::min(impl.patch_points, static_cast<int>(std::lround(impl.land_size.y / step)) - patch.z * impl.patch_points);
     if (land_x < 1 || land_z < 1) {
         FatalError("Terrain::SetPatch: the patch lies outside the land");
     }
     HeightMap page_map;
     page_map.width = size;
     page_map.depth = size;
-    page_map.spacing = spacing;
+    page_map.spacing = step;
     page_map.heights = page;
-    held.levels = BuildLevels(page_map, 1, 1, 1 + land_x, 1 + land_z, impl.patch_level + 1);
-    const glm::dvec3 page_origin = impl.config.origin + glm::dvec3(static_cast<double>(first_x) * spacing, 0.0,
-                                                                 static_cast<double>(first_z) * spacing);
-    impl.renderer->SetTerrainPage(impl.handle, held.page, page.data(), page_origin, ground, land_x + 2, land_z + 2);
-    impl.free_pages.pop_back();
-    impl.held[patch] = std::move(held);
+    filled.levels = BuildLevels(page_map, 1, 1, 1 + land_x, 1 + land_z, impl.patch_level + 1);
+    const glm::dvec3 page_origin = impl.config.origin + glm::dvec3(static_cast<double>(first_x) * step, 0.0,
+                                                                 static_cast<double>(first_z) * step);
+    impl.renderer->SetTerrainPage(impl.handle, filled.page, page.data(), page_origin, ground, land_x + 2, land_z + 2);
 }
 
 void Terrain::RemovePatch(PatchCoord patch) {

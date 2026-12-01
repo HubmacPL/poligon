@@ -6,6 +6,7 @@
 #include <cmath>
 #include <deque>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -27,6 +28,11 @@ std::string FormatNumber(float value) {
     return std::string(text, result.ptr);
 }
 
+// How much of the way a held stroke has gone after some seconds: fast at first, never all of it.
+float HeldShare(const LandStroke& stroke, float seconds) {
+    return 1.0f - std::exp(-4.0f * stroke.strength * seconds);
+}
+
 // How far around a smooth stroke's place heights are averaged.
 float SmoothReach(const LandStroke& stroke) {
     return glm::clamp(stroke.radius * 0.25f, 2.0f, 16.0f);
@@ -34,9 +40,36 @@ float SmoothReach(const LandStroke& stroke) {
 
 } // namespace
 
+float LandStroke::GetFade(float share) const {
+    if (share >= 1.0f) {
+        return 0.0f;
+    }
+    const float inner = 1.0f - glm::clamp(falloff, 0.0f, 1.0f);
+    if (share <= inner) {
+        return 1.0f;
+    }
+    const float t = 1.0f - (share - inner) / (1.0f - inner);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+float LandStroke::GetShare(glm::vec2 place) const {
+    return IsHeld() ? HeldShare(*this, GetWeight(place)) : strength * GetWeight(place);
+}
+
 float LandStroke::GetWeight(glm::vec2 place) const {
     if (points.empty() || radius <= 0.0f) {
         return 0.0f;
+    }
+    if (IsHeld()) {
+        float seconds = 0.0f;
+        for (size_t i = 0; i < points.size(); ++i) {
+            const glm::vec2 away = place - points[i];
+            const float square = glm::dot(away, away);
+            if (square < radius * radius) {
+                seconds += amounts[i] * GetFade(std::sqrt(square) / radius);
+            }
+        }
+        return seconds;
     }
     float nearest = 1.0e30f;
     for (size_t i = 0; i < points.size(); ++i) {
@@ -54,16 +87,7 @@ float LandStroke::GetWeight(glm::vec2 place) const {
         const glm::vec2 away = place - closest;
         nearest = glm::min(nearest, glm::dot(away, away));
     }
-    const float share = std::sqrt(nearest) / radius;
-    if (share >= 1.0f) {
-        return 0.0f;
-    }
-    const float inner = 1.0f - glm::clamp(falloff, 0.0f, 1.0f);
-    if (share <= inner) {
-        return 1.0f;
-    }
-    const float t = 1.0f - (share - inner) / (1.0f - inner);
-    return t * t * (3.0f - 2.0f * t);
+    return GetFade(std::sqrt(nearest) / radius);
 }
 
 void LandStroke::GetBounds(glm::vec2& low, glm::vec2& high) const {
@@ -104,6 +128,14 @@ std::string CheckLandStroke(const LandStroke& stroke) {
     for (const glm::vec2& point : stroke.points) {
         if (!finite(point.x) || !finite(point.y)) {
             return "a point is no number";
+        }
+    }
+    if (!stroke.amounts.empty() && stroke.amounts.size() != stroke.points.size()) {
+        return "amounts are one for each point, or none";
+    }
+    for (const float amount : stroke.amounts) {
+        if (!finite(amount) || amount < 0.0f || amount > 10000.0f) {
+            return "an amount is seconds, 0 to 10000";
         }
     }
     if (!finite(stroke.radius) || stroke.radius < 0.5f || stroke.radius > 500.0f) {
@@ -194,6 +226,10 @@ bool ParseLandStrokes(const std::string& text, LandStrokes& strokes, std::string
             }
             continue;
         }
+        if (word == "amounts") {
+            open->amounts.insert(open->amounts.end(), values.begin(), values.end());
+            continue;
+        }
         float* value = word == "radius" ? &open->radius : word == "strength" ? &open->strength : word == "falloff" ? &open->falloff : word == "height" ? &open->height : nullptr;
         if (value == nullptr) {
             return fail("unknown word \"" + word + "\"");
@@ -229,6 +265,13 @@ std::string WriteLandStrokes(const LandStrokes& strokes) {
             }
             text += "\n";
         }
+        for (size_t i = 0; i < stroke.amounts.size(); i += 8) {
+            text += "amounts";
+            for (size_t k = i; k < std::min(i + 8, stroke.amounts.size()); ++k) {
+                text += " " + FormatNumber(stroke.amounts[k]);
+            }
+            text += "\n";
+        }
         text += "end\n";
     }
     return text;
@@ -260,63 +303,133 @@ bool Overlaps(const LandStroke& stroke, glm::vec2 low, glm::vec2 high, float mor
     return stroke_low.x - more < high.x && stroke_high.x + more > low.x && stroke_low.y - more < high.y && stroke_high.y + more > low.y;
 }
 
-// Heights over a rectangle of the land's points, with the strokes put over them in their order.
-void PutHeights(const LandStrokes& strokes, HeightMap& map) {
-    const float spacing = map.spacing;
-    const glm::vec2 low(static_cast<float>(map.first_x) * spacing, static_cast<float>(map.first_z) * spacing);
-    const glm::vec2 high = low + glm::vec2(map.GetSizeX(), map.GetSizeZ());
-    for (const std::shared_ptr<const LandStroke>& shared : strokes) {
-        const LandStroke& stroke = *shared;
-        if (!stroke.IsHeight() || !Overlaps(stroke, low, high)) {
-            continue;
+// The points of the map a circle around a place (or a rectangle) reaches, within first to last.
+struct PointRange {
+    int x0;
+    int z0;
+    int x1;
+    int z1;
+};
+
+PointRange MakeRange(glm::vec2 low, glm::vec2 high, float spacing, int first_x, int first_z, int last_x, int last_z) {
+    return {std::max(first_x, static_cast<int>(std::floor(low.x / spacing))), std::max(first_z, static_cast<int>(std::floor(low.y / spacing))),
+            std::min(last_x, static_cast<int>(std::ceil(high.x / spacing))), std::min(last_z, static_cast<int>(std::ceil(high.y / spacing)))};
+}
+
+// The average of points around, at half and at the whole reach.
+template <typename Get>
+float AverageAround(int x, int z, int reach, const Get& get) {
+    float sum = 0.0f;
+    int count = 0;
+    for (const int step : {reach, (reach + 1) / 2}) {
+        for (int dz = -1; dz <= 1; ++dz) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                sum += get(x + dx * step, z + dz * step);
+                ++count;
+            }
         }
-        glm::vec2 stroke_low;
-        glm::vec2 stroke_high;
-        stroke.GetBounds(stroke_low, stroke_high);
-        const auto first = [&](float from, int map_first) { return std::max(0, static_cast<int>(std::floor(from / spacing)) - map_first); };
-        const auto last = [&](float to, int map_first, int count) { return std::min(count - 1, static_cast<int>(std::ceil(to / spacing)) - map_first); };
-        const int x0 = first(stroke_low.x, map.first_x);
-        const int x1 = last(stroke_high.x, map.first_x, map.width);
-        const int z0 = first(stroke_low.y, map.first_z);
-        const int z1 = last(stroke_high.y, map.first_z, map.depth);
-        const std::vector<float> before = stroke.kind == LandStroke::Kind::Smooth ? map.heights : std::vector<float>();
-        const int reach = std::max(1, static_cast<int>(std::lround(SmoothReach(stroke) / spacing)));
-        for (int z = z0; z <= z1; ++z) {
-            for (int x = x0; x <= x1; ++x) {
-                const glm::vec2 place(static_cast<float>(map.first_x + x) * spacing, static_cast<float>(map.first_z + z) * spacing);
-                const float weight = stroke.GetWeight(place);
-                if (weight <= 0.0f) {
-                    continue;
-                }
-                float& height = map.heights[static_cast<size_t>(z) * static_cast<size_t>(map.width) + static_cast<size_t>(x)];
-                if (stroke.kind == LandStroke::Kind::Raise) {
-                    height += stroke.strength * weight;
-                } else if (stroke.kind == LandStroke::Kind::Flatten) {
-                    height += (stroke.height - height) * stroke.strength * weight;
-                } else {
-                    // The average of points around, at half and at the whole reach.
-                    float sum = 0.0f;
-                    int count = 0;
-                    for (const int step : {reach, (reach + 1) / 2}) {
-                        for (int dz = -1; dz <= 1; ++dz) {
-                            for (int dx = -1; dx <= 1; ++dx) {
-                                const int px = std::clamp(x + dx * step, 0, map.width - 1);
-                                const int pz = std::clamp(z + dz * step, 0, map.depth - 1);
-                                sum += before[static_cast<size_t>(pz) * static_cast<size_t>(map.width) + static_cast<size_t>(px)];
-                                ++count;
-                            }
-                        }
-                    }
-                    height += (sum / static_cast<float>(count) - height) * stroke.strength * weight;
-                }
+    }
+    return sum / static_cast<float>(count);
+}
+
+// One held point. New heights are worked out from those before, so smoothing does not depend on the order.
+template <typename Get, typename Set>
+void ApplyDab(const LandStroke& stroke, glm::vec2 point, float seconds, float spacing, PointRange range, const Get& get, const Set& set) {
+    const PointRange own = MakeRange(point - glm::vec2(stroke.radius), point + glm::vec2(stroke.radius), spacing, range.x0, range.z0, range.x1, range.z1);
+    if (own.x1 < own.x0 || own.z1 < own.z0) {
+        return;
+    }
+    const int reach = std::max(1, static_cast<int>(std::lround(SmoothReach(stroke) / spacing)));
+    const int columns = own.x1 - own.x0 + 1;
+    std::vector<float> made(stroke.kind == LandStroke::Kind::Smooth ? static_cast<size_t>(columns) * static_cast<size_t>(own.z1 - own.z0 + 1) : 0);
+    for (int z = own.z0; z <= own.z1; ++z) {
+        for (int x = own.x0; x <= own.x1; ++x) {
+            const glm::vec2 away = glm::vec2(static_cast<float>(x), static_cast<float>(z)) * spacing - point;
+            const float square = glm::dot(away, away);
+            const float held = square < stroke.radius * stroke.radius ? seconds * stroke.GetFade(std::sqrt(square) / stroke.radius) : 0.0f;
+            if (stroke.kind == LandStroke::Kind::Smooth) {
+                const float before = get(x, z);
+                made[static_cast<size_t>(z - own.z0) * static_cast<size_t>(columns) + static_cast<size_t>(x - own.x0)] =
+                    held > 0.0f ? before + (AverageAround(x, z, reach, get) - before) * HeldShare(stroke, held) : before;
+            } else if (held > 0.0f) {
+                const float before = get(x, z);
+                set(x, z, stroke.kind == LandStroke::Kind::Raise ? before + stroke.strength * held : before + (stroke.height - before) * HeldShare(stroke, held));
+            }
+        }
+    }
+    if (stroke.kind == LandStroke::Kind::Smooth) {
+        for (int z = own.z0; z <= own.z1; ++z) {
+            for (int x = own.x0; x <= own.x1; ++x) {
+                set(x, z, made[static_cast<size_t>(z - own.z0) * static_cast<size_t>(columns) + static_cast<size_t>(x - own.x0)]);
             }
         }
     }
 }
 
+// A whole stroke over a range of the map's points.
+template <typename Get, typename Set>
+void ApplyStroke(const LandStroke& stroke, float spacing, PointRange range, const Get& get, const Set& set) {
+    if (stroke.IsHeld()) {
+        for (size_t i = 0; i < stroke.points.size(); ++i) {
+            ApplyDab(stroke, stroke.points[i], stroke.amounts[i], spacing, range, get, set);
+        }
+        return;
+    }
+    glm::vec2 low;
+    glm::vec2 high;
+    stroke.GetBounds(low, high);
+    const PointRange own = MakeRange(low, high, spacing, range.x0, range.z0, range.x1, range.z1);
+    if (own.x1 < own.x0 || own.z1 < own.z0) {
+        return;
+    }
+    const int reach = std::max(1, static_cast<int>(std::lround(SmoothReach(stroke) / spacing)));
+    const int columns = own.x1 - own.x0 + 1;
+    const bool smooth = stroke.kind == LandStroke::Kind::Smooth;
+    std::vector<float> made(static_cast<size_t>(columns) * static_cast<size_t>(own.z1 - own.z0 + 1));
+    for (int z = own.z0; z <= own.z1; ++z) {
+        for (int x = own.x0; x <= own.x1; ++x) {
+            const float weight = stroke.GetWeight(glm::vec2(static_cast<float>(x), static_cast<float>(z)) * spacing);
+            float height = get(x, z);
+            if (weight > 0.0f) {
+                height += stroke.kind == LandStroke::Kind::Raise ? stroke.strength * weight
+                                                                 : ((smooth ? AverageAround(x, z, reach, get) : stroke.height) - height) * stroke.strength * weight;
+            }
+            made[static_cast<size_t>(z - own.z0) * static_cast<size_t>(columns) + static_cast<size_t>(x - own.x0)] = height;
+        }
+    }
+    for (int z = own.z0; z <= own.z1; ++z) {
+        for (int x = own.x0; x <= own.x1; ++x) {
+            set(x, z, made[static_cast<size_t>(z - own.z0) * static_cast<size_t>(columns) + static_cast<size_t>(x - own.x0)]);
+        }
+    }
+}
+
+// Over one map of heights, a window of the land's points.
+void PutHeights(const LandStroke& stroke, HeightMap& map) {
+    const PointRange range{map.first_x, map.first_z, map.first_x + map.width - 1, map.first_z + map.depth - 1};
+    const auto at = [&map](int x, int z) -> float& {
+        const int ix = std::clamp(x - map.first_x, 0, map.width - 1);
+        const int iz = std::clamp(z - map.first_z, 0, map.depth - 1);
+        return map.heights[static_cast<size_t>(iz) * static_cast<size_t>(map.width) + static_cast<size_t>(ix)];
+    };
+    ApplyStroke(stroke, map.spacing, range, at, [&at](int x, int z, float height) { at(x, z) = height; });
+}
+
 } // namespace
 
+void PutLandDab(const LandStroke& stroke, glm::vec2 point, float seconds, float spacing, int x0, int z0, int x1, int z1,
+                const std::function<float(int x, int z)>& get, const std::function<void(int x, int z, float height)>& set) {
+    ApplyDab(stroke, point, seconds, spacing, PointRange{x0, z0, x1, z1}, get, set);
+}
+
 struct LandWithStrokes::Impl {
+    // What patches were before strokes that were only added since: by how many strokes.
+    struct Start {
+        size_t count = 0;
+        std::shared_ptr<const LandPatch> patch;
+    };
+    using Starts = std::map<PatchCoord, Start>;
+
     LandSource& base;
     std::vector<GroundLayer> layers;
     LandInfo info;
@@ -324,18 +437,37 @@ struct LandWithStrokes::Impl {
     size_t kept_count = 32;
     mutable std::mutex mutex;  // over the two below and the strokes
     LandStrokes strokes;
+    std::shared_ptr<const LandStrokes> plant_strokes = std::make_shared<LandStrokes>();  // of them, those about plants
+    Starts starts;
     std::uint64_t version = 0;
     std::map<PatchCoord, std::shared_ptr<const LandPatch>> kept;
     std::deque<PatchCoord> order;
 
     explicit Impl(LandSource& source) : base(source) {}
 
-    LandStrokes Strokes(std::uint64_t* at = nullptr) const {
+    LandStrokes Strokes(std::uint64_t* at = nullptr, Starts* with_starts = nullptr) const {
         std::lock_guard<std::mutex> lock(mutex);
+        if (with_starts != nullptr) {
+            *with_starts = starts;
+        }
         if (at != nullptr) {
             *at = version;
         }
         return strokes;
+    }
+
+    static std::shared_ptr<const LandStrokes> PlantStrokes(const LandStrokes& all) {
+        auto made = std::make_shared<LandStrokes>();
+        for (const std::shared_ptr<const LandStroke>& stroke : all) {
+            if (stroke->kind == LandStroke::Kind::Clear || stroke->kind == LandStroke::Kind::Plant) {
+                made->push_back(stroke);
+            }
+        }
+        return made;
+    }
+    std::shared_ptr<const LandStrokes> GetPlantStrokes() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        return plant_strokes;
     }
 
     // The rectangle a patch's maps cover.
@@ -365,103 +497,176 @@ struct LandWithStrokes::Impl {
         }
     }
 
-    std::shared_ptr<const LandPatch> Make(PatchCoord coord, const LandStrokes& all) {
-        const std::shared_ptr<const LandPatch> original = base.GetPatch(coord);
+    bool Touches(const LandStroke& stroke, PatchCoord coord) const {
         glm::vec2 low;
         glm::vec2 high;
         PatchBounds(coord, low, high);
-        LandStrokes heights;
-        LandStrokes grounds;
-        float widen = 0.0f;
-        for (const std::shared_ptr<const LandStroke>& stroke : all) {
-            if (!Overlaps(*stroke, low, high, stroke->IsHeight() ? 16.0f : 0.0f)) {
+        return Overlaps(stroke, low, high, stroke.IsHeight() ? 16.0f : 0.0f);
+    }
+
+    // A patch with the strokes over it, and with it those that smoothing ties it to: what is smoothed reads
+    // across their borders, so they are made together, stroke by stroke.
+    std::map<PatchCoord, std::shared_ptr<const LandPatch>> Make(PatchCoord coord, const LandStrokes& all, const Starts& known_starts) {
+        const auto known = known_starts.find(coord);
+        size_t from = known != known_starts.end() ? known->second.count : 0;
+        std::set<PatchCoord> together;
+        for (;;) {
+            together = {coord};
+            for (bool more = true; more;) {
+                more = false;
+                for (size_t i = from; i < all.size(); ++i) {
+                    if (all[i]->kind != LandStroke::Kind::Smooth) {
+                        continue;
+                    }
+                    std::set<PatchCoord> touched;
+                    AddTouched(*all[i], touched);
+                    const bool any = std::any_of(touched.begin(), touched.end(), [&together](PatchCoord one) { return together.count(one) != 0; });
+                    if (any) {
+                        const size_t before = together.size();
+                        together.insert(touched.begin(), touched.end());
+                        more = more || together.size() != before;
+                    }
+                }
+            }
+            const bool good = from == 0 || std::all_of(together.begin(), together.end(), [&](PatchCoord one) {
+                                  const auto found = known_starts.find(one);
+                                  return found != known_starts.end() && found->second.count == from;
+                              });
+            if (good) {
+                break;
+            }
+            from = 0;  // not all of them are known as they were: from the beginning
+        }
+        std::map<PatchCoord, std::shared_ptr<LandPatch>> work;  // none: as it was
+        std::map<PatchCoord, std::shared_ptr<const LandPatch>> made;
+        for (const PatchCoord one : together) {
+            made[one] = from > 0 ? known_starts.at(one).patch : base.GetPatch(one);
+        }
+        const auto own = [&](PatchCoord one) -> LandPatch& {
+            std::shared_ptr<LandPatch>& copy = work[one];
+            if (copy == nullptr) {
+                copy = std::make_shared<LandPatch>(*made[one]);
+                made[one] = copy;
+            }
+            return *copy;
+        };
+        for (size_t i = from; i < all.size(); ++i) {
+            const LandStroke& stroke = *all[i];
+            if (!stroke.IsHeight() && stroke.kind != LandStroke::Kind::Ground) {
                 continue;
             }
-            if (stroke->IsHeight()) {
-                heights.push_back(stroke);
-                widen += stroke->kind == LandStroke::Kind::Smooth ? SmoothReach(*stroke) : 0.0f;
-            } else if (stroke->kind == LandStroke::Kind::Ground) {
-                grounds.push_back(stroke);
+            std::vector<PatchCoord> touched;
+            for (const PatchCoord one : together) {
+                if (Touches(stroke, one)) {
+                    touched.push_back(one);
+                }
             }
-        }
-        if (heights.empty() && grounds.empty()) {
-            return original;
-        }
-        auto made = std::make_shared<LandPatch>(*original);
-        if (!heights.empty()) {
-            PutOnPatch(heights, std::min(widen, 64.0f), *made);
-        }
-        for (const std::shared_ptr<const LandStroke>& stroke : grounds) {
-            PutGround(*stroke, coord, *made);
+            if (touched.empty()) {
+                continue;
+            }
+            if (stroke.kind == LandStroke::Kind::Ground) {
+                for (const PatchCoord one : touched) {
+                    PutGround(stroke, one, own(one).weights);
+                }
+            } else if (stroke.kind != LandStroke::Kind::Smooth) {
+                for (const PatchCoord one : touched) {
+                    PutHeights(stroke, own(one).maps.height);
+                }
+            } else {
+                std::vector<HeightMap*> maps;
+                std::map<PatchCoord, const HeightMap*> read;
+                for (const PatchCoord one : touched) {
+                    maps.push_back(&own(one).maps.height);
+                }
+                for (const PatchCoord one : together) {
+                    read[one] = &made[one]->maps.height;
+                }
+                SmoothAcross(stroke, read, maps);
+            }
         }
         return made;
     }
 
-    // Smooth strokes read beyond the patch's own window, so that neighbors meet: heights of the patches around
-    // are taken too.
-    void PutOnPatch(const LandStrokes& heights, float widen, LandPatch& patch) {
-        HeightMap& own = patch.maps.height;
-        if (widen <= 0.0f) {
-            PutHeights(heights, own);
-            return;
-        }
-        const int more = static_cast<int>(std::ceil(widen / own.spacing));
-        const int land_x = static_cast<int>(std::lround(info.size_x / info.spacing)) + 1;
-        const int land_z = static_cast<int>(std::lround(info.size_z / info.spacing)) + 1;
-        HeightMap large;
-        large.spacing = own.spacing;
-        large.first_x = std::max(0, own.first_x - more);
-        large.first_z = std::max(0, own.first_z - more);
-        large.width = std::min(land_x, own.first_x + own.width + more) - large.first_x;
-        large.depth = std::min(land_z, own.first_z + own.depth + more) - large.first_z;
-        large.heights.resize(static_cast<size_t>(large.width) * static_cast<size_t>(large.depth));
+    void SmoothAcross(const LandStroke& stroke, const std::map<PatchCoord, const HeightMap*>& read, const std::vector<HeightMap*>& maps) const {
+        const int last_x = static_cast<int>(std::lround(info.size_x / info.spacing));
+        const int last_z = static_cast<int>(std::lround(info.size_z / info.spacing));
         const int points = std::max(1, static_cast<int>(std::lround(info.grid.patch_size / static_cast<double>(info.spacing))));
-        std::map<PatchCoord, std::shared_ptr<const LandPatch>> around;
-        for (int z = 0; z < large.depth; ++z) {
-            for (int x = 0; x < large.width; ++x) {
-                const int px = large.first_x + x;
-                const int pz = large.first_z + z;
-                const PatchCoord coord{std::min(px / points, info.grid.patch_count_x - 1), std::min(pz / points, info.grid.patch_count_z - 1)};
-                std::shared_ptr<const LandPatch>& source = around[coord];
-                if (source == nullptr) {
-                    source = base.GetPatch(coord);
+        const HeightMap* last = nullptr;
+        PatchCoord last_coord{-1, -1};
+        const auto get = [&](int px, int pz) {
+            const int x = std::clamp(px, 0, last_x);
+            const int z = std::clamp(pz, 0, last_z);
+            const PatchCoord coord{std::min(x / points, info.grid.patch_count_x - 1), std::min(z / points, info.grid.patch_count_z - 1)};
+            if (last == nullptr || !(coord == last_coord)) {
+                const auto found = read.find(coord);
+                if (found != read.end()) {
+                    last = found->second;
+                    last_coord = coord;
+                } else if (last == nullptr) {
+                    last = read.begin()->second;
+                    last_coord = read.begin()->first;
                 }
-                const HeightMap& map = source->maps.height;
-                const int ix = std::clamp(px - map.first_x, 0, map.width - 1);
-                const int iz = std::clamp(pz - map.first_z, 0, map.depth - 1);
-                large.heights[static_cast<size_t>(z) * static_cast<size_t>(large.width) + static_cast<size_t>(x)] =
-                    map.heights[static_cast<size_t>(iz) * static_cast<size_t>(map.width) + static_cast<size_t>(ix)];
             }
-        }
-        PutHeights(heights, large);
-        for (int z = 0; z < own.depth; ++z) {
-            for (int x = 0; x < own.width; ++x) {
-                const int lx = own.first_x + x - large.first_x;
-                const int lz = own.first_z + z - large.first_z;
-                own.heights[static_cast<size_t>(z) * static_cast<size_t>(own.width) + static_cast<size_t>(x)] =
-                    large.heights[static_cast<size_t>(lz) * static_cast<size_t>(large.width) + static_cast<size_t>(lx)];
+            const int ix = std::clamp(x - last->first_x, 0, last->width - 1);
+            const int iz = std::clamp(z - last->first_z, 0, last->depth - 1);
+            return last->heights[static_cast<size_t>(iz) * static_cast<size_t>(last->width) + static_cast<size_t>(ix)];
+        };
+        const auto set = [&maps](int x, int z, float height) {
+            for (HeightMap* map : maps) {
+                const int ix = x - map->first_x;
+                const int iz = z - map->first_z;
+                if (ix >= 0 && iz >= 0 && ix < map->width && iz < map->depth) {
+                    map->heights[static_cast<size_t>(iz) * static_cast<size_t>(map->width) + static_cast<size_t>(ix)] = height;
+                }
             }
-        }
+        };
+        ApplyStroke(stroke, info.spacing, PointRange{0, 0, last_x, last_z}, get, set);
     }
 
-    void PutGround(const LandStroke& stroke, PatchCoord coord, LandPatch& patch) const {
+    void PutGround(const LandStroke& stroke, PatchCoord coord, Image (&weights)[2]) const {
         size_t layer = 0;
         while (layer < layers.size() && layers[layer].texture != stroke.what) {
             ++layer;
         }
-        if (layer >= layers.size() || layer >= 8 || patch.weights[layer / 4].pixels.empty()) {
+        if (layer >= layers.size() || layer >= 8 || weights[layer / 4].pixels.empty()) {
             return;  // a layer the level no longer has
         }
         for (int image_index = 0; image_index < 2; ++image_index) {
-            Image& image = patch.weights[image_index];
+            Image& image = weights[image_index];
             if (image.pixels.empty() || image.width < 2) {
                 continue;
             }
             const float step = static_cast<float>(info.grid.patch_size) / static_cast<float>(image.width - 1);
             const glm::vec2 corner(static_cast<float>(coord.x) * static_cast<float>(info.grid.patch_size), static_cast<float>(coord.z) * static_cast<float>(info.grid.patch_size));
-            for (int z = 0; z < image.height; ++z) {
-                for (int x = 0; x < image.width; ++x) {
-                    const float weight = stroke.strength * stroke.GetWeight(corner + glm::vec2(static_cast<float>(x), static_cast<float>(z)) * step);
+            glm::vec2 low;
+            glm::vec2 high;
+            stroke.GetBounds(low, high);
+            const PointRange range = MakeRange(low - corner, high - corner, step, 0, 0, image.width - 1, image.height - 1);
+            if (range.x1 < range.x0 || range.z1 < range.z0) {
+                continue;
+            }
+            // Point by point of the stroke, not of the picture: a held one has many.
+            const size_t columns = static_cast<size_t>(range.x1 - range.x0 + 1);
+            std::vector<float> shares(columns * static_cast<size_t>(range.z1 - range.z0 + 1), 0.0f);
+            const auto share_at = [&](int x, int z) -> float& { return shares[static_cast<size_t>(z - range.z0) * columns + static_cast<size_t>(x - range.x0)]; };
+            if (stroke.IsHeld()) {
+                for (size_t i = 0; i < stroke.points.size(); ++i) {
+                    const glm::vec2 middle = stroke.points[i] - corner;
+                    const PointRange own = MakeRange(middle - glm::vec2(stroke.radius), middle + glm::vec2(stroke.radius), step, range.x0, range.z0, range.x1, range.z1);
+                    for (int z = own.z0; z <= own.z1; ++z) {
+                        for (int x = own.x0; x <= own.x1; ++x) {
+                            const float away = glm::length(glm::vec2(static_cast<float>(x), static_cast<float>(z)) * step - middle);
+                            share_at(x, z) += stroke.amounts[i] * stroke.GetFade(away / stroke.radius);
+                        }
+                    }
+                }
+                for (float& share : shares) {
+                    share = share > 0.0f ? HeldShare(stroke, share) : 0.0f;
+                }
+            }
+            for (int z = range.z0; z <= range.z1; ++z) {
+                for (int x = range.x0; x <= range.x1; ++x) {
+                    const float weight = stroke.IsHeld() ? share_at(x, z) : stroke.GetShare(corner + glm::vec2(static_cast<float>(x), static_cast<float>(z)) * step);
                     if (weight <= 0.0f) {
                         continue;
                     }
@@ -496,7 +701,16 @@ struct LandWithStrokes::Impl {
                     }
                     float& height = floor.heights[static_cast<size_t>(z) * static_cast<size_t>(floor.width) + static_cast<size_t>(x)];
                     if (stroke.kind == LandStroke::Kind::Raise) {
-                        height += stroke.strength;
+                        float lowered = stroke.strength;
+                        if (stroke.IsHeld()) {
+                            // All that is held within reach of the point.
+                            float seconds = 0.0f;
+                            for (size_t i = 0; i < stroke.points.size(); ++i) {
+                                seconds += glm::length(stroke.points[i] - place) < stroke.radius + 1.5f * floor.spacing ? stroke.amounts[i] : 0.0f;
+                            }
+                            lowered *= seconds;
+                        }
+                        height += lowered;
                     } else if (stroke.kind == LandStroke::Kind::Flatten) {
                         height = std::min(height, stroke.height);
                     }  // smoothing stays above the lowest point around, which the floor is already
@@ -513,8 +727,13 @@ LandWithStrokes::LandWithStrokes(LandSource& base, const std::vector<GroundLayer
     impl_->base_floor = impl_->info.occlusion_floor;
     impl_->kept_count = static_cast<size_t>(std::max(kept_patches, 1));
     impl_->strokes = std::move(strokes);
+    impl_->plant_strokes = Impl::PlantStrokes(impl_->strokes);
     if (!impl_->strokes.empty()) {
-        PutHeights(impl_->strokes, impl_->info.background);
+        for (const std::shared_ptr<const LandStroke>& stroke : impl_->strokes) {
+            if (stroke->IsHeight()) {
+                PutHeights(*stroke, impl_->info.background);
+            }
+        }
         impl_->MakeFloor(impl_->strokes);
     }
 }
@@ -538,7 +757,20 @@ std::set<PatchCoord> LandWithStrokes::SetStrokes(const LandStrokes& strokes) {
     }
     {
         std::lock_guard<std::mutex> lock(impl.mutex);
+        if (same == old.size()) {
+            // Only added to: what is there now is where the changed ones start from.
+            for (const PatchCoord patch : changed) {
+                const auto there = impl.kept.find(patch);
+                if (there != impl.kept.end()) {
+                    impl.starts[patch] = {old.size(), there->second};
+                }
+            }
+        }
+        for (auto start = impl.starts.begin(); start != impl.starts.end();) {
+            start = start->second.count > same || impl.starts.size() > 2 * impl.kept_count ? impl.starts.erase(start) : std::next(start);
+        }
         impl.strokes = strokes;
+        impl.plant_strokes = impl.PlantStrokes(strokes);
         ++impl.version;
         for (const PatchCoord patch : changed) {
             impl.kept.erase(patch);
@@ -547,6 +779,19 @@ std::set<PatchCoord> LandWithStrokes::SetStrokes(const LandStrokes& strokes) {
     }
     impl.MakeFloor(strokes);
     return changed;
+}
+
+void LandWithStrokes::MakeGround(const LandStroke& stroke, PatchCoord patch, Image (&weights)[2]) {
+    const std::shared_ptr<const LandPatch> there = GetPatch(patch);
+    weights[0] = there->weights[0];
+    weights[1] = there->weights[1];
+    impl_->PutGround(stroke, patch, weights);
+}
+
+std::set<PatchCoord> LandWithStrokes::FindTouched(const LandStroke& stroke) const {
+    std::set<PatchCoord> touched;
+    impl_->AddTouched(stroke, touched);
+    return touched;
 }
 
 LandStrokes LandWithStrokes::GetStrokes() const {
@@ -564,20 +809,23 @@ std::shared_ptr<const LandPatch> LandWithStrokes::GetPatch(PatchCoord patch) {
     }
     for (;;) {
         std::uint64_t version = 0;
-        const LandStrokes strokes = impl.Strokes(&version);
-        std::shared_ptr<const LandPatch> made = impl.Make(patch, strokes);
+        Impl::Starts starts;
+        const LandStrokes strokes = impl.Strokes(&version, &starts);
+        const std::map<PatchCoord, std::shared_ptr<const LandPatch>> made = impl.Make(patch, strokes, starts);
         std::lock_guard<std::mutex> lock(impl.mutex);
         if (impl.version != version) {
             continue;  // strokes were exchanged meanwhile
         }
-        if (impl.kept.emplace(patch, made).second) {
-            impl.order.push_back(patch);
-            while (impl.order.size() > impl.kept_count) {
-                impl.kept.erase(impl.order.front());
-                impl.order.pop_front();
+        for (const auto& [one, its] : made) {
+            if (impl.kept.emplace(one, its).second) {
+                impl.order.push_back(one);
             }
         }
-        return made;
+        while (impl.order.size() > impl.kept_count) {
+            impl.kept.erase(impl.order.front());
+            impl.order.pop_front();
+        }
+        return made.at(patch);
     }
 }
 
@@ -589,9 +837,10 @@ std::shared_ptr<const LandPatch> LandWithStrokes::FindPatch(PatchCoord patch) co
 
 float LandWithStrokes::GetKeptShare(glm::vec2 place, const std::string& kind) const {
     float share = 1.0f;
-    for (const std::shared_ptr<const LandStroke>& stroke : impl_->Strokes()) {
+    const std::shared_ptr<const LandStrokes> strokes = impl_->GetPlantStrokes();
+    for (const std::shared_ptr<const LandStroke>& stroke : *strokes) {
         if (stroke->kind == LandStroke::Kind::Clear && (stroke->what.empty() || stroke->what == kind)) {
-            share *= 1.0f - stroke->strength * stroke->GetWeight(place);
+            share *= 1.0f - stroke->GetShare(place);
         }
     }
     return share;
@@ -599,11 +848,12 @@ float LandWithStrokes::GetKeptShare(glm::vec2 place, const std::string& kind) co
 
 float LandWithStrokes::GetAddedShare(glm::vec2 place, const std::string& kind) const {
     float share = 0.0f;
-    for (const std::shared_ptr<const LandStroke>& stroke : impl_->Strokes()) {
+    const std::shared_ptr<const LandStrokes> strokes = impl_->GetPlantStrokes();
+    for (const std::shared_ptr<const LandStroke>& stroke : *strokes) {
         if (stroke->kind == LandStroke::Kind::Clear && (stroke->what.empty() || stroke->what == kind)) {
-            share *= 1.0f - stroke->strength * stroke->GetWeight(place);
+            share *= 1.0f - stroke->GetShare(place);
         } else if (stroke->kind == LandStroke::Kind::Plant && stroke->what == kind) {
-            share = std::max(share, stroke->strength * stroke->GetWeight(place));
+            share = std::max(share, stroke->GetShare(place));
         }
     }
     return share;

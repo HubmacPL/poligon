@@ -1330,7 +1330,7 @@ struct Renderer::Impl {
     void UploadR8(SDL_GPUTexture* texture, const std::uint8_t* values, int resolution);
     // Copies `width` x `height` pixels of `bytes_per_pixel` bytes into one layer of a texture,
     // recorded into the uploads sent before the frame (GetUploadPass).
-    void UploadTextureLayer(SDL_GPUTexture* texture, Uint32 layer, const void* pixels, int width, int height, int bytes_per_pixel);
+    void UploadTextureLayer(SDL_GPUTexture* texture, Uint32 layer, const void* pixels, int width, int height, int bytes_per_pixel, int first_x = 0, int first_y = 0);
     // A terrain's weight arrays for drawing with `material`: a terrain of one map copies the
     // material's weight images into its arrays when they changed.
     void PrepareTerrainWeights(TerrainData& terrain, const TerrainMaterial& material);
@@ -1339,7 +1339,7 @@ struct Renderer::Impl {
     // Captures or lets go of the mouse as the game wants, the window's focus and the debug windows allow.
     void UpdateMouseCapture();
     // Fills one page of a terrain's height array (16-bit, between the page's lowest and highest point).
-    void SetTerrainHeights(TerrainData& terrain, int page, const float* heights, const glm::dvec3& first_point);
+    void SetTerrainHeights(TerrainData& terrain, int page, const float* heights, const glm::dvec3& first_point, float room = 0.0f);
 
     // Data reaches the GPU through a transfer buffer: CPU-visible memory that a copy pass reads from.
     SDL_GPUTransferBuffer* CreateFilledTransferBuffer(const void* data, Uint32 size);

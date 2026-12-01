@@ -192,7 +192,9 @@ bool TextField(const char* label, std::string& value) {
 } // namespace
 
 EditorLand::EditorLand(const CommandUi& ui, Renderer& renderer, AssetLibrary* assets, const std::string& folder, bool synchronous)
-    : ui_(ui), document_(ui.GetCommands().GetDocument()), renderer_(renderer), assets_(assets), folder_(folder), synchronous_(synchronous) {}
+    : ui_(ui), document_(ui.GetCommands().GetDocument()), renderer_(renderer), assets_(assets), folder_(folder), synchronous_(synchronous) {
+    brush_.strength = kRaisePerSecond;
+}
 
 EditorLand::~EditorLand() {
     stop_ = true;

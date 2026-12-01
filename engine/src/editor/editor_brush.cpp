@@ -41,6 +41,14 @@ std::string FormatPoints(const std::vector<glm::vec2>& points) {
     return text;
 }
 
+std::string FormatAmounts(const std::vector<float>& amounts) {
+    std::string text;
+    for (const float amount : amounts) {
+        text += (text.empty() ? "" : " ") + FormatNumber(amount);
+    }
+    return text;
+}
+
 // Whether anything of a level's land can be painted with it.
 bool CheckTarget(EditorDocument& document, const LandStroke& stroke, R& result) {
     if (stroke.kind != LandStroke::Kind::Ground) {
@@ -73,7 +81,8 @@ void EditorApp::AddBrushCommands() {
     commands_.Add({"land.stroke", "Paint on the land", "Draws one stroke on the level's land, along a line of points. It is kept in the level's strokes file; only the patches it touches are computed again.",
                    CommandKind::Change,
                    {kind, Argument("points", "text", "x and z in turn, meters of the map (a world position less the land's, land.status)", true), radius, strength, falloff,
-                    Argument("height", "number", "flatten: meters", false, "the ground's at the first point"), what},
+                    Argument("height", "number", "flatten: meters", false, "the ground's at the first point"), what,
+                    Argument("amounts", "text", "seconds held at each point, as a brush in the scene: strength is then meters per second, or how fast", false, "none: the whole of it along the line")},
                    "", [this](CommandCall& call, R& result) {
                        LandStroke stroke;
                        FindLandStrokeKind(call.Get("kind"), stroke.kind);
@@ -99,6 +108,16 @@ void EditorApp::AddBrushCommands() {
                        }
                        for (size_t i = 0; i < values.size(); i += 2) {
                            stroke.points.emplace_back(values[i], values[i + 1]);
+                       }
+                       std::istringstream amounts(call.Get("amounts"));
+                       for (std::string word; amounts >> word;) {
+                           char* end = nullptr;
+                           stroke.amounts.push_back(std::strtof(word.c_str(), &end));
+                           if (*end != '\0') {
+                               result.Fail("\"" + word + "\" is not a number");
+                               result.error.argument = "amounts";
+                               return;
+                           }
                        }
                        if (document_.GetLevel().world.empty()) {
                            result.Fail("the level has no land (land.add)");
@@ -168,8 +187,8 @@ void EditorApp::AddBrushCommands() {
                            FindLandStrokeKind(call.Get("kind"), brush.kind);
                            if (before != brush.kind) {
                                brush.what.clear();
-                               if (brush.kind != LandStroke::Kind::Raise && before == LandStroke::Kind::Raise) {
-                                   brush.strength = 1.0f;
+                               if ((brush.kind == LandStroke::Kind::Raise) != (before == LandStroke::Kind::Raise)) {
+                                   brush.strength = brush.kind == LandStroke::Kind::Raise ? kRaisePerSecond : 0.5f;
                                }
                                const std::vector<GroundLayer> layers = document_.GetGroundLayers();
                                if (brush.kind == LandStroke::Kind::Ground && !layers.empty()) {
@@ -244,9 +263,9 @@ void EditorLand::BrushTab() {
     ImGui::PushItemWidth(180.0f);
     slider("radius (m)", "radius", brush_.radius, 0.5f, 200.0f);
     if (brush_.kind == LandStroke::Kind::Raise) {
-        slider("meters (Shift: down)", "strength", brush_.strength, -20.0f, 20.0f);
+        slider("meters a second (Shift: down)", "strength", brush_.strength, -20.0f, 20.0f);
     } else {
-        slider("strength", "strength", brush_.strength, 0.0f, 1.0f);
+        slider("speed", "strength", brush_.strength, 0.0f, 1.0f);
     }
     slider("falloff", "falloff", brush_.falloff, 0.0f, 1.0f);
     std::vector<std::string> choices;
@@ -291,7 +310,7 @@ void EditorLand::BrushTab() {
 }
 
 // The place of the brush in the scene; `place` on the land, when the mouse is over it.
-bool EditorLand::Paint(const glm::dvec3* place, bool pressed, bool held, bool inverted) {
+bool EditorLand::Paint(const glm::dvec3* place, bool pressed, bool held, bool inverted, float seconds) {
     if (!IsBrushOn()) {
         return false;
     }
@@ -299,6 +318,8 @@ bool EditorLand::Paint(const glm::dvec3* place, bool pressed, bool held, bool in
         painting_ = true;
         live_ = brush_;
         live_.points.clear();
+        live_.amounts.clear();
+        smooth_time_ = 0.0f;
         if (inverted && live_.kind == LandStroke::Kind::Raise) {
             live_.strength = -live_.strength;
         }
@@ -308,8 +329,28 @@ bool EditorLand::Paint(const glm::dvec3* place, bool pressed, bool held, bool in
     }
     if (painting_ && place != nullptr && held) {
         const glm::vec2 at(static_cast<float>(place->x - shown_level_.world_origin.x), static_cast<float>(place->z - shown_level_.world_origin.z));
-        if (live_.points.empty() || glm::length(live_.points.back() - at) > std::max(0.25f, live_.radius * 0.25f)) {
-            live_.points.push_back(at);
+        // It works while it is held: the time goes to where the mouse is, or along the way it went since. A point
+        // near the last is the last, held longer; smoothing is done again and again instead.
+        float time = std::min(seconds, 0.1f);
+        const bool smooth = live_.kind == LandStroke::Kind::Smooth;
+        if (smooth) {
+            smooth_time_ += time;
+            time = smooth_time_ < 0.04f ? 0.0f : smooth_time_;
+            smooth_time_ = time > 0.0f ? 0.0f : smooth_time_;
+        }
+        if (time > 0.0f) {
+            const float step = std::max(0.2f, live_.radius * 0.15f);
+            const glm::vec2 from = live_.points.empty() ? at : last_place_;
+            const int count = std::clamp(static_cast<int>(std::ceil(glm::length(at - from) / step)), 1, 200);
+            for (int i = 1; i <= count; ++i) {
+                const glm::vec2 here = glm::mix(from, at, static_cast<float>(i) / static_cast<float>(count));
+                if (smooth || live_.points.empty() || glm::length(live_.points.back() - here) > step) {
+                    live_.points.push_back(here);
+                    live_.amounts.push_back(0.0f);
+                }
+                live_.amounts.back() += time / static_cast<float>(count);
+            }
+            last_place_ = at;
         }
     }
     if (painting_ && !held) {
@@ -317,6 +358,7 @@ bool EditorLand::Paint(const glm::dvec3* place, bool pressed, bool held, bool in
         if (!live_.points.empty()) {
             std::map<std::string, std::string> arguments = {{"kind", GetLandStrokeName(live_.kind)}, {"points", FormatPoints(live_.points)}, {"radius", FormatNumber(live_.radius)},
                                                             {"strength", FormatNumber(live_.strength)}, {"falloff", FormatNumber(live_.falloff)}};
+            arguments["amounts"] = FormatAmounts(live_.amounts);
             if (live_.kind == LandStroke::Kind::Flatten) {
                 arguments["height"] = FormatNumber(live_.height);
             }
@@ -334,21 +376,13 @@ void EditorLand::ShowStrokes() {
     if (!land_) {
         return;
     }
-    LandStrokes wanted = document_.GetStrokes();
-    if (painting_ && !live_.points.empty() && live_.what != "-") {
-        const auto now = std::chrono::steady_clock::now();
-        if (now - painted_time_ < std::chrono::milliseconds(120)) {
-            return;
-        }
-        painted_time_ = now;
-        wanted.push_back(std::make_shared<const LandStroke>(live_));
-        // While it is drawn only the ground follows.
-        land_->SetStrokes(wanted, false);
-        shown_strokes_.clear();
-        shown_live_ = true;
-        return;
-    }
+    const LandStrokes wanted = document_.GetStrokes();
     if (painting_) {
+        // While it is drawn only the ground follows, every frame.
+        if (!live_.points.empty() && live_.what != "-") {
+            land_->ShowLive(live_);
+            shown_live_ = true;
+        }
         return;
     }
     if (wanted != shown_strokes_ || shown_live_) {

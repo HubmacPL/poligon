@@ -3,6 +3,7 @@
 // bodies that rest on it, plants of the rules made again when the rules change, and everything
 // let go at the end. Drawn on both backends.
 // Usage: level_land_test d3d12|vulkan OUTPUT_DIRECTORY
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -417,6 +418,35 @@ int main(int argc, char** argv) {
         const double before = land.GetHeight(100.0 + moved.world_origin.x, 400.0 + moved.world_origin.z);
         land.SetStrokes({stroke});
         Expect(std::abs(land.GetHeight(100.0 + moved.world_origin.x, 400.0 + moved.world_origin.z) - before - 3.0) < 0.2, "a stroke goes along");
+        // A stroke shown while it is drawn is what it is afterwards, across patches.
+        for (const poligon::LandStroke::Kind kind : {poligon::LandStroke::Kind::Raise, poligon::LandStroke::Kind::Smooth, poligon::LandStroke::Kind::Flatten, poligon::LandStroke::Kind::Ground}) {
+            auto drawn = std::make_shared<poligon::LandStroke>();
+            drawn->kind = kind;
+            drawn->radius = 20.0f;
+            drawn->strength = kind == poligon::LandStroke::Kind::Raise ? 4.0f : 0.8f;
+            drawn->height = 30.0f;
+            drawn->what = kind == poligon::LandStroke::Kind::Ground ? "ground/rock" : "";
+            double milliseconds = 0.0;
+            for (int i = 0; i < 30; ++i) {
+                drawn->points.push_back(glm::vec2(240.0f + 1.5f * static_cast<float>(i), 250.0f + static_cast<float>(i)));
+                drawn->amounts.push_back(0.04f);
+                const auto begun = std::chrono::steady_clock::now();
+                land.ShowLive(*drawn);
+                milliseconds += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun).count();
+            }
+            std::vector<double> live;
+            for (int i = 0; i < 60; ++i) {
+                live.push_back(land.GetTerrain()->GetHeight(moved.world_origin.x + 230.0 + i, moved.world_origin.z + 235.0 + i));
+            }
+            land.SetStrokes({stroke, drawn});
+            double apart = 0.0;
+            for (int i = 0; i < 60; ++i) {
+                apart = std::max(apart, std::abs(live[static_cast<size_t>(i)] - land.GetTerrain()->GetHeight(moved.world_origin.x + 230.0 + i, moved.world_origin.z + 235.0 + i)));
+            }
+            std::printf("  a %s stroke shown in %.2f ms a frame, %.5f m from what it becomes\n", poligon::GetLandStrokeName(kind), milliseconds / 30.0, apart);
+            Expect(apart < 0.002, "a stroke is shown as it becomes");
+            land.SetStrokes({stroke});
+        }
     }
     // Changed settings are out of date; the same land opens without cooking.
     {

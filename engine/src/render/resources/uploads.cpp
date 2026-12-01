@@ -9,7 +9,7 @@ void Renderer::Impl::UploadR8(SDL_GPUTexture* texture, const std::uint8_t* value
 }
 
 void Renderer::Impl::UploadTextureLayer(SDL_GPUTexture* texture, Uint32 layer, const void* pixels, int width, int height,
-                                        int bytes_per_pixel) {
+                                        int bytes_per_pixel, int first_x, int first_y) {
     const Uint32 size = static_cast<Uint32>(width) * static_cast<Uint32>(height) * static_cast<Uint32>(bytes_per_pixel);
     SDL_GPUTransferBuffer* transfer = CreateFilledTransferBuffer(pixels, size);
     SDL_GPUCopyPass* copy_pass = GetUploadPass();
@@ -20,6 +20,8 @@ void Renderer::Impl::UploadTextureLayer(SDL_GPUTexture* texture, Uint32 layer, c
     SDL_GPUTextureRegion destination{};
     destination.texture = texture;
     destination.layer = layer;
+    destination.x = static_cast<Uint32>(first_x);
+    destination.y = static_cast<Uint32>(first_y);
     destination.w = static_cast<Uint32>(width);
     destination.h = static_cast<Uint32>(height);
     destination.d = 1;
