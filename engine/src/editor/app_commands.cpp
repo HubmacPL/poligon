@@ -340,6 +340,35 @@ void EditorApp::AddFileCommands() {
                        ReadAssetNames();
                        thumbnails_.Clear();
                    }});
+    commands_.Add({"files.delete", "Delete file", "Moves a file of the project to the recycle bin. One that levels, prefabs or the code use stays, unless it is forced; a prefab in use stays always.", CommandKind::File,
+                   {Argument("path", "path", "the file", true), Argument("force", "bool", "1: also one that is used", false, "0")}, "", [this](CommandCall& call, R& result) {
+                       const std::string path = fs::path(call.Get("path")).is_absolute() || project_.folder.empty() ? call.Get("path") : (fs::path(project_.folder) / call.Get("path")).string();
+                       std::string error;
+                       if (!CanDelete(path, error)) {
+                           result.Fail(error);
+                           result.error.argument = "path";
+                           return;
+                       }
+                       const std::vector<std::string> users = FindUsers(path);
+                       const bool is_prefab = fs::path(path).extension() == ".prefab";
+                       if (!users.empty() && (is_prefab || !call.GetBool("force", false))) {
+                           result.Fail("it is used by " + users[0] + (users.size() > 1 ? " and " + std::to_string(users.size() - 1) + " more" : "") +
+                                           (is_prefab ? ": delete those entities or unpack them first" : ""),
+                                       users);
+                           result.error.argument = "path";
+                           return;
+                       }
+                       if (!MoveToRecycleBin(path)) {
+                           result.Fail("cannot delete " + path);
+                           result.error.argument = "path";
+                           return;
+                       }
+                       result.message = "in the recycle bin: " + path;
+                       ReadAssetNames();
+                       thumbnails_.Clear();
+                       seen_prefabs_ = new_prefabs_ = LookAtFiles(config_.prefab_folder, ".prefab");
+                       document_.RefreshPrefabs(error);
+                   }});
     CommandParameter folder = Argument("folder", "text", "what to show", true);
     folder.choices = {"Levels", "Prefabs", "Materials", "Models", "Sounds", "Project"};
     commands_.Add({"files.show", "Show files", "Shows a part of the project in the Files window.", CommandKind::View,

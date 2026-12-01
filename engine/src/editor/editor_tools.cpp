@@ -142,8 +142,24 @@ void EditorApp::ItemTile(const Item& item, float size) {
             DropItem(item, FindPlace(GetRay(GetViewCamera(), 0.5f, 0.5f, scene_size_.x / std::max(1.0f, scene_size_.y))));
         }
     }
-    if (item.kind == ItemKind::Prefab && ImGui::BeginPopupContextItem("tile_menu")) {
-        ui_.MenuItem("prefab.open", {{"prefab", item.name}});
+    const std::string file = item.kind == ItemKind::Prefab ? (fs::path(config_.prefab_folder) / (item.name + ".prefab")).string()
+                             : item.kind == ItemKind::Material ? MaterialPath(item.name) : item.kind == ItemKind::Folder ? std::string() : item.path;
+    if (!file.empty() && ImGui::BeginPopupContextItem("tile_menu")) {
+        if (item.kind == ItemKind::Prefab) {
+            ui_.MenuItem("prefab.open", {{"prefab", item.name}});
+        } else if (item.kind == ItemKind::Level) {
+            ui_.MenuItem("level.open", {{"path", item.name}});
+        } else if (item.kind == ItemKind::Material) {
+            ui_.MenuItem("material.show", {{"name", item.name}}, "Edit");
+        }
+        if (item.kind != ItemKind::Image) {
+            ui_.MenuItem("files.open", {{"path", file}}, "Open in a text editor");
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Delete...")) {  // view: asks; files.delete is in the question
+            delete_asked_ = file;
+            delete_users_ = FindUsers(file);
+        }
         ImGui::EndPopup();
     }
     ShowTooltip(item.name + (item.kind == ItemKind::File ? "\ndouble click: open in a text editor" : draggable ? item.kind == ItemKind::Level ? "\ndouble click: open" : item.kind == ItemKind::Material ? "\ndrag onto an entity; double click: edit" : "\ndrag into the scene, or double click: in the middle of the view" : ""));
@@ -480,6 +496,39 @@ void EditorApp::CommandList() {
 // --- Questions ---
 
 void EditorApp::Dialogs() {
+    if (!delete_asked_.empty()) {
+        ImGui::OpenPopup("Delete");
+        if (ImGui::BeginPopupModal("Delete", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            std::string error;
+            const bool can = CanDelete(delete_asked_, error);
+            const bool is_prefab = fs::path(delete_asked_).extension() == ".prefab";
+            ImGui::TextUnformatted(delete_asked_.c_str());
+            if (!can) {
+                ImGui::TextUnformatted(error.c_str());
+            }
+            for (size_t i = 0; i < delete_users_.size() && i < 12; ++i) {
+                ImGui::Text("used by %s", delete_users_[i].c_str());
+            }
+            if (delete_users_.size() > 12) {
+                ImGui::Text("and %d more", static_cast<int>(delete_users_.size()) - 12);
+            }
+            bool close = false;
+            if (can && is_prefab && !delete_users_.empty()) {
+                ImGui::TextUnformatted("Delete those entities first, or unpack them (right click in the Level window).");
+            } else if (can) {
+                close = ui_.Button("files.delete", {{"path", delete_asked_}, {"force", "1"}}, "Move to the recycle bin");
+                ImGui::SameLine();
+            }
+            if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {  // view: nothing is done
+                close = true;
+            }
+            if (close) {
+                delete_asked_.clear();
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::EndPopup();
+        }
+    }
     if (ask_unsaved_) {
         ImGui::OpenPopup("Unsaved changes");
         if (ImGui::BeginPopupModal("Unsaved changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {

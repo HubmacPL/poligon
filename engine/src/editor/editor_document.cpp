@@ -4,6 +4,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
 #include <set>
 #include <sstream>
 
@@ -78,6 +79,8 @@ WorldTransform ComposeTransform(const WorldTransform& parent, const Transform& l
 struct EditorDocument::Impl {
     SceneServices services;
     PrefabSource prefabs;
+    std::map<std::string, std::string> known_prefabs;  // their texts as last read
+    bool restoring = false;
     MaterialSource materials;
     std::shared_ptr<const NavMesh> nav_mesh;
     std::function<void(Scene&)> register_components;
@@ -280,7 +283,19 @@ struct EditorDocument::Impl {
         world = std::make_unique<flecs::world>();
         RegisterEngineTypes(*world);
         scene = std::make_unique<Scene>(*world, services);
-        scene->SetPrefabSource(prefabs);
+        scene->SetPrefabSource([this](const std::string& name, std::string& text) {
+            if (prefabs && prefabs(name, text)) {
+                known_prefabs[name] = text;
+                return true;
+            }
+            // A step of the history may hold one whose file was deleted since.
+            const auto known = known_prefabs.find(name);
+            if (!restoring || known == known_prefabs.end()) {
+                return false;
+            }
+            text = known->second;
+            return true;
+        });
         scene->SetMaterialSource(materials);
         scene->SetNavMesh(nav_mesh);
         if (register_components) {
@@ -292,7 +307,9 @@ struct EditorDocument::Impl {
     void Restore(const Snapshot& snapshot, std::vector<std::string>* named = nullptr) {
         std::string error;
         std::vector<std::string> left_out;
+        restoring = true;
         Load(snapshot.text, error, named != nullptr ? named : &left_out);
+        restoring = false;
         strokes = snapshot.strokes;
         for (const std::string& entity_path : snapshot.selected_entities) {
             const flecs::entity entity = Find(entity_path);

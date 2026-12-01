@@ -245,6 +245,21 @@ try {
         Press 'level.new discard=1'
         Press 'level.open path=start.level discard=1'
         Press 'window.reset_layout'
+        # Files deleted: a prefab that is used is not; undoing to a step that had it gives its entity back.
+        $null = Send 'prefab.save', 'entity=sign', 'name=once', 'replace=0'
+        Expect (Test-Path "$Folder\prefabs\once.prefab") 'a prefab nothing uses'
+        $null = Send 'entity.add_prefab', 'prefab=once'
+        $used = Send 'files.delete', 'path=prefabs/once.prefab', 'force=1'
+        Expect (-not $used.ok -and $used.error.allowed[0] -match 'here' -and (Test-Path "$Folder\prefabs\once.prefab")) 'one that is used stays'
+        $added = ((Send 'entity.list').data | Where-Object { $_.prefab -eq 'once' }).path
+        $null = Send 'entity.delete', "entity=$added"
+        Press 'files.delete path=prefabs/once.prefab'
+        Expect (-not (Test-Path "$Folder\prefabs\once.prefab") -and (Send 'files.list').data.prefabs -notcontains 'once') 'it is deleted, and not in the list'
+        $before = @((Send 'entity.list').data).Count
+        Expect ((Send 'history.undo', 'steps=1').ok -and @((Send 'entity.list').data).Count -eq $before + 1) 'undone to when it was there: nothing is lost'
+        $null = Send 'history.redo', 'steps=1'
+        Expect (-not (Send 'files.delete', 'path=levels/start.level').ok -and -not (Send 'files.delete', 'path=build_game.poligon').ok -and -not (Send 'files.delete', 'path=src/scripts/spinner.cpp').ok -and
+            -not (Send 'files.delete', "path=$env:WINDIR\win.ini").ok) 'what is open, the project, a script that is called and what is outside stay'
         Expect ((Send 'editor.info').ok) 'it still answers'
     }
 

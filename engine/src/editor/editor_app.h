@@ -147,6 +147,12 @@ private:
     void FinishBuild();
     void FillBuildResult(CommandResult& result) const;
     bool StartGame(std::string& error);
+    // Files of the project deleted (editor_files.cpp).
+    bool CanDelete(const std::string& path, std::string& error) const;
+    std::vector<std::string> FindUsers(const std::string& path);
+    static bool MoveToRecycleBin(const std::string& path);
+    std::string delete_asked_;                // the file asked about
+    std::vector<std::string> delete_users_;  // and what uses it
     bool OpenFile(const std::string& file, int line_number, std::string& error) const;
     std::string FindScript(const std::string& component) const;  // its .cpp, empty when there is none
     void AddBuildCommands();
