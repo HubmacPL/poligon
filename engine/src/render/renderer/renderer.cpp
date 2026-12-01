@@ -591,7 +591,8 @@ bool Renderer::ReplaceMaterialShader(MaterialShaderHandle shader, const ShaderPa
     MaterialShaderData& data = impl_->material_shaders[shader.id];
     if (package.paths != data.package.paths || package.flags != data.package.flags) {
         // What is drawn with it may not be what it is for now.
-        if ((data.package.paths & ~package.paths) != 0 || ((package.flags ^ data.package.flags) & (kShaderVertexExtra | kShaderBlend)) != 0) {
+        const bool loses_blend = (data.package.flags & kShaderBlendOptional) != 0 && (package.flags & kShaderBlendOptional) == 0;
+        if (loses_blend || (data.package.paths & ~package.paths) != 0 || ((package.flags ^ data.package.flags) & (kShaderVertexExtra | kShaderBlend)) != 0) {
             error = "shader '" + package.name + "': its draw paths or the way it is drawn changed; start again to use it";
             return false;
         }

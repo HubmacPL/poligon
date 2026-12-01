@@ -1097,6 +1097,7 @@ struct Renderer::Impl {
     // Fatal errors for a material that cannot be drawn the way it is asked to be: a destroyed
     // shader or texture, a path the shader was not built for, a mesh without the extra stream.
     void CheckMaterial(const char* caller, const Material& material, MeshKind kind, const Mesh* mesh) const;
+    std::string FindPathProblem(const Material& material, MeshKind kind, const Mesh* mesh) const;
     // Only that the shader and the textures are alive.
     void CheckMaterialValues(const char* caller, const Material& material) const;
     // A material shader's MaterialParameters for a draw: the shader's current values, with the

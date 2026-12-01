@@ -212,6 +212,7 @@ std::string ShaderBuilder::MakeSource(const std::string& name) {
            ": a material shader (Poligon, docs/en/shaders.md). Vertex, Light and Ambient may be added the same\n"
            "// way; what is left out is the engine's.\n"
            "#define MATERIAL_PATHS (MATERIAL_PATH_MESH | MATERIAL_PATH_SKINNED | MATERIAL_PATH_INSTANCED)\n"
+           "#define MATERIAL_BLEND_OPTIONAL  // its materials may be see-through (blend Blend)\n"
            "#define MATERIAL_HAS_SURFACE\n"
            "#define MATERIAL_HAS_PARAMETERS\n"
            "\n"

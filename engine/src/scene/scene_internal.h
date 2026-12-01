@@ -94,6 +94,7 @@ struct Scene::Impl {
     std::map<MadeKey, MadeMaterials> made_materials;
     static MadeKey GetMadeKey(std::uint64_t model, const MaterialOverride& over);
     const MaterialAsset* GetMaterialAsset(Scene& scene, AssetRef material);
+    std::string FindProblem(const LoadedModel* model, size_t index, const Material& material) const;
     std::map<std::string, EntityBlock> prefabs;
     std::map<std::string, EntityBlock> old_prefabs;  // before ForgetPrefabs
     std::map<std::string, std::shared_ptr<PrefabBase>> prefab_bases;  // what each prefab gives, once made

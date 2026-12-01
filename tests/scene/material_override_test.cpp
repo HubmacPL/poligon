@@ -111,6 +111,8 @@ int main(int argc, char** argv) {
         files["glow"] = "poligon-material 1\nemissive 0 1 0 1\nemissive_strength 2\n";
         files["paint"] = "poligon-material 1\nshader paint\n";
         files["blue_paint"] = "poligon-material 1\nshader paint\nparameter tint 0 0 1\n";
+        files["glass"] = "poligon-material 1\nshader paint\nblend Blend\n";
+        files["clear"] = "poligon-material 1\ncolor 1 0 0 0.25\nblend Blend\n";
         files["wrong"] = "poligon-material 1\nshader nothing\ncolor 1 0 0 1\n";
         scene.SetMaterialSource([&files](const std::string& name, std::string& text) {
             text = files[name];
@@ -144,6 +146,12 @@ int main(int argc, char** argv) {
         pixel = give("blue_paint");
         Expect(pixel.blue > 100 && pixel.green < 60, "a value the material sets");
         Expect(scene.GetMaterialErrors().empty(), "nothing is wrong so far");
+        // Blended, by a shader that was not built for it: told, and drawn solid.
+        pixel = give("glass");
+        Expect(scene.GetMaterialErrors().count("glass") == 1 && scene.GetMaterialErrors().at("glass").find("MATERIAL_BLEND_OPTIONAL") != std::string::npos, "a shader that cannot blend is told");
+        Expect(pixel.green > 100 && pixel.red < 60, "and its material drawn solid");
+        pixel = give("clear");
+        Expect(scene.GetMaterialErrors().count("clear") == 0 && pixel.red < 200, "the engine's own blends");
         give("wrong");
         Expect(scene.GetMaterialErrors().count("wrong") == 1, "a shader that is not there is told");
         give("nowhere");

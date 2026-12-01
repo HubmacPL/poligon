@@ -1266,6 +1266,9 @@ public:
         double create_milliseconds = 0.0;
     };
     MaterialShaderInfo GetMaterialShaderInfo(MaterialShaderHandle shader) const;
+    // Why DrawMesh (or DrawSkinnedMesh) would refuse to draw the mesh with this material, which is a fatal
+    // error there: a shader that was not built for it. Empty: it would not. For materials made of files.
+    std::string FindMaterialProblem(const Material& material, MeshHandle mesh, bool skinned) const;
     // Sets a material shader's parameter for every material of that shader that has not set it
     // itself (Material::SetParameter, a `parameter` line of the asset list,
     // PlantSettings::shader_parameters): what the shader's kMaterialDefaults gave until now, for a

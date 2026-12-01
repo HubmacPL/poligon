@@ -316,6 +316,22 @@ const MaterialAsset* Scene::Impl::GetMaterialAsset(Scene& scene, AssetRef materi
     return nullptr;
 }
 
+// What is drawn with a model's material (or a shape) and cannot be.
+std::string Scene::Impl::FindProblem(const LoadedModel* model, size_t index, const Material& material) const {
+    if (model == nullptr) {
+        return services.renderer->FindMaterialProblem(material, cube_mesh, false);
+    }
+    for (size_t mesh = 0; mesh < model->render.meshes.size(); ++mesh) {
+        if (model->render.mesh_material_index[mesh] == static_cast<int>(index)) {
+            const std::string problem = services.renderer->FindMaterialProblem(material, model->render.meshes[mesh], model->render.mesh_is_skinned[mesh] != 0);
+            if (!problem.empty()) {
+                return problem;
+            }
+        }
+    }
+    return std::string();
+}
+
 void Scene::SetMaterialSource(MaterialSource source) {
     impl_->material_source = std::move(source);
     ForgetMaterials();
@@ -376,9 +392,23 @@ void Scene::LoadMaterials() {
                 }
                 any = true;
                 std::string error;
-                if (!ApplyMaterial(*asset, *impl.services.renderer, impl.services.assets, made.materials[i], error) &&
-                    impl.material_errors.emplace(GetAssetName(material), error).second) {
-                    std::fprintf(stderr, "scene: material %s: %s\n", GetAssetName(material).c_str(), error.c_str());
+                const Material before = made.materials[i];
+                const auto tell = [&](const std::string& what) {
+                    if (impl.material_errors.emplace(GetAssetName(material), what).second) {
+                        std::fprintf(stderr, "scene: material %s: %s\n", GetAssetName(material).c_str(), what.c_str());
+                    }
+                };
+                if (!ApplyMaterial(*asset, *impl.services.renderer, impl.services.assets, made.materials[i], error)) {
+                    tell(error);
+                }
+                // One its shader was not built for would be a fatal error where it is drawn: solid, or the one before.
+                std::string problem = impl.FindProblem(model, i, made.materials[i]);
+                if (!problem.empty()) {
+                    tell(problem);
+                    made.materials[i].blend = BlendMode::Opaque;
+                    if (!impl.FindProblem(model, i, made.materials[i]).empty()) {
+                        made.materials[i] = before;
+                    }
                 }
                 made.sets_color = made.sets_color || asset->Find("color") != nullptr;
             }

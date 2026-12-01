@@ -235,6 +235,11 @@ try {
         Press 'material.set name=pressed member=roughness value=0.3'
         Press 'shader.new name=pressed_shader'
         Press 'shader.build' 'shader.status'
+        Press 'material.set name=pressed member=shader value=pressed_shader'
+        Press 'material.set name=pressed member=blend value=Blend'
+        Expect ((Send 'material.picture', 'name=pressed', "path=$Folder\pressed.png").ok) 'a material of a new shader, blended'
+        [IO.File]::WriteAllText("$Folder\shaders\pressed_shader.material.hlsl", [IO.File]::ReadAllText("$Folder\shaders\pressed_shader.material.hlsl").Replace('#define MATERIAL_BLEND_OPTIONAL', '//'))
+        Press 'shader.build' 'shader.status'
         Press 'project.cook'
         Press 'nav.build'
         Press 'play.start build=0'

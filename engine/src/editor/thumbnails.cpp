@@ -172,6 +172,10 @@ bool Thumbnails::Draw(const std::string& kind, const std::string& name, int size
     }
     renderer_.ResizeRenderTarget(target_, size, size);
     scene.LoadMaterials();
+    if (kind == "material" || kind == "material_large") {
+        const auto wrong = scene.GetMaterialErrors().find(name);
+        material_errors_[name] = wrong != scene.GetMaterialErrors().end() ? wrong->second : std::string();
+    }
     DirectionalLight light;
     light.direction = {-0.4f, -0.8f, -0.6f};
     Environment environment;

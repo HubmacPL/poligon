@@ -812,8 +812,11 @@ void EditorApp::MaterialWindow() {
     }
     const auto& errors = document_.GetScene().GetMaterialErrors();
     const auto error = errors.find(name);
-    if (error != errors.end()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s", error->second.c_str());
+    const std::string wrong = error != errors.end() ? error->second : thumbnails_.GetMaterialError(name);
+    if (!wrong.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.35f, 0.3f, 1.0f));
+        ImGui::TextWrapped("%s", wrong.c_str());
+        ImGui::PopStyleColor();
     }
     for (const MaterialMember& member : ListMembers(material)) {
         MaterialWidget(name, material, member);

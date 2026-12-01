@@ -291,21 +291,42 @@ DrawUniforms Renderer::Impl::MakeDrawUniforms(const DrawCommand& command) const 
     return draw;
 }
 
-void Renderer::Impl::CheckMaterial(const char* caller, const Material& material, MeshKind kind, const Mesh* mesh) const {
-    CheckMaterialValues(caller, material);
+std::string Renderer::Impl::FindPathProblem(const Material& material, MeshKind kind, const Mesh* mesh) const {
     const MaterialShaderData& shader = ShaderOf(material);
     const char* path_names[kMeshKindCount] = {"MATERIAL_PATH_MESH", "MATERIAL_PATH_SKINNED", "MATERIAL_PATH_INSTANCED"};
     const std::uint32_t path_bits[kMeshKindCount] = {kShaderPathMesh, kShaderPathSkinned, kShaderPathInstanced};
+    const auto named = [&shader] { return "material shader '" + shader.package.name + "'"; };
     if ((shader.package.paths & path_bits[kind]) == 0) {
-        FatalError((std::string(caller) + ": material shader '" + shader.package.name + "' was not built for this draw path (" +
-                    path_names[kind] + " in its MATERIAL_PATHS)")
-                       .c_str());
+        return named() + " was not built for this draw path (" + path_names[kind] + " in its MATERIAL_PATHS)";
+    }
+    if (kind != kInstanced && material.blend == BlendMode::Blend && (shader.package.flags & (kShaderBlend | kShaderBlendOptional)) == 0) {
+        return named() + " was not built for blended materials (#define MATERIAL_BLEND_OPTIONAL in it)";
     }
     if (mesh != nullptr && (shader.package.flags & kShaderVertexExtra) != 0 && mesh->extra_buffer == nullptr) {
-        FatalError((std::string(caller) + ": material shader '" + shader.package.name +
-                    "' reads the extra vertex stream (MATERIAL_VERTEX_EXTRA), and this mesh was made without one")
-                       .c_str());
+        return named() + " reads the extra vertex stream (MATERIAL_VERTEX_EXTRA), and this mesh was made without one";
     }
+    return std::string();
+}
+
+void Renderer::Impl::CheckMaterial(const char* caller, const Material& material, MeshKind kind, const Mesh* mesh) const {
+    CheckMaterialValues(caller, material);
+    if (material.shader.id == 0) {
+        return;  // the engine's own draws everything
+    }
+    const std::string problem = FindPathProblem(material, kind, mesh);
+    if (!problem.empty()) {
+        FatalError((std::string(caller) + ": " + problem).c_str());
+    }
+}
+
+std::string Renderer::FindMaterialProblem(const Material& material, MeshHandle mesh, bool skinned) const {
+    if (material.shader.id >= impl_->material_shaders.size() || !impl_->material_shaders[material.shader.id].alive) {
+        return "its shader is not there";
+    }
+    if (mesh.id == 0 || mesh.id > impl_->meshes.size()) {
+        return "there is no mesh";
+    }
+    return impl_->FindPathProblem(material, skinned ? kSkinned : kRigid, &impl_->meshes[mesh.id - 1]);
 }
 
 void Renderer::Impl::CheckMaterialValues(const char* caller, const Material& material) const {
