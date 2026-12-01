@@ -207,6 +207,47 @@ try {
     $null = Send 'play.stop'
     Expect ((Send 'keys.reset').ok -and -not (Test-Path "$Folder\bindings.txt")) 'the game''s own again'
 
+    # Buttons: commands in the middle of a frame, where no texture may be destroyed.
+    if ($Window) {
+        function Press([string]$command, [string]$until = '') {
+            $escaped = $command.Replace('"', '\"')
+            Expect ((Send 'window.press', "command=$escaped").ok) "pressed: $command"
+            Start-Sleep -Milliseconds 400
+            if ($until -ne '') {
+                for ($i = 0; $i -lt 300 -and (Send $until).message -match 'running|building'; $i++) { Start-Sleep -Milliseconds 100 }
+            }
+            Expect (-not $process.HasExited) "the editor goes on after $command"
+        }
+        foreach ($folderName in 'Prefabs', 'Materials', 'Project') { Press "files.show folder=$folderName" }
+        Press 'prefab.save entity=player name=pressed'
+        Expect (Test-Path "$Folder\prefabs\pressed.prefab") 'a prefab is saved by a button'
+        Press 'entity.add_prefab prefab=pressed'
+        Press 'level.save'
+        Press 'prefab.open prefab=pressed'
+        Expect ((Send 'editor.info').message -match 'pressed.prefab') 'it is open'
+        Press 'prefab.close'
+        Press 'prefab.refresh'
+        Press 'files.refresh'
+        Press 'history.undo'
+        Press 'material.new name=pressed'
+        Press 'material.show name=pressed'
+        Press 'entity.set_material entity=sign material=pressed'
+        Press 'material.set name=pressed member=roughness value=0.3'
+        Press 'shader.new name=pressed_shader'
+        Press 'shader.build' 'shader.status'
+        Press 'project.cook'
+        Press 'nav.build'
+        Press 'play.start build=0'
+        Press 'play.toggle' 'build.status'
+        Press 'build.run' 'build.status'
+        Press 'level.save'
+        Press 'level.reload'
+        Press 'level.new discard=1'
+        Press 'level.open path=start.level discard=1'
+        Press 'window.reset_layout'
+        Expect ((Send 'editor.info').ok) 'it still answers'
+    }
+
     # Play builds first, and starts the game with the level as it is here.
     $null = Send 'entity.add', 'name=only_here'
     Edit-File 'game.cpp' 'void OnCreateWorld() override {' "void OnStart() override {`n        if (GetScene().FindEntity(`"only_here`")) { std::ofstream(`"$($Folder.Replace('\', '/'))/played.txt`") << `"played`"; }`n    }`n    void OnCreateWorld() override {"

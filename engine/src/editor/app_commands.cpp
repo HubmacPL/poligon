@@ -743,6 +743,20 @@ void EditorApp::AddProgramCommands() {
                    }});
     commands_.Add({"window.reset_layout", "Reset layout", "Docks the windows as they are the first time.", CommandKind::View, {}, "", [this](CommandCall&, R&) { reset_layout_ = true; }});
     commands_.Add({"window.command_list", "Commands...", "Every command, found by typing.", CommandKind::View, {}, "Ctrl+P", [this](CommandCall&, R&) { command_list_ = true; }});
+    commands_.Add({"window.press", "Press a button", "Runs a command as a button of the windows does: while a frame is drawn, with the questions a person is asked. For tests.", CommandKind::View,
+                   {Argument("command", "text", "the command with its arguments", true)}, "", [this](CommandCall& call, R& result) {
+                       CommandCall press;
+                       std::string error;
+                       if (headless_) {
+                           result.Fail("there is no window");
+                       } else if (!ParseCommand(call.Get("command"), press, error)) {
+                           result.Fail(error);
+                           result.error.argument = "command";
+                       } else {
+                           press.author = call.author;
+                           to_press_.push_back(press);
+                       }
+                   }});
     commands_.Add({"window.picture", "Save a picture of the window", "Saves the editor's window with everything in it, as last drawn, into a PNG file.", CommandKind::File,
                    {Argument("path", "path", "the PNG file", true)}, "", [this](CommandCall& call, R& result) {
                        if (headless_) {

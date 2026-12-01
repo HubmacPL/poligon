@@ -76,6 +76,10 @@ void EditorApp::Windows(const Camera& camera) {
             FatalError("the command list did not close");
         }
     }
+    for (const CommandCall& call : to_press_) {
+        RunPerson(call);
+    }
+    to_press_.clear();
     if (!ImGui::GetIO().WantTextInput) {
         // Escape belongs to an open popup or a handle first; W, E and R fly while the right button is held.
         const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);

@@ -488,8 +488,14 @@ void EditorApp::Dialogs() {
             bool close = false;
             if (!document_.GetPath().empty()) {
                 if (ui_.Button("level.save", {}, "Save")) {
-                    go = !document_.IsDirty();
-                    close = true;
+                    ask_unsaved_ = false;
+                    ImGui::CloseCurrentPopup();
+                    // After it, and only when it could be saved.
+                    pressed_.push_back([this, call = asked_] {
+                        if (!document_.IsDirty()) {
+                            RunPerson(call);
+                        }
+                    });
                 }
                 ImGui::SameLine();
             }
@@ -535,6 +541,9 @@ void EditorApp::Dialogs() {
         ImGui::OpenPopup("Recover");
         if (ImGui::BeginPopupModal("Recover", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::TextUnformatted("An editor ended before it saved this level. There is a copy of its changes.");
+            if (!crash_text_.empty()) {
+                ImGui::TextDisabled("%s", crash_text_.c_str());
+            }
             const bool restored = ui_.Button("recovery.restore", {}, "Take the copy (Ctrl+Z goes back to the file)");
             ImGui::SameLine();
             const bool discarded = ui_.Button("recovery.discard", {}, "Throw the copy away");

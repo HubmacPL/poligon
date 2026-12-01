@@ -384,9 +384,17 @@ void EditorApp::Frame() {
     renderer_.SetPostSettings(plain);
     renderer_.BeginFrame(Camera{}, DirectionalLight{}, nothing);
     ImGuizmo::BeginFrame();  // only inside the frame Renderer::BeginFrame began
+    in_windows_ = true;
     Windows(camera);
+    in_windows_ = false;
     editor_camera_.Update(camera_, scene_hovered_ && !ImGuizmo::IsUsing());  // inside the frame, or the wheel is lost; for the next picture
     renderer_.EndFrame();
+    // What buttons asked for: textures, meshes and shaders are neither made nor destroyed inside a frame.
+    std::vector<std::function<void()>> pressed;
+    pressed.swap(pressed_);
+    for (const std::function<void()>& run : pressed) {
+        run();
+    }
 }
 
 // Models of things put by hand, loaded when they are first needed.
@@ -746,6 +754,10 @@ bool EditorApp::HandleRequest(const std::string& command, bool as_json, std::str
 }
 
 void EditorApp::RunPerson(const CommandCall& call) {
+    if (in_windows_) {
+        pressed_.push_back([this, call] { RunPerson(call); });
+        return;
+    }
     const Command* command = commands_.Find(call.name);
     if (command != nullptr && !headless_) {
         for (const CommandParameter& parameter : command->parameters) {
@@ -937,7 +949,19 @@ void EditorApp::FindRecovered() {
             recovered_file_ = file.string();
         }
     }
+    crash_text_.clear();
     if (!recovered_file_.empty()) {
+        // Why it ended, when it left a report after the copy (poligon/core/crash_handler.h).
+        char program[MAX_PATH] = {};
+        GetModuleFileNameA(nullptr, program, MAX_PATH);
+        const fs::path report = fs::path(program).replace_extension().string() + "_crash.txt";
+        if (fs::exists(report, ec) && fs::last_write_time(report, ec) >= newest) {
+            std::ifstream file(report);
+            std::string first;
+            std::getline(file, first);
+            crash_text_ = first + "\n(the whole report: " + report.string() + ")";
+            Say(crash_text_, true);
+        }
         Say("an editor ended before it saved this level: recovery.restore takes its copy, recovery.discard throws it away");
     }
 }

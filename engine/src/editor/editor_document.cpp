@@ -1376,7 +1376,6 @@ void EditorDocument::UpdateWorldTransforms() {
     for (const flecs::entity entity : impl.scene->ListEntities(true)) {
         entity.set<WorldTransform>(impl.WorldOf(entity));
     }
-    impl.world->each([&impl](flecs::entity entity, const FromPrefab&) { entity.set<WorldTransform>(impl.WorldOf(entity)); });
 }
 
 Transform EditorDocument::GetObjectTransform(int index) const {

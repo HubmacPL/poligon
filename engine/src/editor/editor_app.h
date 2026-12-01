@@ -113,7 +113,11 @@ private:
     bool OpenProject(const std::string& path, std::string& error);
     bool HandleRequest(const std::string& command, bool as_json, std::string& answer);
     // A person's command: asks about unsaved changes, or for a file, when the command needs it.
+    // Inside the windows' frame: when the frame has ended.
     void RunPerson(const CommandCall& call);
+    bool in_windows_ = false;
+    std::vector<std::function<void()>> pressed_;
+    std::vector<CommandCall> to_press_;  // window.press
     void AskForFile(const CommandCall& call, const std::string& argument);
     void TakeFileDialogs();
     EditorRay GetRay(const Camera& camera, float x, float y, float aspect) const;
@@ -438,6 +442,7 @@ private:
 
     std::chrono::steady_clock::time_point autosave_time_ = std::chrono::steady_clock::now();
     std::string autosaved_text_;
+    std::string crash_text_;      // why it ended, if it said so
     std::string recovered_file_;  // what an editor that did not end cleanly left of this level
 
     // A script of commands that commands.run_script read, to be run after it.
