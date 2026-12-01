@@ -391,19 +391,56 @@ void EditorApp::AddFileCommands() {
                        }
                        result.data = json.EndObject().GetText();
                    }});
-    commands_.Add({"land.add", "Add land", "Gives the level a land of 1 x 1 km (hills with a hollow, grass, flowers), moves the entities to its middle and builds it.", CommandKind::Change, {}, "",
+    commands_.Add({"land.add", "Add land", "Gives the level a land of 1 x 1 km (hills with a hollow, grass, flowers) with its middle at 0 0 and builds it; the entities stay where they are.", CommandKind::Change, {}, "",
                    [this](CommandCall& call, R& result) {
                        land_.AddLand(result);
                        // One undo with the step that puts the entities on it when it is built.
                        call.series = "land.add " + std::to_string(++land_number_);
                    }});
-    commands_.Add({"land.settle", "Put entities on the land", "Raises all entities by one height, so that none is in the ground and they stay as they are to each other.", CommandKind::Change, {}, "",
+    commands_.Add({"land.settle", "Put the land under the entities", "Lowers or raises the land so that no entity is in the ground; the entities stay.", CommandKind::Change, {}, "",
                    [this](CommandCall&, R& result) {
                        if (land_.GetLand() == nullptr) {
                            result.Fail("no land is shown");
                            return;
                        }
                        land_.SettleEntities();
+                   }});
+    commands_.Add({"land.move", "Move the land", "Puts the land elsewhere in the world: nothing is built again. Strokes, plants, water and the player's start go along; entities and things put by hand stay.", CommandKind::Change,
+                   {Argument("position", "position", "where its corner with the smallest x and z goes, x y z", false, "where it is"), Argument("center", "bool", "1: its middle to x 0, z 0", false, "0")}, "",
+                   [this](CommandCall& call, R& result) {
+                       const Level& level = document_.GetLevel();
+                       if (level.world.empty()) {
+                           result.Fail("the level has no land (land.add)");
+                           return;
+                       }
+                       glm::dvec3 origin = level.world_origin;
+                       if (call.Has("position")) {
+                           std::istringstream stream(call.Get("position"));
+                           std::string rest;
+                           if (!(stream >> origin.x >> origin.y >> origin.z) || (stream >> rest) || !std::isfinite(origin.x + origin.y + origin.z)) {
+                               result.Fail("a position is x y z in meters");
+                               result.error.argument = "position";
+                               return;
+                           }
+                       }
+                       if (call.GetBool("center", false)) {
+                           origin.x = origin.z = -0.5 * static_cast<double>(level.terrain.size);
+                       }
+                       document_.SetWorldOrigin(origin);
+                       land_.ShowOrigin();
+                       if (!level.nav_mesh.empty()) {
+                           result.message = "the navigation mesh is as it was (nav.build makes it again)";
+                       }
+                   }});
+    commands_.Add({"land.select", "Select the land", "Shows the land's window, its border and a handle that moves it.", CommandKind::View, {}, "", [this](CommandCall&, R& result) {
+                       if (document_.GetLevel().world.empty()) {
+                           result.Fail("the level has no land (land.add)");
+                           return;
+                       }
+                       document_.ClearSelection();
+                       land_selected_ = true;
+                       closed_windows_.erase("Land");
+                       focus_window_ = "Land";
                    }});
     commands_.Add({"land.build", "Build", "Builds the land with the settings as they are.", CommandKind::File, {}, "", [this](CommandCall&, R& result) { land_.StartBuild(result); }});
     commands_.Add({"land.status", "Land's state", "none, shown, not built, changed (since it was built), generating or cooking.", CommandKind::Query, {}, "",
@@ -412,6 +449,8 @@ void EditorApp::AddFileCommands() {
                        JsonWriter json;
                        json.BeginObject().Key("status").Text(land_.GetStatus());
                        if (LevelLand* land = land_.GetLand()) {
+                           const glm::dvec3 origin = land->GetInfo().world_origin;
+                           json.Key("origin").BeginArray().Number(origin.x).Number(origin.y).Number(origin.z).EndArray();
                            json.Key("patches").Integer(land->GetPatchCount()).Key("plants").Integer(land->GetPlantCount()).Key("water_surfaces").Integer(land->GetWaterSurfaceCount());
                        }
                        result.data = json.EndObject().GetText();

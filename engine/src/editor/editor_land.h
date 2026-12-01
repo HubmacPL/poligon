@@ -53,6 +53,8 @@ public:
     bool Paint(const glm::dvec3* place, bool pressed, bool held, bool inverted);
     void StopBuild(CommandResult& result);
     bool IsBuilding() const { return build_ != Build::None; }
+    // The land shown where the document has it: it is opened there again when that changed.
+    void ShowOrigin();
     // What land.settle does, once the land that land.add asked for is there.
     void SettleEntities();
     // What land.status says: "none", "shown", "not built", "changed", "generating" or "cooking".
@@ -95,6 +97,7 @@ private:
     std::vector<std::string> ground_textures_;
     std::unique_ptr<LevelLand> land_;
     // What the shown land and its plants were made from.
+    Level shown_level_;
     std::string land_key_;
     std::string plant_key_;
     std::string message_;

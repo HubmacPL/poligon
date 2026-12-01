@@ -183,6 +183,7 @@ object rocks/boulder 3538 5112 40 2.2    # asset, x i z na mapie, obrót, skala
 world worlds/forest          # opcjonalnie: ląd jest strumieniowany z tego wypieczonego świata
 world.patch_size 512
 world.background_spacing 64
+world.origin -512 0 -512     # opcjonalnie: gdzie w świecie jest pierwszy róg mapy
 water.wave_strength 0.15    # opcjonalnie: wygląd jezior, WaterMaterial po nazwie
 
 ground ground/forest_floor   # warstwa podłoża: jej tekstury NAZWA_color i NAZWA_normal
@@ -212,7 +213,7 @@ land.Update(camera.position, quality);     // co klatkę przed BeginFrame
 land.Draw(camera);                         // między BeginFrame a EndFrame
 ```
 
-- Poziom ma ląd, gdy podaje świat (`world NAZWA`). Współrzędne świata to współrzędne mapy: x i z w metrach na mapie, y to wysokość mapy.
+- Poziom ma ląd, gdy podaje świat (`world NAZWA`). Mapa leży w świecie od `world.origin X Y Z` (`Level::world_origin`, 0 0 0, gdy brak; połowa rozmiaru poniżej zera daje środek w 0 0): pozycja w świecie minus to miejsce to pozycja na mapie. Inne położenie nie wymaga wypieku. Start gracza i rzeczy postawione ręcznie są w świecie; pociągnięcia pędzla, reguły roślin i warunki na mapie.
 - `LevelLandSettings::folder`: wypieczony świat; wygenerowany ląd leży obok, w `FOLDER_cache`. Pusty: świat jest czytany z assetów tak, jak jest (wydana gra). `CookLevelLand`, `GenerateLevelTerrain` (część powolna) i `IsLevelLandCooked` robią to osobno; działają na dowolnym wątku.
 - `CheckLevelLand` mówi, co jest nie tak z ustawieniami, z których nie da się zrobić lądu (rozmiary i odstępy, które do siebie nie pasują); samo `GenerateTerrain` i łaty kończą wtedy program, więc wszystko tutaj najpierw to sprawdza.
 - Rodzaje roślin: model ze swoimi wierszami `plant_` albo zrobiony przez silnik (`procedural/reed`, `cattail`, `water_lily`, `short_grass`, `meadow_grass`, `flowers`). Brakujący model albo tekstura są pomijane i wymienione w `GetWarnings`; bez tekstur podłoża ląd jest gołą ziemią.

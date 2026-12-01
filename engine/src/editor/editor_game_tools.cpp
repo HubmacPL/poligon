@@ -176,8 +176,9 @@ bool EditorApp::BuildLevelNavMesh(const NavMeshSettings& settings, const glm::dv
         high = glm::max(high, solid.high);
     }
     if (land != nullptr) {
-        low = glm::min(low, glm::dvec3(0.0, 1.0e30, 0.0));
-        high = glm::max(high, glm::dvec3(static_cast<double>(land->GetInfo().size_x), -1.0e30, static_cast<double>(land->GetInfo().size_z)));
+        const glm::dvec3 origin = land->GetInfo().world_origin;
+        low = glm::min(low, glm::dvec3(origin.x, 1.0e30, origin.z));
+        high = glm::max(high, glm::dvec3(origin.x + static_cast<double>(land->GetInfo().size_x), -1.0e30, origin.z + static_cast<double>(land->GetInfo().size_z)));
     }
     if (area_low != nullptr) {
         low.x = area_low->x;
@@ -215,10 +216,11 @@ bool EditorApp::BuildLevelNavMesh(const NavMeshSettings& settings, const glm::dv
         // The land as a grid; nothing where the water is too deep to wade.
         const double size_x = static_cast<double>(land->GetInfo().size_x);
         const double size_z = static_cast<double>(land->GetInfo().size_z);
-        const int x0 = static_cast<int>(std::floor(std::max(box_low.x, 0.0) / step));
-        const int z0 = static_cast<int>(std::floor(std::max(box_low.z, 0.0) / step));
-        const int x1 = static_cast<int>(std::ceil(std::min(box_high.x, size_x) / step));
-        const int z1 = static_cast<int>(std::ceil(std::min(box_high.z, size_z) / step));
+        const glm::dvec3 origin = land->GetInfo().world_origin;
+        const int x0 = static_cast<int>(std::floor(std::max(box_low.x - origin.x, 0.0) / step));
+        const int z0 = static_cast<int>(std::floor(std::max(box_low.z - origin.z, 0.0) / step));
+        const int x1 = static_cast<int>(std::ceil(std::min(box_high.x - origin.x, size_x) / step));
+        const int z1 = static_cast<int>(std::ceil(std::min(box_high.z - origin.z, size_z) / step));
         if (x1 <= x0 || z1 <= z0) {
             return;
         }
@@ -227,8 +229,8 @@ bool EditorApp::BuildLevelNavMesh(const NavMeshSettings& settings, const glm::dv
         std::vector<char> wet;
         for (int z = z0; z <= z1; ++z) {
             for (int x = x0; x <= x1; ++x) {
-                const double px = std::min(x * step, size_x);
-                const double pz = std::min(z * step, size_z);
+                const double px = origin.x + std::min(x * step, size_x);
+                const double pz = origin.z + std::min(z * step, size_z);
                 points.emplace_back(px, land->GetHeight(px, pz), pz);
                 wet.push_back(land->GetWaterDepth(px, pz) > 0.7f ? 1 : 0);
             }

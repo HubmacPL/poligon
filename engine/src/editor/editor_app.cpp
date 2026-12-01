@@ -141,6 +141,9 @@ EditorApp::EditorApp(const EditorConfig& config, Project& project, const std::st
             }
             seen_prefabs_ = new_prefabs_ = now;
         }
+        if (call.name.compare(0, 10, "selection.") == 0) {
+            land_selected_ = false;
+        }
         const bool quiet = command != nullptr && (command->kind == CommandKind::View || command->kind == CommandKind::Query) && call.author == "person";
         if (quiet && result.ok && result.message.empty()) {
             return;

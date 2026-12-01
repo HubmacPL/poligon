@@ -417,6 +417,9 @@ private:
     // A command that waits for an answer: about unsaved changes, or for its arguments in the list.
     bool ask_unsaved_ = false;
     CommandCall asked_;
+    bool land_selected_ = false;
+    glm::dvec3 land_drag_{0.0};  // how far the handle has taken it; moved when it is let go
+    void LandHandle(const Camera& camera, const ImVec2& corner, const ImVec2& size);
     char entity_filter_[128] = {};         // of the list of entities of a reference
     flecs::entity_t pressed_entity_ = 0;  // in the level's tree, until the button goes up
     bool command_list_ = false;

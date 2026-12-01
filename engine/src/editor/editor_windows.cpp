@@ -481,7 +481,10 @@ void EditorApp::Handles(const Camera& camera, const ImVec2& corner, const ImVec2
     const float snap[3] = {step, step, step};
 
     const EditorSelection selection = document_.GetSelection();
-    if (selection.entity && selection.entity.is_alive()) {
+    land_selected_ = land_selected_ && selection.IsEmpty() && !document_.GetLevel().world.empty();
+    if (land_selected_) {
+        LandHandle(camera, corner, size);
+    } else if (selection.entity && selection.entity.is_alive()) {
         const WorldTransform place = document_.GetWorldTransform(selection.entity);
         glm::mat4 matrix = glm::translate(glm::mat4(1.0f), glm::vec3(place.position - camera.position)) * glm::mat4_cast(place.rotation) *
                            glm::scale(glm::mat4(1.0f), place.scale);
@@ -584,6 +587,60 @@ void EditorApp::Handles(const Camera& camera, const ImVec2& corner, const ImVec2
             }
             commands_.RunLive(call);
         }
+    }
+}
+
+// The land's border and a handle in its middle. It is opened again where it goes, so only when the handle is
+// let go; until then its border shows where.
+void EditorApp::LandHandle(const Camera& camera, const ImVec2& corner, const ImVec2& size) {
+    LevelLand* land = land_.GetLand();
+    if (land == nullptr || land->GetTerrain() == nullptr) {
+        return;
+    }
+    const LandInfo& info = land->GetInfo();
+    const glm::mat4 view = glm::lookAt(glm::vec3(0.0f), glm::vec3(glm::normalize(camera.target - camera.position)), camera.up);
+    const glm::mat4 projection = glm::perspective(glm::radians(camera.vertical_fov_degrees), size.x / size.y, 0.1f, 20000.0f);
+    const auto on_land = [&](double share_x, double share_z) {
+        glm::dvec3 at = info.world_origin + glm::dvec3(share_x * static_cast<double>(info.size_x), 0.0, share_z * static_cast<double>(info.size_z));
+        at.y = land->GetTerrain()->GetHeight(at.x, at.z);
+        return at + land_drag_;
+    };
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(corner, ImVec2(corner.x + size.x, corner.y + size.y), true);
+    const int kSteps = 48;  // on a side
+    ImVec2 before(0.0f, 0.0f);
+    bool has_before = false;
+    for (int i = 0; i <= 4 * kSteps; ++i) {
+        const double along = static_cast<double>(i % kSteps) / kSteps;
+        const int side = (i / kSteps) % 4;
+        const glm::dvec3 at = side == 0 ? on_land(along, 0.0) : side == 1 ? on_land(1.0, along) : side == 2 ? on_land(1.0 - along, 1.0) : on_land(0.0, 1.0 - along);
+        const glm::vec4 clip = projection * view * glm::vec4(glm::vec3(at - camera.position), 1.0f);
+        if (clip.w <= 0.1f) {
+            has_before = false;
+            continue;
+        }
+        const ImVec2 now(corner.x + (clip.x / clip.w * 0.5f + 0.5f) * size.x, corner.y + (0.5f - clip.y / clip.w * 0.5f) * size.y);
+        if (has_before) {
+            draw->AddLine(before, now, IM_COL32(255, 220, 80, 255), 2.0f);
+        }
+        before = now;
+        has_before = true;
+    }
+    draw->PopClipRect();
+
+    const glm::dvec3 middle = on_land(0.5, 0.5);
+    glm::mat4 matrix = glm::translate(glm::mat4(1.0f), glm::vec3(middle - camera.position));
+    const float snap[3] = {grid_step_, grid_step_, grid_step_};
+    const bool snapping = snap_ != ImGui::GetIO().KeyCtrl;
+    if (ImGuizmo::Manipulate(&view[0][0], &projection[0][0], ImGuizmo::TRANSLATE, ImGuizmo::WORLD, &matrix[0][0], nullptr, snapping ? snap : nullptr)) {
+        land_drag_ += camera.position + glm::dvec3(glm::vec3(matrix[3])) - middle;
+    }
+    if (!ImGuizmo::IsUsing() && land_drag_ != glm::dvec3(0.0)) {
+        const glm::dvec3 origin = document_.GetLevel().world_origin + land_drag_;
+        land_drag_ = glm::dvec3(0.0);
+        char text[128];
+        std::snprintf(text, sizeof(text), "%.10g %.10g %.10g", origin.x, origin.y, origin.z);
+        ui_.Run("land.move", {{"position", text}});
     }
 }
 
@@ -696,6 +753,10 @@ void EditorApp::LevelWindow() {
             ui_.Selectable(too ? "selection.toggle" : "selection.set", {{"entity", path}}, path.c_str(), document_.IsSelected(entity));
         }
         return;
+    }
+    if (!document_.GetLevel().world.empty()) {
+        // No entity: it belongs to the level. Its settings are in the Land window.
+        ui_.Selectable("land.select", {}, ("land  " + document_.GetLevel().world).c_str(), land_selected_);
     }
     ImGui::SeparatorText("Entities");
     for (const flecs::entity root : document_.GetScene().GetRoots()) {
@@ -916,7 +977,7 @@ void EditorApp::InspectorWindow() {
     } else if (selection.object >= 0) {
         ObjectInspector(selection.object);
     } else {
-        ImGui::TextDisabled("Nothing selected. Click in the scene or in the Level window.");
+        ImGui::TextDisabled(land_selected_ ? "The land: see the Land window." : "Nothing selected. Click in the scene or in the Level window.");
     }
 }
 

@@ -178,11 +178,12 @@ poligon-level 1
 terrain.seed 1               # any TerrainGeneratorSettings by name
 terrain.relief 110
 render_settings look.txt     # optional, relative to this file
-player_start lake            # or: player_start X Z TURN (meters on the map, degrees)
-object rocks/boulder 3538 5112 40 2.2    # asset, map x, z, turn, scale
+player_start lake            # or: player_start X Z TURN (world meters, degrees)
+object rocks/boulder 3538 5112 40 2.2    # asset, world x, z, turn, scale
 world worlds/forest          # optional: the land is streamed from this cooked world
 world.patch_size 512
 world.background_spacing 64
+world.origin -512 0 -512     # optional: where the map's first corner is in the world
 water.wave_strength 0.15    # optional: the lakes' look, WaterMaterial by name
 
 ground ground/forest_floor   # a ground layer: its textures NAME_color and NAME_normal
@@ -212,7 +213,7 @@ land.Update(camera.position, quality);     // every frame before BeginFrame
 land.Draw(camera);                         // between BeginFrame and EndFrame
 ```
 
-- A level has land when it names a world (`world NAME`). World coordinates are the map's: x and z in meters on the map, y the map's height.
+- A level has land when it names a world (`world NAME`). The map lies in the world from `world.origin X Y Z` on (`Level::world_origin`, 0 0 0 when left out; half the size below zero puts its middle at 0 0): a world position less that is a place on the map. Nothing is cooked again for another origin. The player's start and things put by hand are in the world; strokes, plant rules and conditions on the map.
 - `LevelLandSettings::folder`: the cooked world; the generated land is kept beside it in `FOLDER_cache`. Empty: the world is read from the assets as it is (a released game). `CookLevelLand`, `GenerateLevelTerrain` (the slow part) and `IsLevelLandCooked` do it apart; both run on any thread.
 - `CheckLevelLand` says what is wrong with settings no land can be made of (sizes and spacings that do not fit); `GenerateTerrain` and the patches themselves end the program for those, so everything here checks first.
 - Kinds of plants: a model with its `plant_` lines, or one made by the engine (`procedural/reed`, `cattail`, `water_lily`, `short_grass`, `meadow_grass`, `flowers`). A model or texture that is missing is left out and named in `GetWarnings`; without ground textures the land is plain earth.

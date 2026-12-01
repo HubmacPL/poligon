@@ -72,7 +72,7 @@ void EditorApp::AddBrushCommands() {
     const CommandParameter what = Argument("what", "text", "ground: a layer's texture; plant: a kind; clear: a kind, or all", false, "none");
     commands_.Add({"land.stroke", "Paint on the land", "Draws one stroke on the level's land, along a line of points. It is kept in the level's strokes file; only the patches it touches are computed again.",
                    CommandKind::Change,
-                   {kind, Argument("points", "text", "x and z in turn, meters of the map", true), radius, strength, falloff,
+                   {kind, Argument("points", "text", "x and z in turn, meters of the map (a world position less the land's, land.status)", true), radius, strength, falloff,
                     Argument("height", "number", "flatten: meters", false, "the ground's at the first point"), what},
                    "", [this](CommandCall& call, R& result) {
                        LandStroke stroke;
@@ -110,7 +110,9 @@ void EditorApp::AddBrushCommands() {
                                return;
                            }
                            stroke.height = call.Has("height") ? static_cast<float>(call.GetNumber("height"))
-                                                              : static_cast<float>(land_.GetLand()->GetHeight(static_cast<double>(stroke.points[0].x), static_cast<double>(stroke.points[0].y)));
+                                                              : static_cast<float>(land_.GetLand()->GetHeight(document_.GetLevel().world_origin.x + static_cast<double>(stroke.points[0].x),
+                                                                                                                document_.GetLevel().world_origin.z + static_cast<double>(stroke.points[0].y)) -
+                                                                                     document_.GetLevel().world_origin.y);
                            call.arguments["height"] = FormatNumber(stroke.height);
                        }
                        const std::string wrong = CheckLandStroke(stroke);
@@ -301,11 +303,11 @@ bool EditorLand::Paint(const glm::dvec3* place, bool pressed, bool held, bool in
             live_.strength = -live_.strength;
         }
         if (live_.kind == LandStroke::Kind::Flatten) {
-            live_.height = static_cast<float>(land_->GetHeight(place->x, place->z));
+            live_.height = static_cast<float>(land_->GetHeight(place->x, place->z) - shown_level_.world_origin.y);
         }
     }
     if (painting_ && place != nullptr && held) {
-        const glm::vec2 at(static_cast<float>(place->x), static_cast<float>(place->z));
+        const glm::vec2 at(static_cast<float>(place->x - shown_level_.world_origin.x), static_cast<float>(place->z - shown_level_.world_origin.z));
         if (live_.points.empty() || glm::length(live_.points.back() - at) > std::max(0.25f, live_.radius * 0.25f)) {
             live_.points.push_back(at);
         }

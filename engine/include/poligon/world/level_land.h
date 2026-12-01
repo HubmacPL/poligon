@@ -35,8 +35,9 @@ class Vegetation;
 //     land.Update(camera.position, quality);
 //     land.Draw(camera);
 //
-// World coordinates are the map's: a world position (x, y, z) lies at map x, z, at the map's height
-// y. What a kind of plant is like (levels of detail, wind, what blocks the player) comes with its
+// The map lies in the world from Level::world_origin on: a world position less that origin is a map
+// position (x, z and the height y). Everything here takes and gives world positions; strokes, plant rules and
+// the land's own patches (GetLandSource) are on the map. What a kind of plant is like (levels of detail, wind, what blocks the player) comes with its
 // model from the asset list ("plant_..." lines: LoadPlantSettings, poligon/world/plants.h). Kinds
 // made by the engine need no model: procedural/reed, procedural/cattail, procedural/water_lily,
 // procedural/short_grass, procedural/meadow_grass, procedural/flowers.

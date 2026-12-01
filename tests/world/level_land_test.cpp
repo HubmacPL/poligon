@@ -8,7 +8,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "poligon/assets/assets.h"
 #include "poligon/assets/cooking.h"
@@ -227,6 +229,9 @@ int main(int argc, char** argv) {
                "without cooking, a land that is not there is an error");
     }
     Expect(poligon::GenerateLevelTerrain(level, land_folder, error), "the land is generated into the cache");
+    poligon::Image reference;
+    int reference_plants = 0;
+    std::vector<glm::dvec4> heights;
     {
         poligon::LevelLand land;
         poligon::LevelLandSettings settings;
@@ -325,9 +330,94 @@ int main(int argc, char** argv) {
         land.Draw(camera);
         renderer.EndFrame();
         renderer.CaptureFrame(picture);
+        reference = picture;
+        reference_plants = plants;
+        for (int i = 0; i < 40; ++i) {
+            const double x = 12.0 * i + 3.3;
+            const double z = 505.0 - 12.5 * i;
+            heights.push_back({x, land.GetHeight(x, z), z, static_cast<double>(land.GetWaterDepth(x, z))});
+        }
     }
     Expect(physics.GetBodyCount() == 1, "closing the land takes its bodies away");
 
+    // The same land elsewhere in the world: nothing is cooked, everything is there, moved.
+    {
+        poligon::Level moved = level;
+        moved.world_origin = glm::dvec3(-256.25, 12.5, -200.75);
+        moved.start_position += glm::dvec2(moved.world_origin.x, moved.world_origin.z);
+        Expect(poligon::IsLevelLandCooked(moved, land_folder), "a land elsewhere is the same cooked land");
+        poligon::Level read;
+        Expect(poligon::ParseLevel(poligon::WriteLevel(moved), read, error, words) && read.world_origin == moved.world_origin, "its place is written and read");
+        Expect(poligon::WriteLevel(level).find("world.origin") == std::string::npos, "and not written when it is none");
+        Expect(!poligon::ParseLevel("poligon-level 1\nworld.origin 1 2\n", read, error, words), "two numbers are no place");
+        poligon::PhysicsWorld own;
+        poligon::LevelLand land;
+        poligon::LevelLandSettings settings;
+        settings.folder = land_folder;
+        settings.synchronous = true;
+        settings.cook = false;
+        auto stroke = std::make_shared<poligon::LandStroke>();
+        stroke->radius = 6.0f;
+        stroke->strength = 3.0f;
+        stroke->points = {glm::vec2(100.0f, 400.0f)};
+        Expect(land.Open({&renderer, &library, &own}, moved, settings, error), "it opens");
+        double wrong = 0.0;
+        for (const glm::dvec4& point : heights) {
+            const double x = point.x + moved.world_origin.x;
+            const double z = point.z + moved.world_origin.z;
+            wrong = std::max(wrong, std::abs(land.GetHeight(x, z) - moved.world_origin.y - point.y));
+            wrong = std::max(wrong, std::abs(static_cast<double>(land.GetWaterDepth(x, z)) - point.w));
+        }
+        std::printf("  moved: heights and water differ by at most %.4f m\n", wrong);
+        Expect(wrong < 0.01, "the same heights and water, moved");
+        const poligon::LevelStart start = land.GetStart();
+        Expect(std::abs(start.position.x - 250.0 - moved.world_origin.x) < 1.0e-6 && std::abs(start.position.y - land.GetHeight(start.position.x, start.position.z)) < 1.0e-9,
+               "the start");
+        poligon::BodySettings dropped;
+        dropped.position = start.position + glm::dvec3(0.0, 2.0, 0.0);
+        dropped.mass = 10.0f;
+        dropped.dynamic = true;
+        const poligon::BodyHandle box = own.AddBox(glm::vec3(0.25f), dropped);
+        for (int tick = 0; tick < 240; ++tick) {
+            land.RequirePatches({own.GetPosition(box)});
+            own.Step(1.0f / 60.0f);
+        }
+        const double above = own.GetPosition(box).y - land.GetHeight(own.GetPosition(box).x, own.GetPosition(box).z);
+        Expect(above > 0.1 && above < 0.6, "a box rests on it");
+        poligon::Camera camera;
+        camera.position = start.position + glm::dvec3(0.0, 40.0, 0.0);
+        camera.target = start.position + glm::dvec3(0.0, 0.0, -20.0);
+        camera.far_plane = 3000.0f;
+        poligon::DirectionalLight sun;
+        sun.direction = {-0.4f, -0.8f, -0.3f};
+        const poligon::GraphicsQuality quality = poligon::GetGraphicsPreset(poligon::GraphicsPreset::Medium);
+        // Far away and back: the plants leave with their patches.
+        land.Update(camera.position + glm::dvec3(5000.0, 0.0, 0.0), quality);
+        land.FinishLoading();
+        Expect(land.GetPlantCount() == 0, "far away nothing is held");
+        land.Update(camera.position, quality);
+        land.FinishLoading();
+        glm::dvec3 place(0.0);
+        Expect(land.FindGround(camera.position, glm::vec3(0.0f, -1.0f, 0.0f), 200.0, place) && std::abs(place.y - land.GetHeight(place.x, place.z)) < 0.2, "a ray meets it");
+        renderer.BeginFrame(camera, sun, poligon::Environment{});
+        land.Draw(camera);
+        renderer.EndFrame();
+        poligon::Image picture;
+        renderer.CaptureFrame(picture);
+        double difference = 0.0;
+        for (size_t i = 0; i < picture.pixels.size(); ++i) {
+            difference += std::abs(static_cast<int>(picture.pixels[i]) - static_cast<int>(reference.pixels[i]));
+        }
+        difference /= static_cast<double>(picture.pixels.size());
+        std::printf("  moved: %d plants (%d), picture differs by %.2f on average\n", land.GetPlantCount(), reference_plants, difference);
+        renderer.SaveFrameToPng((folder / "moved.png").string().c_str());
+        Expect(land.GetPlantCount() == reference_plants, "the same plants");
+        Expect(difference < 6.0, "and it looks the same");
+        // Strokes stay on the map.
+        const double before = land.GetHeight(100.0 + moved.world_origin.x, 400.0 + moved.world_origin.z);
+        land.SetStrokes({stroke});
+        Expect(std::abs(land.GetHeight(100.0 + moved.world_origin.x, 400.0 + moved.world_origin.z) - before - 3.0) < 0.2, "a stroke goes along");
+    }
     // Changed settings are out of date; the same land opens without cooking.
     {
         poligon::Level other_land = level;

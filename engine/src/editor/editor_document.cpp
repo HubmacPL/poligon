@@ -1197,6 +1197,16 @@ bool EditorDocument::SetWorldSettings(const std::string& world, double patch_siz
     return true;
 }
 
+void EditorDocument::SetWorldOrigin(const glm::dvec3& origin) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    if (!impl.level.start_at_lake) {
+        impl.level.start_position += glm::dvec2(origin.x - impl.level.world_origin.x, origin.z - impl.level.world_origin.z);
+    }
+    impl.level.world_origin = origin;
+    impl.ForgetIfSame();
+}
+
 void EditorDocument::SetPlayerStart(bool at_lake, const glm::dvec2& position, float turn_degrees) {
     Impl& impl = *impl_;
     impl.Remember();

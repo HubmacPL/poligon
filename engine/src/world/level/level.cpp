@@ -98,6 +98,11 @@ bool ParseLevel(const std::string& text, Level& level, std::string& error, const
             } else {
                 parsed.world_background_spacing = static_cast<float>(value);
             }
+        } else if (key == "world.origin") {
+            if (values.size() != 3 || !ParseNumber(values[0], parsed.world_origin.x) || !ParseNumber(values[1], parsed.world_origin.y) ||
+                !ParseNumber(values[2], parsed.world_origin.z)) {
+                return fail("\"world.origin\" takes x, y and z in meters");
+            }
         } else if (key == "player_start") {
             double x = 0.0;
             double z = 0.0;
@@ -109,13 +114,13 @@ bool ParseLevel(const std::string& text, Level& level, std::string& error, const
                 parsed.start_position = {x, z};
                 parsed.start_turn_degrees = turn;
             } else {
-                return fail("\"player_start\" takes \"lake\" or map x, z and a turn in degrees");
+                return fail("\"player_start\" takes \"lake\" or x, z and a turn in degrees");
             }
         } else if (key == "object") {
             LevelObject object;
             if (values.size() != 5 || !ParseNumber(values[1], object.position.x) || !ParseNumber(values[2], object.position.y) ||
                 !ParseNumber(values[3], object.turn_degrees) || !ParseNumber(values[4], object.scale) || object.scale <= 0.0f) {
-                return fail("\"object\" takes an asset name, map x, z, a turn in degrees and a scale above 0");
+                return fail("\"object\" takes an asset name, x, z, a turn in degrees and a scale above 0");
             }
             object.asset = values[0];
             parsed.objects.push_back(object);
@@ -169,6 +174,10 @@ std::string WriteLevel(const Level& level) {
         std::snprintf(text, sizeof(text), "world.patch_size %.17g\nworld.background_spacing %.9g\n", level.world_patch_size,
                       static_cast<double>(level.world_background_spacing));
         file << "\n# The streamed world\nworld " << level.world << '\n' << text;
+        if (level.world_origin != glm::dvec3(0.0)) {
+            std::snprintf(text, sizeof(text), "world.origin %.17g %.17g %.17g\n", level.world_origin.x, level.world_origin.y, level.world_origin.z);
+            file << text;
+        }
     }
     if (!level.nav_mesh.empty()) {
         file << "\nnavmesh " << level.nav_mesh << '\n';

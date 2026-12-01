@@ -292,6 +292,7 @@ struct LevelLand::Impl {
 
     void Warn(const std::string& text) { warnings.push_back(text); }
 
+    // At a place of the map.
     std::shared_ptr<const LandPatch> PatchAt(double x, double z) const {
         const StreamingGridSettings& info = land->GetInfo().grid;
         const PatchCoord patch{std::clamp(static_cast<int>(std::floor(x / info.patch_size)), 0, info.patch_count_x - 1),
@@ -299,19 +300,22 @@ struct LevelLand::Impl {
         return land->GetPatch(patch);
     }
 
+    // At a place of the world.
     double HeightAt(double x, double z) const {
-        return static_cast<double>(PatchAt(x, z)->maps.height.GetHeight(static_cast<float>(x), static_cast<float>(z)));
+        const glm::dvec3& origin = level.world_origin;
+        return origin.y + static_cast<double>(PatchAt(x - origin.x, z - origin.z)->maps.height.GetHeight(static_cast<float>(x - origin.x), static_cast<float>(z - origin.z)));
     }
 
     void ChooseStart() {
         start = LevelStart();
         const LandInfo& info = land->GetInfo();
-        glm::dvec2 place(static_cast<double>(info.size_x) * 0.5, static_cast<double>(info.size_z) * 0.5);
+        const glm::dvec2 corner(level.world_origin.x, level.world_origin.z);
+        glm::dvec2 place = corner + glm::dvec2(static_cast<double>(info.size_x) * 0.5, static_cast<double>(info.size_z) * 0.5);
         if (!level.start_at_lake) {
             place = level.start_position;
             start.turn_degrees = level.start_turn_degrees;
         } else if (info.has_lake_viewpoint) {
-            place = glm::dvec2(info.lake_viewpoint.position);
+            place = corner + glm::dvec2(info.lake_viewpoint.position);
             start.turn_degrees = info.lake_viewpoint.yaw_degrees;
         } else {
             Warn("the land has no place above a lake; the player starts in its middle");
@@ -420,6 +424,7 @@ struct LevelLand::Impl {
         made_rules = rules;
         RemovePlants();
         vegetation = std::make_unique<Vegetation>();
+        vegetation->SetCellOrigin(glm::dvec2(level.world_origin.x, level.world_origin.z));
         vegetation->SetOcclusion(&occlusion);
         // Every model the rules name, read on loading threads at once.
         if (services.assets != nullptr) {
@@ -491,8 +496,9 @@ struct LevelLand::Impl {
         groups = made;
         const LandInfo& info = land->GetInfo();
         const float everywhere = info.size_x + info.size_z;
-        const glm::vec2 center(static_cast<float>(start.position.x), static_cast<float>(start.position.z));
-        planter = [shared = groups, added, everywhere, center, strokes = land.get()](const LandPatch& patch, glm::vec2 low, glm::vec2 high,
+        const glm::dvec3 origin = level.world_origin;
+        const glm::vec2 center(static_cast<float>(start.position.x - origin.x), static_cast<float>(start.position.z - origin.z));
+        planter = [shared = groups, added, everywhere, center, origin, strokes = land.get()](const LandPatch& patch, glm::vec2 low, glm::vec2 high,
                                                                                      std::vector<PlacedPlant>& out) {
             const size_t own = shared->size();
             for (size_t index = 0; index < own + added->size(); ++index) {
@@ -515,9 +521,9 @@ struct LevelLand::Impl {
                     PlacedPlant plant;
                     plant.kind = &kind;
                     plant.variant = placement.variant;
-                    plant.foot = glm::dvec3(static_cast<double>(placement.position.x),
-                                            static_cast<double>(placement.height - variant.height * placement.scale * sink),
-                                            static_cast<double>(placement.position.y));
+                    plant.foot = origin + glm::dvec3(static_cast<double>(placement.position.x),
+                                                     static_cast<double>(placement.height - variant.height * placement.scale * sink),
+                                                     static_cast<double>(placement.position.y));
                     plant.turn = placement.turn;
                     plant.scale = placement.scale;
                     out.push_back(plant);
@@ -548,7 +554,8 @@ struct LevelLand::Impl {
             clears = clears || (stroke->kind == LandStroke::Kind::Clear && stroke->what.empty());
         }
         if (clears) {
-            ground_cover->SetMask([strokes = land.get()](const glm::dvec2& place) { return strokes->GetKeptShare(glm::vec2(place), std::string()); });
+            const glm::dvec2 corner(level.world_origin.x, level.world_origin.z);
+            ground_cover->SetMask([strokes = land.get(), corner](const glm::dvec2& place) { return strokes->GetKeptShare(glm::vec2(place - corner), std::string()); });
             masked = true;
         } else if (masked) {
             ground_cover->SetMask(nullptr);
@@ -694,7 +701,7 @@ bool LevelLand::Open(const LevelLandServices& services, const Level& level, cons
         error = "no folder and no assets to read the land \"" + level.world + "\" from";
         return false;
     }
-    impl.cooked = std::make_unique<LandFromFiles>(*files, level.world, glm::dvec3(0.0));
+    impl.cooked = std::make_unique<LandFromFiles>(*files, level.world, level.world_origin);
     if (!impl.cooked->IsOpen()) {
         error = impl.cooked->GetError();
         impl.cooked.reset();
@@ -703,7 +710,7 @@ bool LevelLand::Open(const LevelLandServices& services, const Level& level, cons
     impl.land = std::make_unique<LandWithStrokes>(*impl.cooked, impl.layers, settings.strokes);
     const LandInfo& info = impl.land->GetInfo();
     StreamingGridSettings grid = info.grid;
-    grid.origin = glm::dvec2(0.0);
+    grid.origin = glm::dvec2(level.world_origin.x, level.world_origin.z);
     impl.grid = std::make_unique<StreamingGrid>(grid);
     impl.ChooseStart();
     impl.land_streamer = std::make_unique<WorldStreamer>(*impl.grid);
@@ -863,7 +870,8 @@ double LevelLand::GetHeight(double x, double z) const {
 }
 
 float LevelLand::GetWaterDepth(double x, double z) const {
-    return impl_->PatchAt(x, z)->maps.GetWaterDepth(static_cast<float>(x), static_cast<float>(z));
+    const glm::dvec3& origin = impl_->level.world_origin;
+    return impl_->PatchAt(x - origin.x, z - origin.z)->maps.GetWaterDepth(static_cast<float>(x - origin.x), static_cast<float>(z - origin.z));
 }
 
 LevelStart LevelLand::GetStart() const {
@@ -876,7 +884,8 @@ bool LevelLand::FindGround(const glm::dvec3& origin, const glm::vec3& direction,
     const glm::dvec3 forward = glm::normalize(glm::dvec3(direction));
     const auto above = [&](double distance, bool& inside) {
         const glm::dvec3 at = origin + forward * distance;
-        inside = at.x >= 0.0 && at.z >= 0.0 && at.x <= static_cast<double>(info.size_x) && at.z <= static_cast<double>(info.size_z);
+        const glm::dvec3 on_map = at - impl.level.world_origin;
+        inside = on_map.x >= 0.0 && on_map.z >= 0.0 && on_map.x <= static_cast<double>(info.size_x) && on_map.z <= static_cast<double>(info.size_z);
         if (!inside) {
             return 1.0;
         }

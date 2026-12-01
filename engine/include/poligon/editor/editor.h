@@ -181,6 +181,8 @@ public:
     bool SetTerrainSetting(const std::string& name, const std::string& value, std::string& error);
     bool SetWaterSetting(const std::string& name, const std::string& values, std::string& error);
     // The streamed world's name (empty: the level has no land), patch size and background spacing.
+    // Where the map's first point is; a player's start at a place goes along.
+    void SetWorldOrigin(const glm::dvec3& origin);
     bool SetWorldSettings(const std::string& world, double patch_size, float background_spacing, std::string& error);
     void SetPlayerStart(bool at_lake, const glm::dvec2& position, float turn_degrees);
     std::vector<GroundLayer> GetGroundLayers() const;

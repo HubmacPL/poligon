@@ -238,6 +238,7 @@ void EditorLand::Open(const Level& level, bool cook) {
         return;
     }
     land_ = std::move(land);
+    shown_level_ = level;
     land_key_ = MakeLandKey(level);
     plant_key_ = MakePlantKey(level);
     document_.SetLand(land_.get());
@@ -342,7 +343,9 @@ void EditorLand::AddLand(CommandResult& result) {
     for (const auto& [setting, value] : settings) {
         good = good && document_.SetTerrainSetting(setting, value, error);
     }
-    document_.SetPlayerStart(false, glm::dvec2(512.0, 512.0), 0.0f);
+    // Its middle at 0 0, under what is there already; land.settle finds the height once it is built.
+    document_.SetWorldOrigin(glm::dvec3(-512.0, 0.0, -512.0));
+    document_.SetPlayerStart(false, glm::dvec2(0.0), 0.0f);
     if (good && document_.GetPlantRules().empty()) {
         PlantRule grass;
         grass.is_cover = true;
@@ -357,17 +360,6 @@ void EditorLand::AddLand(CommandResult& result) {
         flowers.seed = 8;
         grass.seed = 1;
         good = document_.SetPlantRules({grass, flowers}, error);
-    }
-    // The entities to the middle of the land; land.settle puts them on it once it is there.
-    for (const flecs::entity root : document_.GetScene().GetRoots()) {
-        Transform transform = root.get<Transform>();
-        transform.position += glm::dvec3(512.0, 0.0, 512.0);
-        document_.SetTransform(root, transform);
-    }
-    for (size_t i = 0; i < document_.GetLevel().objects.size(); ++i) {
-        LevelObject object = document_.GetLevel().objects[i];
-        object.position += glm::dvec2(512.0, 512.0);
-        document_.SetObject(static_cast<int>(i), object);
     }
     if (!good) {
         result.Fail(error);
@@ -421,8 +413,23 @@ void EditorLand::StartBuild(CommandResult& result) {
     result.message = "building (land.status says when it is done)";
 }
 
-// Every entity raised by one height, so that they stay as they are to each other: the land's highest under
-// any of them. Nothing is then in the ground, though on a slope some stand above it (entity.drop).
+void EditorLand::ShowOrigin() {
+    if (!land_ || shown_level_.world_origin == document_.GetLevel().world_origin) {
+        return;
+    }
+    Level level = shown_level_;  // what it was built with: only its place is another
+    level.world_origin = document_.GetLevel().world_origin;
+    level.start_at_lake = document_.GetLevel().start_at_lake;
+    level.start_position = document_.GetLevel().start_position;
+    level.start_turn_degrees = document_.GetLevel().start_turn_degrees;
+    Open(level, false);
+    if (land_) {
+        message_.clear();
+    }
+}
+
+// The land lowered by its highest under any of the entities: nothing is then in the ground, though on a slope
+// some stand above it (entity.drop).
 void EditorLand::SettleEntities() {
     if (!land_) {
         return;
@@ -439,10 +446,9 @@ void EditorLand::SettleEntities() {
             height = std::max(height, land_->GetHeight(x, z));
         }
     }
-    for (const flecs::entity root : roots) {
-        Transform transform = root.get<Transform>();
-        transform.position.y += height;
-        document_.SetTransform(root, transform);
+    if (!roots.empty()) {
+        document_.SetWorldOrigin(document_.GetLevel().world_origin - glm::dvec3(0.0, height, 0.0));
+        ShowOrigin();
     }
 }
 
@@ -499,6 +505,12 @@ void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality
     if (document_.GetLevel().world.empty() && build_ == Build::None) {
         Close();
         return;
+    }
+    if (!editing && build_ == Build::None) {
+        ShowOrigin();
+        if (!land_) {
+            return;
+        }
     }
     land_->SetWater(document_.GetLevel().water);
     ShowStrokes();
@@ -594,12 +606,22 @@ void EditorLand::TerrainTab() {
     std::string patch = number;
     std::snprintf(number, sizeof(number), "%.9g", static_cast<double>(level.world_background_spacing));
     std::string background = number;
-    ImGui::PushItemWidth(150.0f);
+    ImGui::PushItemWidth(220.0f);
     bool changed = TextField("world (name of the cooked land)", world);
     changed |= TextField("patch size", patch);
     changed |= TextField("background spacing", background);
     if (changed) {
         ui_.Run("world.set", {{"name", world}, {"patch_size", patch}, {"background_spacing", background}});
+    }
+    glm::dvec3 origin = level.world_origin;
+    if (!level.world.empty()) {
+        ImGui::InputScalarN("position of its corner", ImGuiDataType_Double, &origin.x, 3, nullptr, nullptr, "%.6g");
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            char text[128];
+            std::snprintf(text, sizeof(text), "%.17g %.17g %.17g", origin.x, origin.y, origin.z);
+            ui_.Run("land.move", {{"position", text}});
+        }
+        ui_.SmallButton("land.move", {{"center", "1"}}, "center on 0 0");
     }
     bool at_lake = level.start_at_lake;
     glm::dvec2 position = level.start_position;

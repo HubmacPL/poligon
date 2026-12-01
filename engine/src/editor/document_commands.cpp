@@ -1408,8 +1408,8 @@ void AddLandCommands(EditorCommands& commands) {
                           result.Fail(error);
                       }
                   }});
-    commands.Add({"level.set_start", "Player's start", "Where the player starts on the map.", CommandKind::Change,
-                  {Argument("at_lake", "bool", "1: above the largest lake", false, "0"), Argument("x", "number", "meters on the map"), Argument("z", "number", "meters on the map"),
+    commands.Add({"level.set_start", "Player's start", "Where the player starts.", CommandKind::Change,
+                  {Argument("at_lake", "bool", "1: above the largest lake", false, "0"), Argument("x", "number", "meters, in the world"), Argument("z", "number", "meters, in the world"),
                    Argument("turn", "number", "degrees")},
                   "", [&document](CommandCall& call, R&) {
                       const Level& level = document.GetLevel();
@@ -1445,6 +1445,7 @@ void AddLandCommands(EditorCommands& commands) {
                       JsonWriter json;
                       json.BeginObject().Key("world").Text(level.world).Key("patch_size").Number(level.world_patch_size);
                       json.Key("background_spacing").Number(static_cast<double>(level.world_background_spacing));
+                      json.Key("origin").BeginArray().Number(level.world_origin.x).Number(level.world_origin.y).Number(level.world_origin.z).EndArray();
                       json.Key("start").BeginObject().Key("at_lake").Bool(level.start_at_lake).Key("x").Number(level.start_position.x);
                       json.Key("z").Number(level.start_position.y).Key("turn").Number(static_cast<double>(level.start_turn_degrees)).EndObject();
                       for (const auto& [key, settings] : {std::make_pair("terrain", GetTerrainGeneratorSettings(level.terrain)),

@@ -27,6 +27,9 @@ namespace poligon {
 //     world worlds/forest
 //     world.patch_size 512
 //     world.background_spacing 64
+//     # Where the land's first point (its corner with the smallest x and z) is in the world; 0 0 0 when left
+//     # out. Half the size below zero in x and z puts the land's middle at 0 0.
+//     world.origin -512 0 -512
 //
 //     # What was painted on the land (poligon/world/land_strokes.h), relative to this file.
 //     strokes forest.strokes
@@ -35,17 +38,17 @@ namespace poligon {
 //     water.wave_strength 0.15
 //
 //     # Where the player starts: "lake" (on a slope above the largest lake, looking at it)
-//     # or map x, z in meters and the direction to look in degrees.
+//     # or world x, z in meters and the direction to look in degrees.
 //     player_start lake
 //
-//     # Things put by hand: asset name, map x, z, turn in degrees, scale.
+//     # Things put by hand: asset name, world x, z, turn in degrees, scale.
 //     object rocks/boulder 3540 5120 30 1.5
 //
 // Unknown words, wrong numbers of values and bad numbers are errors that name the line.
 
 struct LevelObject {
     std::string asset;
-    glm::dvec2 position{0.0};  // meters on the map
+    glm::dvec2 position{0.0};  // x and z in the world
     float turn_degrees = 0.0f;
     float scale = 1.0f;
 };
@@ -63,6 +66,7 @@ struct Level {
     std::string strokes;
     double world_patch_size = 512.0;
     float world_background_spacing = 64.0f;
+    glm::dvec3 world_origin{0.0};  // where the map's first point is in the world
     // true: above the largest lake (FindLakeViewpoint); false: start_position and start_turn.
     bool start_at_lake = true;
     glm::dvec2 start_position{0.0};
