@@ -13,6 +13,8 @@ Nagłówki: `poligon/core/crash_handler.h`, `poligon/core/fatal_error.h`. Przyk�
 
 `poligon::FatalError(komunikat)` robi to samo z nagłówkiem `FATAL:` i kodem 3; stos wypisuje także bez zainstalowanej obsługi awarii.
 
+Programy testowe też ją mają: `tests/test_support.h` instaluje ją przed `main` (statycznym inicjalizatorem), więc test, który trafi na `abort()` (asercję flecs) albo asercję debugowego runtime'u C, pada od razu z raportem, zamiast czekać w oknie dialogowym do limitu czasu CTest (od 2026-12-02; sprawdzają to `test_abort_ends_at_once` i `test_flecs_ends_at_once`). `crash_test`, `fatal_error_test` i `asan_canary` padają celowo i ustawiają się same.
+
 ## Kody wyjścia programów Poligonu
 
 | Kod | Znaczenie |

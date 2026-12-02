@@ -2,6 +2,7 @@
 #include <cstring>
 
 #include "poligon/core/version.h"
+#include "test_support.h"  // the crash handler
 
 int main() {
     const poligon::Version version = poligon::GetEngineVersion();

@@ -60,3 +60,12 @@ if(POLIGON_ASAN)
     PASS_REGULAR_EXPRESSION "AddressSanitizer: heap-buffer-overflow")
 endif()
 
+
+# A test program that hits abort() or a flecs assertion reports and ends at once (test_support.h installs the
+# crash handler) instead of waiting in a dialog box until CTest's timeout.
+add_executable(test_abort_test test_abort_test.cpp)
+target_link_libraries(test_abort_test PRIVATE poligon_engine poligon_build_options)
+foreach(mode abort flecs)
+  add_test(NAME test_${mode}_ends_at_once COMMAND test_abort_test ${mode})
+  set_tests_properties(test_${mode}_ends_at_once PROPERTIES PASS_REGULAR_EXPRESSION "CRASH: .*Stack:;AddressSanitizer: access-violation" TIMEOUT 30)
+endforeach()

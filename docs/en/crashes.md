@@ -13,6 +13,8 @@ Headers: `poligon/core/crash_handler.h`, `poligon/core/fatal_error.h`. Example: 
 
 `poligon::FatalError(message)` does the same with the headline `FATAL:` and exit code 3; it prints the stack also without the crash handler installed.
 
+Test programs have it too: `tests/test_support.h` installs it before `main` (a static initializer), so a test that hits `abort()` (a flecs assertion) or an assertion of the debug C runtime fails at once with a report instead of waiting in a dialog box until CTest's timeout (since 2026-12-02; checked by `test_abort_ends_at_once` and `test_flecs_ends_at_once`). `crash_test`, `fatal_error_test` and `asan_canary` crash on purpose and set things up themselves.
+
 ## Exit codes of Poligon programs
 
 | Code | Meaning |

@@ -17,6 +17,7 @@
 
 #include "poligon/ecs/ecs.h"
 #include "poligon/ecs/state_dump.h"
+#include "test_support.h"  // the crash handler
 
 namespace {
 
