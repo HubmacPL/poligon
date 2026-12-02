@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "poligon/core/math.h"
 
@@ -270,6 +271,22 @@ public:
     // A hash of where everything is and how it moves. Two worlds with equal hashes are in
     // the same state (up to hash collisions); used to check that a run is repeatable.
     std::uint64_t HashState() const;
+
+    // --- State, for save games (poligon/core/save_file.h) ---
+    //
+    // SaveState gives text: a line per body (its handle, where it is, how it moves, whether it is asleep)
+    // and per character (where, how fast, on the ground), as numbers that read back exactly, then Jolt's own
+    // state of the whole world (bodies with their sleep timers, contacts, constraints) and of each character,
+    // in base64. LoadState puts it back into a world made the same way (the same bodies added in the same
+    // order, as loading the same level does): then all of Jolt's state comes back and the world goes on
+    // exactly as the saved one would have. When the bodies differ (some made or removed since), Jolt's state
+    // of the world is left out and each body that is there by its handle gets its line's values: where it
+    // is, how it moves and whether it sleeps; contacts start anew. Characters always come back whole.
+    // Handles the text names that the world does not have are passed over and listed in `skipped` ("body 7").
+    std::string SaveState() const;
+    bool LoadState(const std::string& text, std::string& error, std::vector<std::string>* skipped = nullptr);
+    // Whether the last LoadState brought Jolt's state of the whole world back (else only the bodies' values).
+    bool WasLastLoadExact() const;
 
 private:
     struct Impl;

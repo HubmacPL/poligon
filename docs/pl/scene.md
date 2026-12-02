@@ -64,6 +64,7 @@ end
 - **Warianty**: prefab, którego własna encja ma `prefab BAZA`, to BAZA z jego zmianami. **Zagnieżdżanie**: dzieci prefabu mogą być z prefabów. Prefab, który zawiera sam siebie, to błąd.
 - W kodzie (`example_prefabs`): `GetPrefabChanges`, `IsChangedFromPrefab`, `GetPrefabValue`, `GetPrefabRoot`; `RevertToPrefab` i `MakeAppliedPrefab` biorą jedną zmianę albo wszystkie, `MakePrefabText` zapisuje encję jako prefab albo wariant, `TurnIntoPrefab` i `UnpackPrefab` robią to, co mówią, `ForgetPrefabs` każe przeczytać zmienione pliki od nowa. To, gdzie stoi i jak jest obrócona encja na wierzchu, należy do poziomu i nie jest zmianą; jej skala jest.
 - Nazwy encji są opcjonalne; flecs trzyma je unikalne wśród rodzeństwa, więc zajęta nazwa dostaje `_2`, `_3`.
+- Zapis gry: `SaveEntities(entities, components)` pisze wybrane encje jako bloki, `ApplyEntities` nakłada je w miejscu, `CreateParts` od razu robi ciała i postacie ([save_games.md](save_games.md)).
 
 ## Materiały (tekst)
 

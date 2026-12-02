@@ -129,6 +129,7 @@ bool EditorApp::StartPlay(const PlayStart& start, std::string& error) {
     setup.first_tick = start.first_tick;
     setup.record_path = start.record_path;
     setup.replay_path = start.replay_path;
+    setup.state_path = start.state_path;
     session_ = std::make_unique<GameSession>();
     if (!session_->Start(*game_, config, setup, error)) {
         StopSession();
@@ -372,6 +373,10 @@ void EditorApp::AddPlayCommands() {
         setup.paused = call.GetBool("paused");
         setup.record_path = call.Get("record");
         setup.replay_path = call.Get("replay");
+        setup.state_path = call.Get("state");
+        if (call.Has("first_tick")) {
+            setup.first_tick = static_cast<std::int64_t>(call.GetNumber("first_tick", 0.0));
+        }
         if (renderer_.IsInFrame()) {
             Later([this, setup] {
                 std::string error;
@@ -391,7 +396,9 @@ void EditorApp::AddPlayCommands() {
     const std::vector<CommandParameter> start_arguments = {
         Argument("paused", "bool", "1: at tick 0, for play.step (always so without a window)", false, "0"),
         Argument("build", "bool", "0: with the code as it is loaded", false, "1 in a project with code"), Argument("record", "path", "records the input into this file", false, "none"),
-        Argument("replay", "path", "takes the input from a recording", false, "none")};
+        Argument("replay", "path", "takes the input from a recording", false, "none"),
+        Argument("state", "path", "goes on from a state dump (play.state, --dump-state): its entities on the level", false, "none"),
+        Argument("first_tick", "number", "the first tick's number (game time), as the dump's run had it", false, "0")};
     const auto build_and_start = [this, start](CommandCall& call, R& result) {
         if (project_.module.empty() || !call.GetBool("build", true)) {
             start(call, result);

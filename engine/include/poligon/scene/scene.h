@@ -470,6 +470,10 @@ public:
     // voice) from its components, at the next tick: after a tool changed its Transform, Collider or
     // model by hand.
     void Refresh(flecs::entity entity);
+    // Makes now what the scene would make at the start of the next tick: world places, then bodies,
+    // characters and animation players of entities that have none. A game loading a save calls it after
+    // ApplyEntities, so that PhysicsWorld::LoadState finds the bodies and characters it names.
+    void CreateParts();
 
     // --- References to entities ---
 
@@ -594,6 +598,21 @@ public:
     bool LoadEntitiesFromText(const std::string& text, std::string& error);
     // The blocks of every scene entity without a scene parent (with their children inside).
     std::string SaveEntities() const;
+    // --- Save games (poligon/core/save_file.h): the game chooses what it saves ---
+    // The blocks of these entities, as a level has them (what differs from their prefab or the defaults,
+    // references to entities by path), each with their children; an entity under a scene parent is
+    // preceded by "parent PATH". With `components`, only those components of each entity and no children,
+    // after a line "components A B".
+    std::string SaveEntities(const std::vector<flecs::entity>& entities, const std::vector<std::string>& components) const;
+    // Puts such text onto the scene as it is now. An entity the scene has at the block's path is changed in
+    // place (it keeps its number, so others' references stay): every component the block names, or its
+    // prefab gives it, is set to the prefab's value or its default and then to the block's lines; one the
+    // block does not have is taken away; its own children are matched by name, made when missing and taken
+    // away when the block has none of them, and what its prefab made is put back to the prefab's values and
+    // the block's changes. With "components A B" only those components are touched. An entity the scene
+    // does not have is made where its path says (from its prefab when it names one). References are read
+    // by path once all is there. Errors name the line; what was put on before an error stays.
+    bool ApplyEntities(const std::string& text, std::string& error);
     // One entity's block (with its children).
     std::string SaveEntity(flecs::entity entity) const;
     // The same with everything the prefab gave it written out, as of an entity without one.

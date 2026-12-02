@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -54,6 +55,11 @@ public:
     std::uint32_t GetVersion() const { return version_; }
     // The grid as the renderer reads it (Renderer::SetTrampleMap).
     GroundMap GetGroundMap() const override;
+
+    // Its state for a save game (poligon/core/save_file.h): where the grid is, every cell (as floats in
+    // base64) and the cells remembered outside it. LoadState needs a map of the same size and resolution.
+    std::string SaveState() const;
+    bool LoadState(const std::string& text, std::string& error);
 
 private:
     float size_;

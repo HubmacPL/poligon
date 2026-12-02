@@ -30,6 +30,17 @@ std::string DumpWorldStateToJson(const flecs::world& world);
 // Same, written to a file. Returns false if the file cannot be written.
 bool SaveWorldStateToJson(const flecs::world& world, const char* path);
 
+// Puts a dump back: every game entity of the world (not the definitions) is deleted, and the dump's
+// entities are made with the same ids, generations, names, parents and component values; singletons
+// are set. In the same program (the same components and systems, made at startup) the world then dumps
+// to the same text as the dump, so its state hash is the same, and it goes on from there: for
+// verification ("play from here", --load-state) and loading a whole game state back. What other modules
+// keep beside the world (bodies, voices) is not in a dump; the scene makes it again from the components
+// (Scene::Refresh). A component the program does not have, or a value that does not fit, is an error
+// naming it, and the world is then left as far as it got.
+bool LoadWorldStateFromJson(flecs::world& world, const std::string& json, std::string& error);
+bool LoadWorldStateFromJsonFile(flecs::world& world, const char* path, std::string& error);
+
 // 64-bit FNV-1a hash of DumpWorldStateToJson. Equal hashes mean equal states (up to hash collisions).
 std::uint64_t HashWorldState(const flecs::world& world);
 

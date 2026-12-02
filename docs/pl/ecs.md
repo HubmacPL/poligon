@@ -43,7 +43,10 @@ Dlaczego własny zrzut zamiast `world.to_json()` z flecs: wbudowany zapis obcina
 - Sprawdza to `tests/ecs/ecs_order_probe.cpp`: stały pseudolosowy scenariusz tworzenia, usuwania ze środka, doczepiania i zdejmowania komponentów, usuwania rodziców z dziećmi oraz systemów zmieniających skład obiektów w trakcie iteracji. Systemy wliczają do skrótu kolejność odwiedzin. Test wymaga identycznego wyniku dwa razy w jednym procesie i między dwoma procesami.
 - `game/tests/toy_world_test.cpp` robi to samo dla symulacji zabawki: dwa światy po 600 tickach muszą dać identyczny zrzut.
 
+## Wczytanie zrzutu
+
+`LoadWorldStateFromJson(world, json)` i `LoadWorldStateFromJsonFile` wczytują zrzut do świata tego samego programu: te same numery, generacje, nazwy, rodzice i wartości, więc świat daje ten sam zrzut. Granie od tego miejsca i reszta: [save_games.md](save_games.md).
+
 ## Czego jeszcze nie ma
 
-- Wczytywania stanu z JSON.
 - Zdalnego podglądu flecs (REST); do włączenia tylko w budowie deweloperskiej, gdy będzie potrzebny.

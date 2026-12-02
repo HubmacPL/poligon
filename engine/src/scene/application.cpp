@@ -1,16 +1,19 @@
 #include "poligon/scene/application.h"
 
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <sstream>
+#include <functional>
 
 #include "poligon/assets/assets.h"
 #include "poligon/assets/material_asset.h"
 #include "poligon/audio/audio.h"
 #include "poligon/core/crash_handler.h"
+#include "poligon/core/fatal_error.h"
 #include "poligon/core/input.h"
 #include "poligon/core/platform.h"
 #include "poligon/core/version.h"
@@ -49,6 +52,8 @@ struct Application::Context {
     std::string level_path;
     StateHashLog hash_log;
     GameLoop* loop = nullptr;
+    // Moves the next tick (Application::SetNextTick): the loop's, or a session's.
+    std::function<void(std::int64_t)> set_next_tick;
     bool quit = false;  // a session's
     // Things put by hand in the level (Level::objects): static, not entities.
     struct PlacedObject {
@@ -315,7 +320,10 @@ class LoopGame : public Game {
 public:
     LoopGame(Application& application, Application::Context& context) : application_(application), context_(context) {}
 
-    void Start(GameLoop& loop) override { context_.loop = &loop; }
+    void Start(GameLoop& loop) override {
+        context_.loop = &loop;
+        context_.set_next_tick = [&loop](std::int64_t tick) { loop.SetNextTick(tick); };
+    }
 
     void BeginFrame(GameLoop& loop) override {
         if (!ProcessPlatformEvents()) {
@@ -420,6 +428,14 @@ void Application::Quit() {
     }
 }
 
+void Application::SetNextTick(std::int64_t tick) {
+    if (context_ == nullptr || !context_->set_next_tick) {
+        FatalError("Application::SetNextTick: only while the game runs");
+    }
+    context_->set_next_tick(tick);
+    context_->time_seconds = static_cast<double>(tick) / context_->config.ticks_per_second;
+}
+
 bool Application::LoadLevel(const std::string& path, std::string& error) {
     return LoadLevelInto(*context_, Resolve(context_->program_folder, path), error);
 }
@@ -498,6 +514,23 @@ void MakeWorld(Application& application, Application::Context& context, bool wit
 
 } // namespace
 
+bool LoadGameStateDump(flecs::world& world, Scene& scene, const std::string& path, std::string& error) {
+    if (!LoadWorldStateFromJsonFile(world, path.c_str(), error)) {
+        return false;
+    }
+    // The dump's body and character numbers are of the run that wrote it: forgotten without removing
+    // anything, so that the scene makes them anew from the components.
+    std::vector<flecs::entity> linked;
+    world.each([&](flecs::entity entity, PhysicsLink& link) {
+        link = PhysicsLink{};
+        linked.push_back(entity);
+    });
+    for (const flecs::entity entity : linked) {
+        scene.Refresh(entity);
+    }
+    return true;
+}
+
 // --- A game inside another program ---
 
 struct GameSession::Impl {
@@ -549,6 +582,10 @@ bool GameSession::Start(Application& application, const ApplicationConfig& given
     application.context_ = &context;
     impl_->application = &application;
     impl_->first_tick = setup.first_tick;
+    context.set_next_tick = [this](std::int64_t tick) {
+        impl_->context.input.SetNextTick(impl_->ticks);  // the session's input counts its own ticks from 0
+        impl_->first_tick = tick - impl_->ticks;
+    };
     context.time_seconds = static_cast<double>(setup.first_tick) / context.config.ticks_per_second;
     application.OnSetUpInput(context.input);
     if (!ReadBindings(context, error)) {
@@ -574,6 +611,9 @@ bool GameSession::Start(Application& application, const ApplicationConfig& given
     }
     MakeWorld(application, context, setup.assets != nullptr);
     if (!LoadLevelText(context, setup.level_text, setup.level_path, error)) {
+        return false;
+    }
+    if (!setup.state_path.empty() && !LoadGameStateDump(*context.world, *context.scene, setup.state_path, error)) {
         return false;
     }
     application.OnStart();
@@ -664,6 +704,8 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     options.push_back({"assets", true});
     options.push_back({"land", true});
     options.push_back({"project", true});
+    options.push_back({"load-state", true});
+    options.push_back({"first-tick", true});
     std::string error;
     if (ParseCommandLine(argc, argv, context.options, error, options) && !context.options.positional.empty()) {
         error = "unexpected argument \"" + context.options.positional[0] + "\"";
@@ -674,7 +716,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
                      "usage: %s [--headless --ticks N] [--project PATH] [--level PATH] [--assets PATH;PATH] [--land PATH] [--backend d3d12|vulkan]\n"
                      "       [--gpu-validation] [--record PATH] [--replay PATH] [--dump-frame PATH.png] [--dump-state PATH.json]\n"
                      "       [--hash-log PATH] [--hash-interval N] [--render-settings PATH] [--quality low|medium|high|ultra]\n"
-                     "       [--resolution WxH]\n",
+                     "       [--resolution WxH] [--load-state PATH.json] [--first-tick N]\n",
                      name, error.c_str(), name);
         return 2;
     }
@@ -698,6 +740,17 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
         return 2;
     }
     GameLoopConfig loop_config;
+    const auto first_tick_option = given.extra.find("first-tick");
+    if (first_tick_option != given.extra.end()) {
+        const std::string& text = first_tick_option->second;
+        const std::from_chars_result parsed = std::from_chars(text.data(), text.data() + text.size(), loop_config.first_tick);
+        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size() || loop_config.first_tick < 0) {
+            SayError(context.options, name, "--first-tick takes a tick number, 0 or more");
+            return 2;
+        }
+        context.input.SetFirstTick(loop_config.first_tick);
+        context.time_seconds = static_cast<double>(loop_config.first_tick) / config.ticks_per_second;
+    }
     loop_config.headless = given.headless;
     loop_config.ticks_per_second = config.ticks_per_second;
     loop_config.max_ticks = given.ticks;
@@ -803,6 +856,13 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
         return 2;
     }
 
+    const auto state_option = given.extra.find("load-state");
+    if (state_option != given.extra.end() &&
+        !LoadGameStateDump(*context.world, *context.scene, std::filesystem::absolute(state_option->second, path_error).string(), error)) {
+        SayError(context.options, name, error);
+        return 2;
+    }
+
     if (!given.hash_log_path.empty() && !context.hash_log.Open(given.hash_log_path.c_str(), given.hash_interval)) {
         std::fprintf(stderr, "%s: cannot create %s\n", name, given.hash_log_path.c_str());
         return 2;
@@ -815,6 +875,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
         GameLoop loop(loop_config);
         result = loop.Run(game);
         context.loop = nullptr;
+        context.set_next_tick = nullptr;
     }
     application.OnShutdown();
 

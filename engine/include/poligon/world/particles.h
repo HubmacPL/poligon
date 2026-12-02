@@ -84,6 +84,13 @@ public:
     std::string DumpStateToJson() const;
     std::uint64_t HashState() const;
 
+    // The emitter's state for a save game (poligon/core/save_file.h): where it is, whether it emits, its random
+    // generator and every live particle, as text that reads back exactly (the particles as floats in base64).
+    // Settings are not in it: they are the game's, given again when the emitter is made. LoadState gives an
+    // emitter the same state, so it goes on as the saved one would have.
+    std::string SaveState() const;
+    bool LoadState(const std::string& text, std::string& error);
+
 private:
     struct Life {
         float age = 0.0f;

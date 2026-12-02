@@ -120,7 +120,7 @@ Header: `poligon/world/procedural_plants.h`. No free (CC0) models of reeds, catt
 
 Header: `poligon/world/trample.h`. Test: the trample part of `tests/world/vegetation_render_test.cpp` and of `tests/world/plant_rules_test.cpp`.
 
-- A `TrampleMap` is a square grid (128 m, 256 cells by default) of values 0 (untouched) to 1 (flat) around the player. The game presses plants down where something walks (`Trample(position, radius, amount)`), lets them stand up slowly (`Recover`), and moves the grid with the player in whole cells (`Recenter`), so values stay put on the land. It is plain arithmetic on the game's ticks, so replays leave the same paths.
+- A `TrampleMap` is a square grid (128 m, 256 cells by default) of values 0 (untouched) to 1 (flat) around the player. The game presses plants down where something walks (`Trample(position, radius, amount)`), lets them stand up slowly (`Recover`), and moves the grid with the player in whole cells (`Recenter`), so values stay put on the land. It is plain arithmetic on the game's ticks, so replays leave the same paths. A save game keeps them with `SaveState` and `LoadState` ([save_games.md](save_games.md)).
 - `Renderer::SetTrampleMap(&map)` copies it to the graphics card when it changed; the instanced vertex shader reads it at each plant's foot, and a plant whose material bends in the wind (`wind_bend` above 0) leans over in a direction of its own and gets lower, down to 15% of its height, in every pass (its shadow follows).
 - In `forest_scene`: walking presses grass flat in about half a second, the running foxes do the same along their circles, and plants stand up again over about a minute and a half; walking the same way again keeps a path.
 

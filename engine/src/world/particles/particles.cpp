@@ -1,9 +1,14 @@
 #include "poligon/world/particles.h"
 
+#include "poligon/core/save_file.h"
+
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <charconv>
 #include <cstdio>
+#include <cstring>
+#include <sstream>
 
 namespace poligon {
 
@@ -257,6 +262,134 @@ std::uint64_t ParticleEmitter::HashState() const {
         hash = (hash ^ static_cast<std::uint8_t>(c)) * 0x100000001B3ull;
     }
     return hash;
+}
+
+namespace {
+
+constexpr int kParticleFloats = 13;  // position 3, size, velocity 3, rotation, color 4, frame
+constexpr int kLifeFloats = 4;       // age, lifetime, rotation speed, first frame
+
+std::string FormatExact(double value, int digits) {
+    char buffer[40];
+    std::snprintf(buffer, sizeof(buffer), "%.*g", digits, value);
+    return buffer;
+}
+
+template <typename T>
+bool ParseExact(const std::string& text, T& value) {
+    const std::from_chars_result parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() && !text.empty();
+}
+
+} // namespace
+
+std::string ParticleEmitter::SaveState() const {
+    std::vector<float> floats;
+    floats.reserve(particles_.size() * (kParticleFloats + kLifeFloats));
+    for (size_t i = 0; i < particles_.size(); ++i) {
+        const Particle& p = particles_[i];
+        const Life& life = lives_[i];
+        const float values[kParticleFloats + kLifeFloats] = {p.position.x, p.position.y, p.position.z, p.size, p.velocity.x, p.velocity.y, p.velocity.z,
+                                                             p.rotation, p.color.r, p.color.g, p.color.b, p.color.a, p.frame,
+                                                             life.age, life.lifetime, life.rotation_speed, life.first_frame};
+        floats.insert(floats.end(), values, values + kParticleFloats + kLifeFloats);
+    }
+    std::string text = "poligon-particles 1\n";
+    text += "position " + FormatExact(position_.x, 17) + " " + FormatExact(position_.y, 17) + " " + FormatExact(position_.z, 17) + "\n";
+    text += "origin " + FormatExact(origin_.x, 17) + " " + FormatExact(origin_.y, 17) + " " + FormatExact(origin_.z, 17) + "\n";
+    text += std::string("emitting ") + (emitting_ ? "1" : "0") + "\n";
+    text += "random " + std::to_string(random_state_) + "\n";
+    text += "carried " + FormatExact(carried_, 9) + "\n";
+    text += "particles " + std::to_string(particles_.size()) + " " + (floats.empty() ? std::string("-") : EncodeBase64(floats.data(), floats.size() * sizeof(float))) + "\n";
+    return text;
+}
+
+bool ParticleEmitter::LoadState(const std::string& text, std::string& error) {
+    std::istringstream stream(text);
+    std::string line;
+    int number = 0;
+    const auto fail = [&](const std::string& reason) {
+        error = "particle state, line " + std::to_string(number) + ": " + reason;
+        return false;
+    };
+    glm::dvec3 position{0.0};
+    glm::dvec3 origin{0.0};
+    bool emitting = true;
+    std::uint64_t random_state = 0;
+    float carried = 0.0f;
+    std::vector<Particle> particles;
+    std::vector<Life> lives;
+    int seen = 0;
+    while (std::getline(stream, line)) {
+        ++number;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        std::istringstream line_words(line);
+        std::vector<std::string> w;
+        for (std::string word; line_words >> word;) {
+            w.push_back(word);
+        }
+        if (w.empty()) {
+            continue;
+        }
+        if (number == 1) {
+            if (line != "poligon-particles 1") {
+                return fail("expected \"poligon-particles 1\"");
+            }
+            continue;
+        }
+        if ((w[0] == "position" || w[0] == "origin") && w.size() == 4) {
+            glm::dvec3& target = w[0] == "position" ? position : origin;
+            if (!ParseExact(w[1], target.x) || !ParseExact(w[2], target.y) || !ParseExact(w[3], target.z)) {
+                return fail("expected three numbers");
+            }
+        } else if (w[0] == "emitting" && w.size() == 2 && (w[1] == "0" || w[1] == "1")) {
+            emitting = w[1] == "1";
+        } else if (w[0] == "random" && w.size() == 2 && ParseExact(w[1], random_state)) {
+        } else if (w[0] == "carried" && w.size() == 2 && ParseExact(w[1], carried)) {
+        } else if (w[0] == "particles" && w.size() == 3) {
+            size_t count = 0;
+            std::vector<std::uint8_t> bytes;
+            if (!ParseExact(w[1], count) || (count > 0 && !DecodeBase64(w[2], bytes)) ||
+                bytes.size() != count * (kParticleFloats + kLifeFloats) * sizeof(float)) {
+                return fail("expected \"particles COUNT BASE64\" with 17 floats a particle");
+            }
+            std::vector<float> floats(bytes.size() / sizeof(float));
+            std::memcpy(floats.data(), bytes.data(), bytes.size());
+            for (size_t i = 0; i < count; ++i) {
+                const float* f = &floats[i * (kParticleFloats + kLifeFloats)];
+                Particle p;
+                p.position = glm::vec3(f[0], f[1], f[2]);
+                p.size = f[3];
+                p.velocity = glm::vec3(f[4], f[5], f[6]);
+                p.rotation = f[7];
+                p.color = Color{f[8], f[9], f[10], f[11]};
+                p.frame = f[12];
+                Life life;
+                life.age = f[13];
+                life.lifetime = f[14];
+                life.rotation_speed = f[15];
+                life.first_frame = f[16];
+                particles.push_back(p);
+                lives.push_back(life);
+            }
+        } else {
+            return fail("unknown or wrong line \"" + line + "\" (position, origin, emitting, random, carried, particles)");
+        }
+        ++seen;
+    }
+    if (number == 0 || seen != 6) {
+        return fail("expected position, origin, emitting, random, carried and particles once each");
+    }
+    position_ = position;
+    origin_ = origin;
+    emitting_ = emitting;
+    random_state_ = random_state;
+    carried_ = carried;
+    particles_ = std::move(particles);
+    lives_ = std::move(lives);
+    return true;
 }
 
 } // namespace poligon

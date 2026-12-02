@@ -5,7 +5,9 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <charconv>
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -31,9 +33,11 @@
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/RegisterTypes.h>
 
 #include "poligon/core/fatal_error.h"
+#include "poligon/core/save_file.h"
 
 namespace poligon {
 
@@ -441,6 +445,7 @@ struct PhysicsWorld::Impl {
     }
     int body_count = 0;
     ShapeError last_shape_error;
+    bool last_load_exact = false;
 
     JPH::BodyID GetBody(BodyHandle handle, const char* caller) const {
         if (handle.id == 0 || handle.id > bodies.size() || bodies[handle.id - 1].IsInvalid()) {
@@ -1019,6 +1024,243 @@ std::uint64_t PhysicsWorld::HashState() const {
         }
     }
     return hash;
+}
+
+namespace {
+
+std::string FormatState(double value, int digits) {
+    char buffer[40];
+    std::snprintf(buffer, sizeof(buffer), "%.*g", digits, value);
+    return buffer;
+}
+
+std::string FormatVec(const glm::dvec3& v) {
+    return FormatState(v.x, 17) + " " + FormatState(v.y, 17) + " " + FormatState(v.z, 17);
+}
+
+std::string FormatVec(const glm::vec3& v) {
+    return FormatState(v.x, 9) + " " + FormatState(v.y, 9) + " " + FormatState(v.z, 9);
+}
+
+template <typename T>
+bool ParseStateNumber(const std::string& text, T& value) {
+    const std::from_chars_result parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() && !text.empty();
+}
+
+// Reads `count` numbers after the word at words[at] ("position 1 2 3").
+template <typename T>
+bool ReadNumbers(const std::vector<std::string>& words, const char* key, int count, T* out) {
+    for (size_t i = 0; i + static_cast<size_t>(count) < words.size(); ++i) {
+        if (words[i] == key) {
+            for (int k = 0; k < count; ++k) {
+                if (!ParseStateNumber(words[i + 1 + static_cast<size_t>(k)], out[k])) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string FindWordAfter(const std::vector<std::string>& words, const char* key) {
+    for (size_t i = 0; i + 1 < words.size(); ++i) {
+        if (words[i] == key) {
+            return words[i + 1];
+        }
+    }
+    return {};
+}
+
+std::string RecorderToBase64(const JPH::StateRecorderImpl& recorder) {
+    const std::string data = recorder.GetData();
+    return EncodeBase64(data.data(), data.size());
+}
+
+bool RecorderFromBase64(const std::string& text, JPH::StateRecorderImpl& recorder) {
+    std::vector<std::uint8_t> bytes;
+    if (!DecodeBase64(text, bytes)) {
+        return false;
+    }
+    recorder.WriteBytes(bytes.data(), bytes.size());
+    recorder.Rewind();
+    return true;
+}
+
+} // namespace
+
+std::string PhysicsWorld::SaveState() const {
+    const Impl& impl = *impl_;
+    const JPH::BodyInterface& bodies = impl.system->GetBodyInterface();
+    std::string text = "poligon-physics 1\n";
+    // Jolt's ids of the bodies by handle: LoadState restores Jolt's state of the world only into a world
+    // whose ids are the same.
+    std::string ids;
+    for (std::uint32_t handle = 1; handle <= impl.bodies.size(); ++handle) {
+        const JPH::BodyID id = impl.bodies[handle - 1];
+        ids += (handle > 1 ? " " : "") + (id.IsInvalid() ? std::string("-") : std::to_string(id.GetIndexAndSequenceNumber()));
+        if (id.IsInvalid()) {
+            continue;
+        }
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        bodies.GetPositionAndRotation(id, position, rotation);
+        const glm::quat q = ToGlm(rotation);
+        text += "body " + std::to_string(handle) + " position " + FormatVec(ToGlm(position)) + " rotation " + FormatState(q.x, 9) + " " +
+                FormatState(q.y, 9) + " " + FormatState(q.z, 9) + " " + FormatState(q.w, 9) + " velocity " + FormatVec(ToGlm(bodies.GetLinearVelocity(id))) +
+                " spin " + FormatVec(ToGlm(bodies.GetAngularVelocity(id))) + " asleep " + (bodies.IsActive(id) ? "0" : "1") + "\n";
+    }
+    for (std::uint32_t handle = 1; handle <= impl.characters.size(); ++handle) {
+        const Character& entry = impl.characters[handle - 1];
+        if (entry.character == nullptr) {
+            continue;
+        }
+        JPH::StateRecorderImpl recorder;
+        entry.character->SaveState(recorder);
+        const bool on_ground = entry.character->GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround;
+        text += "character " + std::to_string(handle) + " position " + FormatVec(ToGlm(entry.character->GetPosition())) + " velocity " +
+                FormatVec(ToGlm(entry.character->GetLinearVelocity())) + " on_ground " + (on_ground ? "1" : "0") + " jolt " +
+                RecorderToBase64(recorder) + "\n";
+    }
+    JPH::StateRecorderImpl world;
+    impl.system->SaveState(world, JPH::EStateRecorderState::All);
+    text += "bodies " + ids + "\n";
+    text += "jolt " + RecorderToBase64(world) + "\n";
+    return text;
+}
+
+bool PhysicsWorld::LoadState(const std::string& text, std::string& error, std::vector<std::string>* skipped) {
+    Impl& impl = *impl_;
+    impl.last_load_exact = false;
+    std::istringstream stream(text);
+    std::string line;
+    int number = 0;
+    const auto fail = [&](const std::string& reason) {
+        error = "physics state, line " + std::to_string(number) + ": " + reason;
+        return false;
+    };
+    struct BodyLine {
+        std::uint32_t handle = 0;
+        double position[3] = {};
+        float rotation[4] = {};
+        float velocity[3] = {};
+        float spin[3] = {};
+        int asleep = 0;
+    };
+    std::vector<BodyLine> body_lines;
+    std::vector<std::pair<std::uint32_t, std::string>> character_states;
+    std::string ids;
+    std::string world_state;
+    bool header = false;
+    while (std::getline(stream, line)) {
+        ++number;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        std::istringstream line_words(line);
+        std::vector<std::string> words;
+        for (std::string word; line_words >> word;) {
+            words.push_back(word);
+        }
+        if (words.empty()) {
+            continue;
+        }
+        if (!header) {
+            if (line != "poligon-physics 1") {
+                return fail("expected \"poligon-physics 1\"");
+            }
+            header = true;
+            continue;
+        }
+        if (words[0] == "body") {
+            BodyLine body;
+            if (words.size() < 2 || !ParseStateNumber(words[1], body.handle) || !ReadNumbers(words, "position", 3, body.position) ||
+                !ReadNumbers(words, "rotation", 4, body.rotation) || !ReadNumbers(words, "velocity", 3, body.velocity) ||
+                !ReadNumbers(words, "spin", 3, body.spin) || !ReadNumbers(words, "asleep", 1, &body.asleep)) {
+                return fail("expected \"body HANDLE position X Y Z rotation X Y Z W velocity X Y Z spin X Y Z asleep 0|1\"");
+            }
+            body_lines.push_back(body);
+        } else if (words[0] == "character") {
+            std::uint32_t handle = 0;
+            const std::string state = FindWordAfter(words, "jolt");
+            if (words.size() < 2 || !ParseStateNumber(words[1], handle) || state.empty()) {
+                return fail("expected \"character HANDLE ... jolt BASE64\"");
+            }
+            character_states.emplace_back(handle, state);
+        } else if (words[0] == "bodies") {
+            ids = line.substr(std::min(line.size(), std::string("bodies ").size()));
+        } else if (words[0] == "jolt" && words.size() == 2) {
+            world_state = words[1];
+        } else {
+            return fail("unknown word \"" + words[0] + "\" (body, character, bodies, jolt)");
+        }
+    }
+    if (!header) {
+        number = 1;
+        return fail("expected \"poligon-physics 1\"");
+    }
+
+    // Jolt's state of the whole world, when the world has the same bodies under the same ids.
+    std::string current_ids;
+    for (std::uint32_t handle = 1; handle <= impl.bodies.size(); ++handle) {
+        const JPH::BodyID id = impl.bodies[handle - 1];
+        current_ids += (handle > 1 ? " " : "") + (id.IsInvalid() ? std::string("-") : std::to_string(id.GetIndexAndSequenceNumber()));
+    }
+    bool exact = false;
+    if (!world_state.empty() && ids == current_ids) {
+        JPH::StateRecorderImpl recorder;
+        exact = RecorderFromBase64(world_state, recorder) && impl.system->RestoreState(recorder);
+    }
+    if (!exact) {
+        JPH::BodyInterface& bodies = impl.system->GetBodyInterface();
+        for (const BodyLine& body : body_lines) {
+            if (body.handle == 0 || body.handle > impl.bodies.size() || impl.bodies[body.handle - 1].IsInvalid()) {
+                if (skipped != nullptr) {
+                    skipped->push_back("body " + std::to_string(body.handle));
+                }
+                continue;
+            }
+            const JPH::BodyID id = impl.bodies[body.handle - 1];
+            const glm::quat rotation(body.rotation[3], body.rotation[0], body.rotation[1], body.rotation[2]);
+            bodies.SetPositionAndRotation(id, ToJolt(glm::dvec3(body.position[0], body.position[1], body.position[2])), ToJolt(glm::normalize(rotation)),
+                                          JPH::EActivation::DontActivate);
+            if (bodies.GetMotionType(id) == JPH::EMotionType::Static) {
+                continue;
+            }
+            bodies.SetLinearAndAngularVelocity(id, JPH::Vec3(body.velocity[0], body.velocity[1], body.velocity[2]),
+                                               JPH::Vec3(body.spin[0], body.spin[1], body.spin[2]));
+            if (body.asleep != 0) {
+                bodies.DeactivateBody(id);
+            } else {
+                bodies.ActivateBody(id);
+            }
+        }
+    }
+    for (const auto& [handle, state] : character_states) {
+        if (handle == 0 || handle > impl.characters.size() || impl.characters[handle - 1].character == nullptr) {
+            if (skipped != nullptr) {
+                skipped->push_back("character " + std::to_string(handle));
+            }
+            continue;
+        }
+        JPH::StateRecorderImpl recorder;
+        if (!RecorderFromBase64(state, recorder)) {
+            error = "physics state: character " + std::to_string(handle) + ": the jolt state is no base64";
+            return false;
+        }
+        impl.characters[handle - 1].character->RestoreState(recorder);
+        if (recorder.IsFailed()) {
+            error = "physics state: character " + std::to_string(handle) + ": the jolt state is cut short";
+            return false;
+        }
+    }
+    impl.last_load_exact = exact;
+    return true;
+}
+
+bool PhysicsWorld::WasLastLoadExact() const {
+    return impl_->last_load_exact;
 }
 
 } // namespace poligon

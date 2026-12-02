@@ -15,6 +15,7 @@ add_library(poligon_core STATIC
   platform/fatal_error.cpp
   platform/files.cpp
   platform/platform.cpp
+  platform/save_file.cpp
 )
 target_include_directories(poligon_core PUBLIC $<BUILD_INTERFACE:${POLIGON_INCLUDE_DIR}> $<INSTALL_INTERFACE:include>)
 target_include_directories(poligon_core SYSTEM PRIVATE ${Stb_INCLUDE_DIR})

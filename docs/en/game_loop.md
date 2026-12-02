@@ -32,7 +32,7 @@ Changes are verified in headless mode.
 - `--headless`: headless mode.
 - `--ticks N`: stop after N ticks (N >= 1). Without it a game with a window runs until the window is closed or Escape is pressed (unless the game took Escape for itself, below).
 - `--backend d3d12|vulkan`, `--gpu-validation`, `--dump-frame FILE.png`: see [rendering.md](rendering.md).
-- `--dump-state FILE.json`: see [ecs.md](ecs.md). `--record`, `--replay`: see [input.md](input.md). `--hash-log`, `--hash-interval`: see [determinism.md](determinism.md). `--render-settings`: see [debug_tools.md](debug_tools.md).
+- `--dump-state FILE.json`: see [ecs.md](ecs.md). `--load-state FILE.json` (go on from such a dump, on the level loaded) and `--first-tick N` (the first tick's number; `GameLoopConfig::first_tick`): see [save_games.md](save_games.md). `--record`, `--replay`: see [input.md](input.md). `--hash-log`, `--hash-interval`: see [determinism.md](determinism.md). `--render-settings`: see [debug_tools.md](debug_tools.md).
 - `--quality low|medium|high|ultra` (graphics preset) and `--resolution WxH` (picture size, 16 to 8192 each way): see [rendering.md](rendering.md). Both are only parsed and checked here; the game applies them.
 - An unknown option is an error (exit code 2), so a typo cannot pass silently. A program declares options of its own by passing a list of `CommandLineOption` (`{name, takes_value}`, the name without `--`) to `ParseCommandLine`; the ones given land in `CommandLineOptions::extra` (name -> value, "" for an option without one). A name that is a standard option is an error. Example: `examples/core/command_line`.
 

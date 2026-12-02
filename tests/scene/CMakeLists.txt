@@ -12,6 +12,10 @@ poligon_add_material_shader(material_override_test NAME override_a SOURCE shader
 poligon_add_material_shader(material_override_test NAME override_b SOURCE shaders/override_b.material.hlsl)
 # References between entities, components that need others.
 poligon_add_test(entity_ref_test)
+# Save games: save files, chosen entities put back in place, a state dump read back, modules' state, first ticks.
+add_executable(save_game_test save_game_test.cpp)
+target_link_libraries(save_game_test PRIVATE poligon_engine poligon_build_options)
+add_test(NAME save_game_test COMMAND save_game_test ${CMAKE_BINARY_DIR}/test_output)
 # Project files and new projects.
 add_executable(project_test project_test.cpp)
 target_link_libraries(project_test PRIVATE poligon_engine poligon_build_options)

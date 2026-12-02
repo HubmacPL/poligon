@@ -115,6 +115,7 @@ const poligon::RayHit hit = world.CastRay(muzzle, direction, 800.0f, filter);
 - A `PhysicsWorld` that receives the same calls in the same order with the same step length gives bit-identical results, on the same machine with the same program. Jolt promises this under those conditions, and we check it: `physics_test` runs a script twice and compares `HashState()` on every tick, and the toy game's replay tests compare the whole state dump.
 - What keeps it so: the fixed tick; one thread (`JobSystemSingleThreaded`); bodies added and removed in an order that depends only on the game state. In an ECS system, create a body at once and not from a deferred callback whose order might vary.
 - `HashState()` is a hash of every body's and character's position, rotation and velocities.
+- `SaveState()` and `LoadState()` keep a world for a save game: readable values of each body and character and Jolt's own state of all of it; into a world made the same way it goes on exactly ([save_games.md](save_games.md)).
 - Not promised: the same results from a Debug and a Release build, from another compiler, or on another processor family. Jolt has an option for that (about 8% slower) which our build does not turn on.
 
 ## In a game with flecs

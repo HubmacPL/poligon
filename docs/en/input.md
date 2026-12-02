@@ -53,6 +53,7 @@ end 480
 ```
 
 - `tick N name=value ...` gives the values that changed at tick N; a value holds until the next change. Tick numbers must increase.
+- `first_tick N` (optional, after `ticks_per_second`): the recording began at tick N (`Input::SetFirstTick`, a run going on from a save or a dump); it replays only in a run that begins there or later. A run that begins at N replays a whole recording from 0 with the values it has at N.
 - `end N` is the number of ticks in the recording; after it all actions return to 0. A file without `end` (cut short by a crash) still loads.
 - A file may declare a subset of the game's actions; the others are 0. An action the game does not know is an error, and so is a different tick rate.
 - Numbers are written with 9 significant digits, so a `float` comes back exactly.

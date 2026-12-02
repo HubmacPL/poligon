@@ -1,9 +1,14 @@
 #include "poligon/world/trample.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <sstream>
 
 #include "poligon/core/fatal_error.h"
+#include "poligon/core/save_file.h"
 
 namespace poligon {
 
@@ -164,6 +169,117 @@ const std::vector<std::uint8_t>& TrampleMap::GetBytes() const {
         bytes_version_ = version_;
     }
     return bytes_;
+}
+
+namespace {
+
+std::string FormatTrample(double value) {
+    char buffer[40];
+    std::snprintf(buffer, sizeof(buffer), "%.17g", value);
+    return buffer;
+}
+
+template <typename T>
+bool ParseTrample(const std::string& text, T& value) {
+    const std::from_chars_result parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+    return parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size() && !text.empty();
+}
+
+} // namespace
+
+std::string TrampleMap::SaveState() const {
+    std::string text = "poligon-trample 1\n";
+    text += "grid " + FormatTrample(size_) + " " + std::to_string(resolution_) + "\n";
+    text += "origin " + FormatTrample(origin_.x) + " " + FormatTrample(origin_.y) + "\n";
+    text += "origin_cell " + std::to_string(origin_cell_.first) + " " + std::to_string(origin_cell_.second) + "\n";
+    text += "recovered " + FormatTrample(recovered_total_) + "\n";
+    text += std::string("remember ") + (remember_ ? "1" : "0") + "\n";
+    text += "values " + EncodeBase64(values_.data(), values_.size() * sizeof(float)) + "\n";
+    for (const auto& [cell, kept] : remembered_) {
+        text += "remembered " + std::to_string(cell.first) + " " + std::to_string(cell.second) + " " + FormatTrample(kept.first) + " " +
+                FormatTrample(kept.second) + "\n";
+    }
+    return text;
+}
+
+bool TrampleMap::LoadState(const std::string& text, std::string& error) {
+    std::istringstream stream(text);
+    std::string line;
+    int number = 0;
+    const auto fail = [&](const std::string& reason) {
+        error = "trample state, line " + std::to_string(number) + ": " + reason;
+        return false;
+    };
+    glm::dvec2 origin{0.0};
+    std::pair<std::int64_t, std::int64_t> origin_cell{0, 0};
+    double recovered = 0.0;
+    bool remember = false;
+    std::vector<float> values;
+    std::map<std::pair<std::int64_t, std::int64_t>, std::pair<float, double>> remembered;
+    bool has_grid = false;
+    bool has_values = false;
+    while (std::getline(stream, line)) {
+        ++number;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        std::istringstream line_words(line);
+        std::vector<std::string> w;
+        for (std::string word; line_words >> word;) {
+            w.push_back(word);
+        }
+        if (w.empty()) {
+            continue;
+        }
+        if (number == 1) {
+            if (line != "poligon-trample 1") {
+                return fail("expected \"poligon-trample 1\"");
+            }
+            continue;
+        }
+        float size = 0.0f;
+        int resolution = 0;
+        if (w[0] == "grid" && w.size() == 3 && ParseTrample(w[1], size) && ParseTrample(w[2], resolution)) {
+            if (size != size_ || resolution != resolution_) {
+                return fail("saved by a map of " + w[1] + " m and " + w[2] + " cells; this one has " + FormatTrample(size_) + " m and " +
+                            std::to_string(resolution_));
+            }
+            has_grid = true;
+        } else if (w[0] == "origin" && w.size() == 3 && ParseTrample(w[1], origin.x) && ParseTrample(w[2], origin.y)) {
+        } else if (w[0] == "origin_cell" && w.size() == 3 && ParseTrample(w[1], origin_cell.first) && ParseTrample(w[2], origin_cell.second)) {
+        } else if (w[0] == "recovered" && w.size() == 2 && ParseTrample(w[1], recovered)) {
+        } else if (w[0] == "remember" && w.size() == 2 && (w[1] == "0" || w[1] == "1")) {
+            remember = w[1] == "1";
+        } else if (w[0] == "values" && w.size() == 2) {
+            std::vector<std::uint8_t> bytes;
+            if (!DecodeBase64(w[1], bytes) || bytes.size() != values_.size() * sizeof(float)) {
+                return fail("expected the grid's cells as base64 floats");
+            }
+            values.resize(values_.size());
+            std::memcpy(values.data(), bytes.data(), bytes.size());
+            has_values = true;
+        } else if (w[0] == "remembered" && w.size() == 5) {
+            std::pair<std::int64_t, std::int64_t> cell;
+            std::pair<float, double> kept;
+            if (!ParseTrample(w[1], cell.first) || !ParseTrample(w[2], cell.second) || !ParseTrample(w[3], kept.first) || !ParseTrample(w[4], kept.second)) {
+                return fail("expected \"remembered X Z VALUE RECOVERED\"");
+            }
+            remembered[cell] = kept;
+        } else {
+            return fail("unknown or wrong line \"" + line + "\"");
+        }
+    }
+    if (!has_grid || !has_values) {
+        return fail("expected a grid and its values");
+    }
+    origin_ = origin;
+    origin_cell_ = origin_cell;
+    recovered_total_ = recovered;
+    remember_ = remember;
+    values_ = std::move(values);
+    remembered_ = std::move(remembered);
+    ++version_;
+    return true;
 }
 
 } // namespace poligon

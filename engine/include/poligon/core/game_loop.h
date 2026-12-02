@@ -32,6 +32,10 @@ struct GameLoopConfig {
     // game handles window events (poligon::ProcessPlatformEvents). Set false to give Escape
     // to the game: bind Key::Escape to an action (a pause menu), recorded like any other key.
     bool escape_quits = true;
+    // The index of the first tick (TickInfo::tick_index and time_seconds count from it): a game going on
+    // from a save made at tick N starts at N, so that its game time and a recording's ticks go on as they
+    // were. max_ticks still counts the ticks this run makes. The input is told (Input::SetFirstTick).
+    std::int64_t first_tick = 0;
 };
 
 struct TickInfo {
@@ -81,12 +85,17 @@ public:
     // Runs the game until max_ticks is reached or RequestQuit is called.
     GameLoopResult Run(Game& game);
 
+    // Makes the next tick's index `tick` (a game loading a save while it runs: its game time goes on from the
+    // save's). Between ticks only, not while the input records or replays (their ticks must go on in order).
+    void SetNextTick(std::int64_t tick);
     // Ends the run. No further ticks are executed; the current frame is still rendered.
     void RequestQuit();
 
     const GameLoopConfig& GetConfig() const;
 
 private:
+    std::int64_t tick_offset_ = 0;  // tick index of the first tick this run, moved by SetNextTick
+    std::int64_t ticks_run_ = 0;
     GameLoopConfig config_;
     bool quit_requested_ = false;
 };

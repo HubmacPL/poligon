@@ -120,7 +120,7 @@ Nagłówek: `poligon/world/procedural_plants.h`. Nie znaleziono darmowych (CC0) 
 
 Nagłówek: `poligon/world/trample.h`. Test: część o wygniataniu w `tests/world/vegetation_render_test.cpp` i w `tests/world/plant_rules_test.cpp`.
 
-- `TrampleMap` to kwadratowa siatka (domyślnie 128 m, 256 komórek) wartości od 0 (nietknięte) do 1 (płasko) wokół gracza. Gra przygniata rośliny tam, gdzie coś chodzi (`Trample(position, radius, amount)`), pozwala im powoli się podnosić (`Recover`) i przesuwa siatkę za graczem o całe komórki (`Recenter`), więc wartości zostają na swoim miejscu na terenie. To zwykła arytmetyka na tickach gry, więc powtórki zostawiają te same ścieżki.
+- `TrampleMap` to kwadratowa siatka (domyślnie 128 m, 256 komórek) wartości od 0 (nietknięte) do 1 (płasko) wokół gracza. Gra przygniata rośliny tam, gdzie coś chodzi (`Trample(position, radius, amount)`), pozwala im powoli się podnosić (`Recover`) i przesuwa siatkę za graczem o całe komórki (`Recenter`), więc wartości zostają na swoim miejscu na terenie. To zwykła arytmetyka na tickach gry, więc powtórki zostawiają te same ścieżki. Zapis gry trzyma je przez `SaveState` i `LoadState` ([save_games.md](save_games.md)).
 - `Renderer::SetTrampleMap(&map)` kopiuje ją na kartę, gdy się zmieniła; shader wierzchołków instancji czyta ją przy podstawie każdej rośliny, a roślina, której materiał gnie się na wietrze (`wind_bend` powyżej 0), przechyla się w swoją stronę i obniża, do 15% wysokości, w każdym przebiegu (jej cień idzie za nią).
 - W `forest_scene`: chodzenie kładzie trawę w około pół sekundy, biegające lisy robią to samo na swoich okręgach, a rośliny podnoszą się w około półtorej minuty; chodzenie tą samą drogą utrzymuje ścieżkę.
 

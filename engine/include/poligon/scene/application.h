@@ -132,6 +132,9 @@ public:
 
     // Replaces the scene's entities and the level by those of another level file.
     bool LoadLevel(const std::string& path, std::string& error);
+    // Makes the next tick's index `tick` (GameLoop::SetNextTick): a game that loads a save while it runs goes on
+    // with the save's game time. Between ticks, not while recording or replaying input.
+    void SetNextTick(std::int64_t tick);
 
     struct Context;
 
@@ -141,9 +144,18 @@ private:
     Context* context_ = nullptr;
 };
 
+// Puts a state dump (DumpWorldStateToJson, --dump-state) onto a scene whose level is loaded: the world's game
+// entities are replaced by the dump's (LoadWorldStateFromJson), and what the scene keeps beside them for
+// physics is made again from the components at the next tick (their bodies and characters start where the
+// components say, at their velocities; contacts and sleeping start anew). --load-state and the editor's
+// play.start state= do this.
+bool LoadGameStateDump(flecs::world& world, Scene& scene, const std::string& path, std::string& error);
+
 // Runs the game; returns the program's exit code (0, 1 when writing a result failed, 2 for a
 // bad command line or a missing file). Command line: the standard options (docs/en/game_loop.md)
-// plus --project PATH, --level PATH, --assets PATH, --land PATH and the config's own.
+// plus --project PATH, --level PATH, --assets PATH, --land PATH, --load-state PATH.json (go on from a state
+// dump), --first-tick N (the first tick's index: with --load-state of a dump made after N ticks and --replay of
+// the whole recording, the run goes on where that one was) and the config's own.
 int RunApplication(Application& application, const ApplicationConfig& config, int argc, char** argv);
 
 } // namespace poligon

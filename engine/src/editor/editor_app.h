@@ -183,6 +183,7 @@ private:
         bool paused = false;
         std::string record_path;
         std::string replay_path;
+        std::string state_path;  // a state dump to go on from
     };
     void Later(std::function<void()> what);
     bool StartPlay(const PlayStart& start, std::string& error);

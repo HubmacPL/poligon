@@ -53,6 +53,7 @@ end 480
 ```
 
 - `tick N nazwa=wartość ...` podaje wartości, które zmieniły się w ticku N; wartość obowiązuje do następnej zmiany. Numery ticków muszą rosnąć.
+- `first_tick N` (opcjonalnie, po `ticks_per_second`): nagranie zaczęło się od ticku N (`Input::SetFirstTick`, przebieg idący dalej od zapisu albo zrzutu); odtwarza się tylko w przebiegu zaczynającym się tam albo później. Przebieg zaczynający się od N odtwarza całe nagranie od 0 z wartościami, jakie ma w N.
 - `end N` to liczba ticków nagrania; po niej wszystkie akcje wracają do 0. Plik bez `end` (ucięty przez awarię) też się wczytuje.
 - Plik może deklarować podzbiór akcji gry; pozostałe mają wartość 0. Akcja, której gra nie zna, jest błędem, podobnie jak inna liczba ticków na sekundę.
 - Liczby zapisujemy z 9 cyframi znaczącymi, więc `float` wraca dokładnie.

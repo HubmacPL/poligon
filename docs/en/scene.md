@@ -64,6 +64,7 @@ end
 - **Variants**: a prefab whose own entity says `prefab BASE` is BASE with its changes. **Nesting**: a prefab's children may be made from prefabs. A prefab that holds itself is an error.
 - In code (`example_prefabs`): `GetPrefabChanges`, `IsChangedFromPrefab`, `GetPrefabValue`, `GetPrefabRoot`; `RevertToPrefab` and `MakeAppliedPrefab` take one change or all, `MakePrefabText` writes an entity as a prefab or as a variant, `TurnIntoPrefab` and `UnpackPrefab` do what they say, `ForgetPrefabs` makes changed files be read anew. Where the top entity stands and how it is turned is the level's and no change; its scale is one.
 - Entity names are optional; flecs keeps them unique among siblings, so a taken name gets `_2`, `_3`.
+- Save games: `SaveEntities(entities, components)` writes chosen entities as blocks, `ApplyEntities` puts them back in place, `CreateParts` makes bodies and characters at once ([save_games.md](save_games.md)).
 
 ## Materials (text)
 

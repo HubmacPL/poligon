@@ -193,6 +193,10 @@ try {
         Expect (-not (Send 'play.pause', 'on=0').ok) 'without a window it does not'
     }
     $null = Send 'play.stop'
+    Expect ((Send 'play.start', 'paused=1', 'build=0', "state=$Folder\state.json", 'first_tick=145').ok -and (Send 'play.status').data.tick -eq 145 -and
+            (Send 'play.get', 'entity=player').ok -and (Send 'play.step', 'ticks=5').data.tick -eq 150) 'the game goes on from a state dump'
+    Expect (-not (Send 'play.start', 'paused=1', 'build=0', "state=$Folder\none.json").ok) 'a state dump that is not there'
+    $null = Send 'play.stop'
     Expect (-not (Send 'play.step').ok) 'nothing to step then'
 
     # The game's keys, changed in the project's bindings; what its systems cost.

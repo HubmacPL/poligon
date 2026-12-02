@@ -22,6 +22,16 @@ GameLoop::GameLoop(const GameLoopConfig& config) : config_(config) {
     }
 }
 
+void GameLoop::SetNextTick(std::int64_t tick) {
+    if (tick < 0) {
+        FatalError("GameLoop::SetNextTick: a tick index is not negative");
+    }
+    if (config_.input != nullptr) {
+        config_.input->SetNextTick(tick);
+    }
+    tick_offset_ = tick - ticks_run_;
+}
+
 void GameLoop::RequestQuit() {
     quit_requested_ = true;
 }
@@ -38,6 +48,14 @@ GameLoopResult GameLoop::Run(Game& game) {
     FixedStepClock clock(config_.ticks_per_second, config_.max_ticks_per_frame);
     const double delta_seconds = 1.0 / static_cast<double>(config_.ticks_per_second);
 
+    if (config_.first_tick < 0) {
+        FatalError("GameLoop: first_tick must not be negative");
+    }
+    ticks_run_ = 0;
+    tick_offset_ = config_.first_tick;
+    if (config_.input != nullptr && config_.first_tick != 0) {
+        config_.input->SetFirstTick(config_.first_tick);
+    }
     const auto tick_limit_reached = [&] {
         return config_.max_ticks > 0 && result.tick_count >= config_.max_ticks;
     };
@@ -66,15 +84,17 @@ GameLoopResult GameLoop::Run(Game& game) {
 
         const std::int64_t ticks_before = result.tick_count;
         for (int i = 0; i < due_ticks && !quit_requested_ && !tick_limit_reached(); ++i) {
+            const std::int64_t index = tick_offset_ + result.tick_count;
             if (config_.input != nullptr) {
-                config_.input->AdvanceTick(result.tick_count);
+                config_.input->AdvanceTick(index);
             }
             TickInfo tick{};
-            tick.tick_index = result.tick_count;
+            tick.tick_index = index;
             tick.delta_seconds = delta_seconds;
-            tick.time_seconds = static_cast<double>(result.tick_count) * delta_seconds;
+            tick.time_seconds = static_cast<double>(index) * delta_seconds;
             game.FixedUpdate(*this, tick);
             ++result.tick_count;
+            ticks_run_ = result.tick_count;
         }
 
         FrameInfo frame{};

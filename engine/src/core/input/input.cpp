@@ -252,7 +252,7 @@ Input::~Input() {
 }
 
 InputAction Input::AddAction(const char* name) {
-    if (next_tick_ != 0 || recording_file_ != nullptr || source_ == Source::Replay) {
+    if (ticked_ || recording_file_ != nullptr || source_ == Source::Replay) {
         FatalError("Input::AddAction: add all actions before recording, replay and the first tick");
     }
     if (!IsValidActionName(name)) {
@@ -726,7 +726,7 @@ void Input::SetDeviceState(const InputDeviceState& state) {
 }
 
 bool Input::StartReplay(const char* path, int ticks_per_second, std::string& error) {
-    if (next_tick_ != 0) {
+    if (ticked_) {
         FatalError("Input::StartReplay: start the replay before the first tick");
     }
 
@@ -792,6 +792,15 @@ bool Input::StartReplay(const char* path, int ticks_per_second, std::string& err
                             std::to_string(ticks_per_second));
             }
             has_tick_rate = true;
+        } else if (words[0] == "first_tick") {
+            std::int64_t file_first = 0;
+            if (words.size() != 2 || !ParseNumber(words[1], file_first) || file_first < 0) {
+                return fail("expected \"first_tick <number>\"");
+            }
+            if (file_first > first_tick_) {
+                return fail("recorded from tick " + words[1] + ", but the game starts at tick " + std::to_string(first_tick_) +
+                            " (GameLoopConfig::first_tick, --first-tick)");
+            }
         } else if (words[0] == "action") {
             if (words.size() != 2) {
                 return fail("expected \"action <name>\"");
@@ -862,12 +871,39 @@ bool Input::StartReplay(const char* path, int ticks_per_second, std::string& err
     return true;
 }
 
+void Input::SetFirstTick(std::int64_t tick) {
+    if (!ticked_ && tick == first_tick_) {
+        return;  // told again (by GameLoop after the program did)
+    }
+    if (ticked_ || recording_file_ != nullptr) {
+        FatalError("Input::SetFirstTick: before the first tick and before recording starts");
+    }
+    if (tick < 0) {
+        FatalError("Input::SetFirstTick: a tick index is not negative");
+    }
+    first_tick_ = tick;
+    next_tick_ = tick;
+}
+
+void Input::SetNextTick(std::int64_t tick) {
+    if (recording_file_ != nullptr || source_ == Source::Replay) {
+        FatalError("Input::SetNextTick: not while recording or replaying: their ticks must go on in order");
+    }
+    if (tick < 0) {
+        FatalError("Input::SetNextTick: a tick index is not negative");
+    }
+    if (!ticked_) {
+        first_tick_ = tick;
+    }
+    next_tick_ = tick;
+}
+
 std::int64_t Input::GetReplayTickCount() const {
     return source_ == Source::Replay ? replay_tick_count_ : 0;
 }
 
 bool Input::StartRecording(const char* path, int ticks_per_second, std::string& error) {
-    if (next_tick_ != 0 || recording_file_ != nullptr) {
+    if (ticked_ || recording_file_ != nullptr) {
         FatalError("Input::StartRecording: start one recording, before the first tick");
     }
     if (fopen_s(&recording_file_, path, "wb") != 0 || recording_file_ == nullptr) {
@@ -878,6 +914,9 @@ bool Input::StartRecording(const char* path, int ticks_per_second, std::string& 
 
     std::string header = std::string(kFormatName) + " " + std::to_string(kFormatVersion) + "\n";
     header += "ticks_per_second " + std::to_string(ticks_per_second) + "\n";
+    if (first_tick_ != 0) {
+        header += "first_tick " + std::to_string(first_tick_) + "\n";
+    }
     for (const std::string& name : action_names_) {
         header += "action " + name + "\n";
     }
@@ -949,8 +988,9 @@ void Input::ComputeFromDevices(const InputDeviceState& state) {
 
 void Input::AdvanceTick(std::int64_t tick_index) {
     if (tick_index != next_tick_) {
-        FatalError("Input::AdvanceTick: ticks must be advanced in order, starting at 0");
+        FatalError("Input::AdvanceTick: ticks must be advanced in order, starting at 0 (or at SetFirstTick's)");
     }
+    ticked_ = true;
     previous_values_ = values_;
 
     switch (source_) {

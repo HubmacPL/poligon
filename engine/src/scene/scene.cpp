@@ -219,6 +219,15 @@ std::string Scene::GetPrefab(flecs::entity entity) const {
     return instance != nullptr ? GetAssetName(instance->prefab) : std::string();
 }
 
+void Scene::CreateParts() {
+    for (flecs::system& system : impl_->systems) {
+        const std::string name = system.name().c_str();
+        if (name == "poligon_scene_world_transforms_before" || name == "poligon_scene_create_parts") {
+            system.run();
+        }
+    }
+}
+
 void Scene::Refresh(flecs::entity entity) {
     entity.remove<PhysicsLink>();
     impl_->players.erase(entity.id());

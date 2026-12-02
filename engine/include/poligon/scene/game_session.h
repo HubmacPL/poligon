@@ -29,6 +29,9 @@ struct GameSessionSetup {
     std::int64_t first_tick = 0;  // of a game that goes on after its code was exchanged
     std::string record_path;      // the input's recording, written as it goes
     std::string replay_path;      // or read
+    // A state dump (--dump-state, play.state) put on the level once it is loaded: the game goes on from there
+    // (LoadGameStateDump). Empty: none.
+    std::string state_path;
 };
 
 // A game run inside another program, tick by tick: what the editor's Play does. It is the game

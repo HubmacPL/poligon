@@ -43,7 +43,10 @@ Why our own dump instead of flecs' `world.to_json()`: the built-in writer trunca
 - `tests/ecs/ecs_order_probe.cpp` checks it: a fixed pseudo-random script of creation, deletion from the middle, adding and removing components, deleting parents with children, and systems that change entities while iterating. Systems fold the visiting order into a hash. The test requires an identical result twice in one process and between two processes.
 - `game/tests/toy_world_test.cpp` does the same for the toy's simulation: two worlds after 600 ticks must give an identical dump.
 
+## Loading a dump back
+
+`LoadWorldStateFromJson(world, json)` and `LoadWorldStateFromJsonFile` put a dump back into a world of the same program: the same ids, generations, names, parents and values, so it dumps to the same text. Play from here and the rest: [save_games.md](save_games.md).
+
 ## Not there yet
 
-- Loading state from JSON.
 - The flecs remote viewer (REST); to be enabled only in development builds, when needed.

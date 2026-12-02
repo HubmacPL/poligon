@@ -2,6 +2,9 @@
 poligon_add_example(scene --headless --ticks 120 --level ${CMAKE_CURRENT_SOURCE_DIR}/scene/scene.level
                     --dump-frame ${CMAKE_BINARY_DIR}/test_output/example_scene.png)
 target_compile_definitions(example_scene PRIVATE POLIGON_EXAMPLE_FOLDER="${CMAKE_CURRENT_SOURCE_DIR}/scene")
+# Play from here: a dump after 60 ticks, and a run that goes on from it (--load-state, --first-tick).
+add_test(NAME example_scene_play_from_state COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:example_scene>
+         -DLEVEL=${CMAKE_CURRENT_SOURCE_DIR}/scene/scene.level -DOUT=${CMAKE_BINARY_DIR}/test_output -P ${CMAKE_CURRENT_SOURCE_DIR}/scene/play_from_state.cmake)
 # Prefabs: changed children, a variant, a change put into the prefab.
 poligon_add_example(prefabs)
 # Materials as files, over what entities draw.
@@ -26,3 +29,5 @@ if(TARGET example_game_module_module AND TARGET poligon_dev)
            -DHOST=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/poligon_game_host${CMAKE_EXECUTABLE_SUFFIX} -DMODULE=$<TARGET_FILE:example_game_module_module>
            -P ${CMAKE_CURRENT_SOURCE_DIR}/game_module/compare.cmake)
 endif()
+# A save game: the player, the coins' state and the physics saved, loaded into a world made anew, the same hash.
+poligon_add_example(save_game ${CMAKE_BINARY_DIR}/test_output)

@@ -195,8 +195,16 @@ public:
 
     // --- Every tick ---------------------------------------------------------------------
 
+    // The first tick is `tick` instead of 0 (a game going on from a save; GameLoopConfig::first_tick calls
+    // it). Before the first tick, and before StartRecording, which then writes "first_tick N" (a replay of
+    // such a file needs the same first tick). A replay from 0 started at N takes the values it holds at N.
+    void SetFirstTick(std::int64_t tick);
+    // Moves the next tick to `tick` between ticks (GameLoop::SetNextTick): not while recording or replaying.
+    void SetNextTick(std::int64_t tick);
+
     // Computes the action values for the given tick. GameLoop calls this before
     // Game::FixedUpdate when GameLoopConfig::input is set; ticks must be 0, 1, 2, ...
+    // (or N, N + 1, ... after SetFirstTick).
     void AdvanceTick(std::int64_t tick_index);
 
     float GetValue(InputAction action) const;
@@ -244,6 +252,8 @@ private:
     InputDeviceState manual_state_;
     std::vector<float> held_values_;
     std::int64_t next_tick_ = 0;
+    std::int64_t first_tick_ = 0;
+    bool ticked_ = false;
 
     std::vector<ReplayEvent> replay_events_;
     size_t replay_cursor_ = 0;

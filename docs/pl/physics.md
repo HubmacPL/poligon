@@ -69,6 +69,7 @@ Zmierzone 2026-11-02 w presecie `release`, na procesorze maszyny z GTX 980 (6 rd
 ### Determinizm
 
 Bryły wypukłe i ciała złożone to zwykłe ciała: `convex_shapes_test` porównuje `HashState()` we wszystkich 300 tickach dwóch przebiegów. Którekolwiek źródło je wprowadza, to, na czym stoi symulacja gry, musi być źródłem Immediate (patrz [streaming.md](streaming.md)).
+- `SaveState()` i `LoadState()` przechowują świat do zapisu gry: czytelne wartości każdego ciała i postaci oraz własny stan Jolt całości; w świecie zrobionym tak samo idzie dalej dokładnie ([save_games.md](save_games.md)).
 
 ## Postacie
 

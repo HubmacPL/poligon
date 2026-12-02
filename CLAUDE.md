@@ -14,13 +14,14 @@ This file is the table of contents and the rule book. Details live in topic file
 - Level editor: one command layer for windows, scripts and agents (`poligon editor-command`, `describe`, results that say what changed, history with authors), `EditorDocument`, the `editor` program with docked ImGui windows and ImGuizmo handles, Play, recovery after a crash, a game's own editor, the author's decisions and rules for it: [docs/en/editor.md](docs/en/editor.md)
 - Game projects: the project file the editor opens and the game reads, `poligon new`, scripts, the game's code as a DLL the editor builds and exchanges (`poligon_dev.dll`, `poligon_add_game`), Build and Play, a build folder as a package, releases (`poligon release`, version, icon): [docs/en/project.md](docs/en/project.md)
 - Scene and Application: entities with models, bodies, lights, sounds and cameras run by the scene's systems, levels and prefabs as text, `RunApplication` (a layer over the engine, not in `poligon_runtime`): [docs/en/scene.md](docs/en/scene.md)
-- Input as actions, bindings, recording and replay, recording file format: [docs/en/input.md](docs/en/input.md)
+- Input as actions, bindings, gamepads and joysticks, recording and replay, recording file format: [docs/en/input.md](docs/en/input.md)
+- Save games: save files (sections, safe writing, versions and migrations), chosen entities saved and put back in place, the state of physics, particles, trampled paths and the tick, a state dump loaded back and play from here: [docs/en/save_games.md](docs/en/save_games.md)
 - Determinism: what is guaranteed, how to compare two runs and find the tick where they diverge, what breaks it: [docs/en/determinism.md](docs/en/determinism.md)
 - Crashes: report with call stack, program exit codes, how to read a report: [docs/en/crashes.md](docs/en/crashes.md)
 - Debug windows (Dear ImGui), render settings file, debug views, free camera: [docs/en/debug_tools.md](docs/en/debug_tools.md)
 - Skeletal animation: skeleton and clips from model files, skinned meshes, joint matrices, layers by body part and additive clips: [docs/en/animation.md](docs/en/animation.md)
 - Physics: bodies, characters, rays, bone shapes that rays hit, how it stays deterministic, the pattern for flecs: [docs/en/physics.md](docs/en/physics.md)
-- Sound: sounds in the world on SDL3_mixer, the listener, distance and delay, mixing into memory for tests, sounds in the asset list: [docs/en/audio.md](docs/en/audio.md)
+- Sound: sounds in the world on SDL3_mixer, the listener, distance and delay, long sounds streamed, groups and pitch, mixing into memory for tests, sounds in the asset list: [docs/en/audio.md](docs/en/audio.md)
 - Particles: the emitter in the world module (repeatable for a seed, state dump), drawing them in the renderer, why no library: [docs/en/particles.md](docs/en/particles.md)
 - Vegetation: instancing, levels of detail and fading between them, impostors, ground cover made on the fly, plant rules that read the terrain maps, water and shore plants, grass and flowers made by code, trampled paths, cells, making simpler tree meshes, what shadows cost: [docs/en/vegetation.md](docs/en/vegetation.md)
 - Assets and levels: the asset list, the cooker and texture compression, loading by name from a folder or an archive, textures shared between models and freeing models, plants made from models and their settings in the list, the level file, the level's land (`LevelLand`): [docs/en/assets.md](docs/en/assets.md)
@@ -116,6 +117,5 @@ Networking, Lua scripting and gamepad are still to come.
 ## Open
 
 - Clearings in the plant rules; moving `forest_scene` onto `LevelLand` (it stays as the reference for now).
-- Loading a state dump back (save games; replaying a bug from the tick before it): not done; comes with the first save-game feature.
 - Waiting for the author's decision: the text for SDL issue 16369 (not sent); what to do about 16 point and spot lights costing 0.7 to 2.1 ms (0.5 ms was asked for); a shared or background-built shape for convex hulls (`docs/en/physics.md`); shadows, the sky light map, fog and exposure for a game's own render passes; moon, stars and the night sky.
 - A game without physics not linking Jolt would need `poligon_world` split further (plants make colliders). A 32 km land would need a tiled terrain generator.
