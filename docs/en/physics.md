@@ -85,7 +85,7 @@ Hulls and compounds are ordinary bodies: `convex_shapes_test` compares `HashStat
 
 ## Bone shapes: hitting an animal
 
-A shot must know which part of an animal it struck (gap 48 of the port). Shapes on the joints of a skinned character follow its pose and rays hit them:
+A shot must know which part of an animal it struck. Shapes on the joints of a skinned character follow its pose and rays hit them:
 
 ```cpp
 // Once per character: capsules (or boxes, spheres) where they lie on the model in the pose its
@@ -107,7 +107,7 @@ const poligon::RayHit hit = world.CastRay(muzzle, direction, 800.0f, filter);
 - Each shape is a kinematic Jolt body in a layer of its own that collides with nothing, so bone shapes neither push nor are pushed, and characters walk through them. `SetBoneShapesPose` places them (Jolt's `SetPositionAndRotation`, not activated); they are in `HashState`.
 - `CastRay` without a filter hits no bone shape, as before; `CastRay(..., RayFilter)` hits them too, unless `hit_bone_shapes` is false, and leaves out one character's shapes (`ignore_bone_shapes`) and one body (`ignore_body`). A hit on a bone shape gives `bone_shapes`, `bone_shape` (the index in the array given to `AddBoneShapes`) and `joint`; `body` is then invalid.
 - `FindNearestSkinVertex(model, joint_matrices, joint, point)` (`poligon/assets/model.h`) gives, among the vertices whose strongest joint is the one hit, the one nearest a point, bent as the renderer bends it (`LoadedModel::model` keeps the vertices and their joints): where exactly a shot struck the skin.
-- A ragdoll (the same shapes as dynamic bodies with joints between them, Jolt's `Ragdoll`) is not done; the port's game uses death clips.
+- A ragdoll (the same shapes as dynamic bodies with joints between them, Jolt's `Ragdoll`) is not done.
 - Test: `tests/physics/bone_shapes_test.cpp` (two joints, a body and an arm moved a meter sideways by a clip: a ray down where the arm starts hits its capsule's top at 1.750, joint 1; at the clip's end the same ray hits the body's at 0.950, joint 0, and a meter aside the arm again; no hit without a filter, with the character left out or with `hit_bone_shapes` false; the shapes follow the model's turn; removed shapes are hit no more; the nearest skin vertex comes out at (1, 1.6, 0) where the pose took it; two worlds agree to the bit). Example: `examples/physics/bone_shapes` (a walking animal shot at the legs and the body).
 
 ## Determinism
@@ -116,7 +116,6 @@ const poligon::RayHit hit = world.CastRay(muzzle, direction, 800.0f, filter);
 - What keeps it so: the fixed tick; one thread (`JobSystemSingleThreaded`); bodies added and removed in an order that depends only on the game state. In an ECS system, create a body at once and not from a deferred callback whose order might vary.
 - `HashState()` is a hash of every body's and character's position, rotation and velocities.
 - Not promised: the same results from a Debug and a Release build, from another compiler, or on another processor family. Jolt has an option for that (about 8% slower) which our build does not turn on.
-- Double positions changed Jolt's arithmetic: a recording made before the change (2026-10-25) replays to slightly different positions after it.
 
 ## In a game with flecs
 
@@ -131,8 +130,8 @@ const poligon::RayHit hit = world.CastRay(muzzle, direction, 800.0f, filter);
 
 - No joints (hinges, ropes), no ragdolls, no vehicles, no soft bodies yet; Jolt has them all.
 - `PhysicsConfig::max_bodies` (16 384 by default) is fixed when the world is made; the scratch memory of a step grows with it (1 KB per body, at least 16 MB). A streamed world's collisions (poligon/world/streaming.h) can need more: `forest_scene` uses 65 536.
-- No contact events yet ("this touched that"); a game can ask with rays and positions only.
+- No contact events ("this touched that"); a game asks with rays and positions, or uses the scene's triggers, which notice characters and dynamic bodies by their middles ([scene.md](scene.md)).
 - A dynamic body cannot have a triangle mesh or a compound as its shape.
 - Hulls are not shared between bodies: every `AddConvexHull` builds its own, see "What it costs".
-- Collision shapes are not drawn as wireframes. `forest_scene` (key B) draws each body's bounding box as a solid colored box instead.
-- No sphere or cylinder meshes in the renderer yet, so round bodies are drawn as boxes in the examples.
+- The physics world draws nothing itself. The editor shows the colliders of a level's entities (View, colliders, [editor.md](editor.md)); `forest_scene` (key B) draws each body's bounding box as a solid colored box.
+- The renderer has cube, plane and sphere meshes (`CreateSphereMesh`) but no cylinder or capsule; the physics examples draw round bodies as boxes.

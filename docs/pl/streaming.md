@@ -94,27 +94,11 @@ Co sprawdza `terrain_streaming_test` na 512 m wygenerowanego lądu pociętego na
 
 ## forest_scene na strumieniowaniu
 
-Od 2026-10-26 `forest_scene` strumieniuje swój ląd 6 x 6 km: poziom wskazuje `worlds/forest` (12 x 12 łat po 512 m), wypiekany do `poligon-assets/cooked` przy pierwszym uruchomieniu (około 10 s poza generowaniem lądu); warstwy podłoża przeszły z kodu do pliku poziomu. Okna: teren i woda 9 x 9 łat wokół kamery, rośliny 7 x 7, zasłonięcie nieba 5 x 5, kolizje lądu oraz pni i kamieni 3 x 3 wokół gracza i każdej skrzyni (`RequirePatches` przed każdym tickiem). Wysokości dla tego, co stoi na lądzie (zwierzęta, skrzynie, ślady), są czytane z łat lądu, nigdy z rysowanego terenu. Przebiegi bez okna wczytują synchronicznie, więc ich obrazy nie zależą od czasu; powtórka tego samego nagrania daje ten sam stan co do bitu.
+`forest_scene` strumieniuje swój ląd 6 x 6 km: poziom wskazuje `worlds/forest` (12 x 12 łat po 512 m), wypiekany do `poligon-assets/cooked` przy pierwszym uruchomieniu (około 10 s poza generowaniem lądu); warstwy podłoża są w pliku poziomu. Okna: teren i woda 9 x 9 łat wokół kamery, rośliny 7 x 7, zasłonięcie nieba 5 x 5, kolizje lądu oraz pni i kamieni 3 x 3 wokół gracza i każdej skrzyni (`RequirePatches` przed każdym tickiem). Wysokości dla tego, co stoi na lądzie (zwierzęta, skrzynie, ślady), są czytane z łat lądu, nigdy z rysowanego terenu. Przebiegi bez okna wczytują synchronicznie, więc ich obrazy nie zależą od czasu; powtórka tego samego nagrania daje ten sam stan co do bitu.
 
-Zmierzone na GTX 980 w 1920 x 1080, high, w czterech stałych widokach (przed: ląd trzymany w całości):
+Zmierzone na GTX 980 w 1920 x 1080, high, w czterech stałych widokach (2026-10-26): tekstury na karcie 491 MB (własne liczniki renderera), bufory 30-31 MB, pamięć procesu (private bytes) 1390-1660 MB, klatka 6,5-9,4 ms przy medium i 9,0-13,7 ms przy high, procesor 2,7-5,0 ms na klatkę, krok fizyki 0,061-0,071 ms. Ląd trzymany w całości zajmował 123 MB więcej na karcie i około 350 MB więcej w procesie, a rysował się o 0,3 do 0,6 ms szybciej.
 
-| | przed | po |
-|---|---|---|
-| karta, tekstury (własne liczniki renderera) | 614 MB | 491 MB |
-| karta, bufory | 30-31 MB | 30-31 MB |
-| pamięć procesu (private bytes) | 1750-1960 MB | 1390-1660 MB |
-| klatka, medium | 6,2-8,8 ms | 6,5-9,4 ms |
-| klatka, high | 8,7-13,3 ms | 9,0-13,7 ms |
-| procesor na klatkę | 2,6-5,0 ms | 2,7-5,0 ms |
-| krok fizyki | 0,048-0,055 ms | 0,061-0,071 ms |
-
-W porównaniu z lądem trzymanym w całości obrazy czterech widoków różniły się na 0,2 do 2,6% pikseli o więcej niż 12 na 255, przy 200 tickach i tak samo przy 600 (więc nie chodziło o to, co zdążyło się wczytać: przebiegi bez okna wczytują synchronicznie). Trzy przyczyny, znalezione przez porównanie z wersją z lądem trzymanym w całości przy tych samych shaderach:
-
-- Wiatr: faza podmuchu każdej rośliny była skrótem jej pozycji, a komórki roślinności, przesunięte, żeby pasowały do łat, zaokrąglają pozycje inaczej (przy wyłączonym wietrze widok lasu spadł z 2,6 do 0,42%). Faza pochodzi teraz z gładkiego szumu (patrz rendering.md).
-- Woda: szum fal był kotwiczony do początku każdej powierzchni wody zaokrąglonego do siatki 4096 m; jezioro, teraz po jednej powierzchni na łatę, dostawało różne kotwice na różnych łatach, co dawało też szwy w falach na niektórych granicach łat. Cała woda klatki ma teraz wspólną kotwicę kamery (widok brzegu: z 1,7 do 0,17%).
-- Fizyka: ląd koliduje jako pola wysokości na łatę zamiast jednego, a gracz (z kamerą) i skrzynie spoczywają o ułamek milimetra inaczej (kamera 0,12 mm); krawędzie skrzyń i źdźbeł przesuwają się o ułamek piksela. To zostaje.
-
-Co zostało wobec lądu trzymanego w całości przy tych samych shaderach: 0,18% (start), 0,31% (las), 0,17% (brzeg), 1,39% (tył: stos skrzyń i trawa przed kamerą) pikseli różniących się o więcej niż 12 na 255; poza fizyką gładkie różnice cieniowania siatki zasłonięcia nieba (zaczyna się w rogach łat, metr od dawnego miejsca) i pojedyncze piksele na krawędziach wycinanych liści. Krok fizyki urósł, bo kolizje obejmują teraz 3 x 3 łaty wokół gracza (2,4 km², około 13 000 pni i kamieni) zamiast stałego kwadratu 1 km wokół startu; `forest_scene` tworzy świat fizyki z miejscem na 65 536 ciał.
+Świat fizyki ma miejsce na 65 536 ciał: kolizje 3 x 3 łat wokół gracza obejmują 2,4 km², około 13 000 pni i kamieni.
 
 ## Znane ograniczenia
 

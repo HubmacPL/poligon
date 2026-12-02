@@ -4,7 +4,20 @@ A program that opens a level file, shows its entities ([scene.md](scene.md)) and
 
 Headers: `poligon/editor/editor.h` (the document and the program), `poligon/editor/commands.h` (the commands), `poligon/editor/connection.h` (a running editor driven by another program). Library: `poligon_editor` (area `editor`, tool side: a released game does not link it). Programs: `tools/editor` (`editor.exe`), `tools/project_tool` (`poligon.exe`, with `editor-command`). Examples: `examples/editor/editor`, `examples/editor/commands`.
 
-**State (2026-11-30): built** as step B of the author's plan (2026-11-17) and stages 1 and 3 of [editor_roadmap.md](editor_roadmap.md): the command layer, the local connection, docked windows, files, console, history, the command list, recovery after a crash; many entities at once, copy and paste, snapping, search, what is drawn over the scene, questions about it, the level check. Handles: ImGuizmo 1.10 (MIT, Cedric Guillemet; depends on Dear ImGui only; from vcpkg), approved by the author on 2026-11-17 over handles of our own. Docked windows: Dear ImGui's docking branch (MIT), approved on 2026-11-30.
+**State: built** (2026-11-30) and tried by the author by hand (2026-12-01 and 02); it stays at this version for now. Handles: ImGuizmo 1.10 (MIT, Cedric Guillemet; depends on Dear ImGui only; from vcpkg), approved by the author on 2026-11-17 over handles of our own. Docked windows: Dear ImGui's docking branch (MIT), approved on 2026-11-30.
+
+## Decisions and rules
+
+The author's (2026-11-30); they hold for every change to the editor.
+
+- A game is made, run, corrected and packed without leaving the editor. Its windows and an agent are two equal ways of using one layer of commands: a button, a shortcut and the command line call the same command, and a test refuses a button without one.
+- A running editor is driven by `poligon editor-command`, locally only. An MCP server, if ever, is a layer over it.
+- Levels, prefabs, materials and brush strokes are text, written stably, with small differences in git; new formats look like the existing ones, no mini-language.
+- `describe` gives commands, components, members, ranges and descriptions, and the same descriptions are the tooltips. A result says what changed; an error gives the file, line, reason and allowed values.
+- The history names who made each step; one Ctrl+Z takes back a series of an agent's steps; an entity a person is dragging is locked for everybody else. A recorded series of commands makes the same level again.
+- Scripts are C++ only for now (Lua later). The engine is a DLL only in development builds, for hot reload; a released game is linked statically. Play in a window of its own stays beside Play in the editor.
+- A function of the editor is done when it can be carried out and checked without a mouse, with a test and an example, and was also run in a real window. Convenience in a window is confirmed only by the author.
+- Not planned: a node graph for shaders, visual scripts, a modeling editor, many users at once, an editor of a game's user interface.
 
 ## The program
 

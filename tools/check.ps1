@@ -3,10 +3,6 @@
 # Full check, before every commit: configure, build and test every preset.
 #   powershell -ExecutionPolicy Bypass -File tools\check.ps1 [-Presets dev,analyze,asan]
 #
-# At the end of a stage of docs/en/editor_roadmap.md (the author's exception of 2026-11-30; the full check
-# after stages 4, 6 and 9):
-#   powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Presets dev,analyze
-#
 # Quick check, while working: the dev preset only, testing what the change can touch.
 #   powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Quick
 #   ... -Quick -Area render,physics    these areas (and what stands on them) instead of git diff

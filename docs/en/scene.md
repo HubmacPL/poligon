@@ -4,11 +4,11 @@ A layer over the engine's modules in which a game says what there is (an entity 
 
 Headers: `poligon/scene/scene.h`, `poligon/scene/scene_level.h`, `poligon/scene/application.h`. Library: `poligon_scene` (area `scene`, above every other area of the game side). Example: `examples/scene/scene`. Tests: `tests/scene/scene_test.cpp` (without a window), `tests/scene/scene_model_test.cpp` (cooked model, clip, joint, sound; both backends).
 
-**State (2026-11-17): built** as step A of the author's plan "a layer over the API plus an editor" (since then: the editor, step B, and the land, step C of 2026-11-29; and projects with `poligon new`, step E; brushes follow).
+**State: built**; the editor ([editor.md](editor.md)) and game projects ([project.md](project.md)) stand on it.
 
 ## A layer, not a replacement
 
-- Everything below stays as it is and can still be used directly, beside a scene or without one. `poligon_runtime` does not contain the scene: a game that wants it links `poligon_scene` (`poligon_engine`, for tools, tests and examples, has it). A game that does not, such as the theHunter Classic port, builds and runs exactly as before.
+- Everything below stays as it is and can still be used directly, beside a scene or without one. `poligon_runtime` does not contain the scene: a game that wants it links `poligon_scene` (`poligon_engine`, for tools, tests and examples, has it). A game that does not builds and runs without it.
 - Rule of the area: it only uses the modules below it and changes nothing in them.
 
 ## Entities and components

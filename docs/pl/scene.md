@@ -4,11 +4,11 @@ Warstwa nad modułami silnika, w której gra mówi, co jest (encja z modelem, ci
 
 Nagłówki: `poligon/scene/scene.h`, `poligon/scene/scene_level.h`, `poligon/scene/application.h`. Biblioteka: `poligon_scene` (obszar `scene`, ponad każdym innym obszarem strony gry). Przykład: `examples/scene/scene`. Testy: `tests/scene/scene_test.cpp` (bez okna), `tests/scene/scene_model_test.cpp` (ugotowany model, klip, kość, dźwięk; oba backendy).
 
-**Stan (2026-11-17): zrobione** jako krok A planu autora „nakładka na API plus edytor” (od tego czasu: edytor, krok B, i ląd, krok C z 2026-11-29; i projekty z `poligon new`, krok E; dalej pędzle).
+**Stan: zrobione**; stoją na tym edytor ([editor.md](editor.md)) i projekty gier ([project.md](project.md)).
 
 ## Nakładka, nie zamiennik
 
-- Wszystko pod nią zostaje jak było i dalej można tego używać wprost, obok sceny albo bez niej. `poligon_runtime` nie zawiera sceny: gra, która jej chce, linkuje `poligon_scene` (`poligon_engine`, dla narzędzi, testów i przykładów, ją ma). Gra, która jej nie chce, jak port theHunter Classic, buduje się i działa dokładnie jak wcześniej.
+- Wszystko pod nią zostaje jak było i dalej można tego używać wprost, obok sceny albo bez niej. `poligon_runtime` nie zawiera sceny: gra, która jej chce, linkuje `poligon_scene` (`poligon_engine`, dla narzędzi, testów i przykładów, ją ma). Gra, która jej nie chce, buduje się i działa bez niej.
 - Zasada obszaru: tylko używa modułów pod sobą i niczego w nich nie zmienia.
 
 ## Encje i komponenty

@@ -8,7 +8,7 @@ Poligon is a C++ game engine for Windows, written for open-world games: large te
 water, animated animals, a player walking in first person. It is assembled from proven
 libraries (SDL3 GPU for the window and rendering, Jolt Physics, flecs, ozz-animation, Assimp,
 Dear ImGui) with our own renderer, terrain generator, vegetation and world streaming on top.
-A game is written in code against the engine; there is no editor yet. "Poligon" is Polish for
+A game is written in C++ against the engine; a level editor builds, runs and packs it. "Poligon" is Polish for
 a proving ground.
 
 It is built for work with an AI coding agent, and most of its own code is a verification
@@ -115,10 +115,13 @@ targets for a second camera, blended transparency, ground strips for roads, mode
 the background with textures shared between them, a game's own material shaders and render
 passes (`docs/en/shaders.md`) with a development package `poligon-dev` to build a game
 against, impostors baked by the cooker and lit as their meshes, root motion in animation
-clips, convex hull and compound colliders, a far forest of painted trees beyond the plants.
+clips, convex hull and compound colliders, a far forest of painted trees beyond the plants, sound,
+navigation meshes, a scene layer with levels and prefabs as text, game projects (`poligon new`)
+and a level editor driven alike by windows and by commands (`docs/en/editor.md`): prefabs,
+materials, land brushes, Play in the editor with the game's code reloaded, releases.
 
-Not there yet: a user interface for games (menus, HUD beyond debug text), sound, navigation
-for animals, scripting, FSR 2 upscaling, a level editor, saving and loading games. The engine
+Not there yet: a user interface for games (menus, HUD beyond debug text), scripting in a
+language other than C++, FSR 2 upscaling, gamepads, saving and loading games. The engine
 is for its author for now; the API may change between versions.
 
 ## License

@@ -1,9 +1,7 @@
 # Renderowanie: co jeszcze zostało
 
-Prace nad rendererem uzgodnione, ale jeszcze niezrobione. Punkty od 1 do 6 porównania z
-Godotem 4.7 (2026-10-17) oraz, z paczki 5 (2026-10-26), AgX (7), XeGTAO (8) i pomijanie
-tego, co zasłaniają wzgórza (9), są zrobione i opisane w [rendering.md](rendering.md) i
-[terrain.md](terrain.md). Punkt zrobiony usuwa się stąd.
+Prace nad rendererem uzgodnione, ale jeszcze niezrobione. Punkt zrobiony usuwa się stąd i
+opisuje w [rendering.md](rendering.md).
 
 ## 10. Skalowanie FSR 2 (wstrzymane 2026-10-26: w obecnej postaci nie pasuje do wiązań SDL GPU)
 

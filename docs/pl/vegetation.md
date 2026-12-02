@@ -4,7 +4,7 @@ Rysowanie roślin, kamieni i innych rzeczy, które stoją w wielkich ilościach:
 
 Nagłówki: `poligon/world/vegetation.h`, `poligon/world/ground_cover.h`, `poligon/world/plant_rules.h`, `poligon/world/procedural_plants.h`, `poligon/world/trample.h`, `poligon/render/renderer.h` (`DrawMeshInstances`, `BakeImpostor`, `DrawImpostorInstances`, `SetTrampleMap`), `poligon/render/impostor.h`. Narzędzie: `impostor_baker`. Przykłady: `examples/world/vegetation`, `examples/render/impostor`. Testy: `tests/world/vegetation_render_test.cpp`, `tests/render/impostor_render_test.cpp`, `tests/render/instance_brightness_test.cpp`, część o instancjonowaniu w `tests/render/scene_render_test.cpp`.
 
-**Stan:** instancjonowanie, poziomy szczegółowości wybierane według odległości, komórki, osobne traktowanie cieni, impostory jako najdalszy poziom, płynne przejścia między poziomami, narzędzia do prostszych poziomów drzew i do impostorów. Jeszcze nie: wiatr, rozmieszczanie roślin regułami terenu, rośliny tworzone w locie wokół gracza.
+**Stan:** instancjonowanie, poziomy szczegółowości wybierane według odległości, komórki, osobne traktowanie cieni, impostory jako najdalszy poziom, płynne przejścia między poziomami, narzędzia do prostszych poziomów drzew i do impostorów, wiatr, rośliny sadzone regułami czytającymi mapy terenu, runo tworzone w locie wokół kamery, trawa i kwiaty z kodu, wydeptane ścieżki, dalekie lasy jako pasy.
 
 ## Pojęcia
 

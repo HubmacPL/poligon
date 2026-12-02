@@ -8,7 +8,7 @@ Poligon to silnik gier w C++ dla Windows, pisany pod gry z otwartym światem: du
 woda, animowane zwierzęta, gracz chodzący w pierwszej osobie. Jest złożony ze sprawdzonych
 bibliotek (SDL3 GPU do okna i rysowania, Jolt Physics, flecs, ozz-animation, Assimp, Dear
 ImGui), a na nich stoi nasz własny renderer, generator terenu, roślinność i strumieniowanie
-świata. Grę pisze się w kodzie na silniku; edytora jeszcze nie ma. Nazwa to polskie słowo
+świata. Grę pisze się w C++ na silniku; edytor poziomów ją buduje, uruchamia i pakuje. Nazwa to polskie słowo
 „poligon", miejsce prób.
 
 Jest budowany do pracy z agentem AI piszącym kod, a większość jego własnego kodu to warstwa
@@ -116,10 +116,13 @@ cele renderowania dla drugiej kamery, przezroczystość z mieszaniem, pasy na zi
 modele wczytywane w tle ze wspólnymi teksturami, własne shadery materiałów i przebiegi gry
 (`docs/pl/shaders.md`) z paczką deweloperską `poligon-dev` do budowania gry, impostory
 wypiekane przez cooker i oświetlane jak ich siatki, ruch korzenia w klipach animacji,
-zderzacze z otoczek wypukłych i złożone, daleki las z namalowanych drzew za łatami roślin.
+zderzacze z otoczek wypukłych i złożone, daleki las z namalowanych drzew za łatami roślin, dźwięk,
+siatki nawigacji, warstwa sceny z poziomami i prefabami jako tekst, projekty gier (`poligon new`)
+i edytor poziomów sterowany tak samo oknami, jak poleceniami (`docs/pl/editor.md`): prefaby,
+materiały, pędzle lądu, Play w edytorze z przeładowaniem kodu gry, wydania.
 
-Jeszcze nie ma: interfejsu dla gier (menu, HUD poza tekstem debugowym), dźwięku, nawigacji
-dla zwierząt, skryptów, skalowania FSR 2, edytora poziomów, zapisu i wczytywania gry. Silnik
+Jeszcze nie ma: interfejsu dla gier (menu, HUD poza tekstem debugowym), skryptów w języku
+innym niż C++, skalowania FSR 2, padów, zapisu i wczytywania gry. Silnik
 jest na razie dla autora; API może się zmieniać między wersjami.
 
 ## Licencja

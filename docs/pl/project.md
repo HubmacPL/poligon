@@ -4,7 +4,7 @@ Projekt gry to jeden plik tekstowy, `NAZWA.poligon`, który mówi, gdzie leży w
 
 Nagłówki: `poligon/scene/project.h` (plik), `poligon/scene/game_module.h` (kod gry jako moduł), `poligon/editor/project_template.h` (nowe projekty, strona narzędzi), `poligon/editor/release.h` (wydania, strona narzędzi). Programy: `tools/project_tool` (`poligon.exe`), `tools/game_host` (`poligon_game_host.exe`). CMake: `poligon_add_game` (`cmake/PoligonGame.cmake`). Przykłady: `examples/scene/game_module`, `examples/editor/project`. Testy: `project_test`, `new_project_builds`, `project_release`, `editor_build_headless`, `editor_build_window`, `build_output_test`.
 
-**Stan (2026-11-30): zrobione**, krok E planu autora (2026-11-29) i etap 2 z [editor_roadmap.md](editor_roadmap.md): kod gry jako DLL, który edytor buduje, wczytuje i wymienia podczas działania, skrypty, Play, który buduje; etap 9: wydania.
+**Stan (2026-11-30): zrobione**: kod gry jako DLL, który edytor buduje, wczytuje i wymienia podczas działania, skrypty, Play, który buduje, wydania.
 
 ## Nowa gra
 

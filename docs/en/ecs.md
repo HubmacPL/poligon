@@ -13,12 +13,12 @@ The engine does not wrap flecs: the game uses `flecs::world`, `flecs::entity` an
 ## Project rules
 
 1. Typed C++ API only. No query strings, no flecs script.
-2. Every component registers its members: `world.component<T>().member("x", &T::x)...` (or `.member<float>("x")` in exactly the struct's order: flecs counts where a member is from those before, so one out of order reads and writes another's memory, and nothing says so). Without that its values are missing from state dumps.
+2. Every component registers its members by pointer: `world.component<T>().member("x", &T::x)...` (the author's decision, 2026-12-02). Never `.member<float>("x")`: flecs counts where such a member is from those before it, so one out of the struct's order reads and writes another's memory, and nothing says so. Without that its values are missing from state dumps.
 3. All systems are created at startup, before any entity is deleted, each with an explicit phase `.kind(...)`.
 4. One thread: do not call `world.set_threads`.
 5. Time only from the step: `world.progress(delta)` always with the step given; inside systems `it.delta_time()`.
 6. Game state lives in components. Random numbers: a generator whose state is a component member (see `Spawner` in the toy), never `rand()` or the clock.
-7. At the start: `poligon::RegisterEngineTypes(world)`, so that `glm::vec2`, `vec3`, `vec4`, `quat` and `Color` can be dumped. Use them as members: `.member<glm::vec3>("position")`.
+7. At the start: `poligon::RegisterEngineTypes(world)`, so that `glm::vec2`, `vec3`, `vec4`, `quat` and `Color` can be dumped. Use them as members: `.member("position", &Body::position)`.
 
 ## Changes during a system
 

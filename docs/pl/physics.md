@@ -85,7 +85,7 @@ Bryły wypukłe i ciała złożone to zwykłe ciała: `convex_shapes_test` poró
 
 ## Bryły na kościach: trafienie w zwierzę
 
-Strzał musi wiedzieć, w którą część zwierzęcia trafił (luka 48 portu). Bryły na kościach postaci ze skórą idą za jej pozą, a promienie je trafiają:
+Strzał musi wiedzieć, w którą część zwierzęcia trafił. Bryły na kościach postaci ze skórą idą za jej pozą, a promienie je trafiają:
 
 ```cpp
 // Raz na postać: kapsuły (albo pudełka, kule) tam, gdzie leżą na modelu w pozie, w której
@@ -107,7 +107,7 @@ const poligon::RayHit hit = world.CastRay(muzzle, direction, 800.0f, filter);
 - Każda bryła to kinematyczne ciało Jolt we własnej warstwie, która z niczym się nie zderza, więc bryły na kościach nie pchają i nie są pchane, a postacie przez nie przechodzą. `SetBoneShapesPose` je stawia (`SetPositionAndRotation` z Jolt, bez budzenia); są w `HashState`.
 - `CastRay` bez filtra nie trafia brył na kościach, jak dotąd; `CastRay(..., RayFilter)` trafia też je, chyba że `hit_bone_shapes` jest fałszem, i pomija bryły jednej postaci (`ignore_bone_shapes`) i jedno ciało (`ignore_body`). Trafienie w bryłę na kości daje `bone_shapes`, `bone_shape` (indeks w tablicy podanej do `AddBoneShapes`) i `joint`; `body` jest wtedy nieważne.
 - `FindNearestSkinVertex(model, joint_matrices, joint, point)` (`poligon/assets/model.h`) daje spośród wierzchołków, których najsilniejszą kością jest trafiona, ten najbliższy punktu, zgięty tak, jak zgina go renderer (`LoadedModel::model` trzyma wierzchołki i ich kości): gdzie dokładnie strzał trafił w skórę.
-- Bezwładne ciało (ragdoll: te same bryły jako ciała dynamiczne z połączeniami, `Ragdoll` z Jolt) nie jest zrobione; gra portu używa klipów śmierci.
+- Bezwładne ciało (ragdoll: te same bryły jako ciała dynamiczne z połączeniami, `Ragdoll` z Jolt) nie jest zrobione.
 - Test: `tests/physics/bone_shapes_test.cpp` (dwie kości, tułów i ręka przesuwana przez klip o metr w bok: promień w dół tam, gdzie ręka zaczyna, trafia szczyt jej kapsuły na 1,750, kość 1; na końcu klipu ten sam promień trafia tułów na 0,950, kość 0, a metr obok znów rękę; brak trafienia bez filtra, z pominiętą postacią albo przy `hit_bone_shapes` fałszywym; bryły idą za obrotem modelu; usuniętych nic nie trafia; najbliższy wierzchołek skóry wychodzi w (1, 1,6, 0), gdzie przeniosła go poza; dwa światy zgadzają się co do bitu). Przykład: `examples/physics/bone_shapes` (idące zwierzę ostrzelane w nogi i tułów).
 
 ## Determinizm
@@ -116,7 +116,6 @@ const poligon::RayHit hit = world.CastRay(muzzle, direction, 800.0f, filter);
 - Co to utrzymuje: stały tick; jeden wątek (`JobSystemSingleThreaded`); bryły dodawane i usuwane w kolejności zależnej wyłącznie od stanu gry. W systemie ECS bryłę tworzy się od razu, a nie z odroczonego wywołania, którego kolejność mogłaby się zmieniać.
 - `HashState()` to skrót pozycji, obrotu i prędkości każdej bryły i postaci.
 - Bez obietnicy: te same wyniki z budowy Debug i Release, z innego kompilatora albo na innej rodzinie procesorów. Jolt ma do tego opcję (około 8% wolniej), której nasza budowa nie włącza.
-- Pozycje w double zmieniły rachunki Jolta: nagranie zrobione przed tą zmianą (2026-10-25) odtwarza się po niej do nieco innych pozycji.
 
 ## W grze z flecs
 
@@ -131,8 +130,8 @@ Wzorcem jest `game/src/toy_world.cpp`:
 
 - Jeszcze bez połączeń (zawiasy, liny), bezwładnych ciał, pojazdów i ciał miękkich; Jolt ma je wszystkie.
 - `PhysicsConfig::max_bodies` (domyślnie 16 384) jest ustalane przy tworzeniu świata; pamięć robocza kroku rośnie razem z nim (1 KB na ciało, co najmniej 16 MB). Kolizje strumieniowanego świata (poligon/world/streaming.h) mogą potrzebować więcej: `forest_scene` używa 65 536.
-- Jeszcze bez zdarzeń zderzeń („to dotknęło tamtego”); gra może pytać tylko promieniami i o pozycje.
+- Bez zdarzeń zderzeń („to dotknęło tamtego”); gra pyta promieniami i o pozycje albo używa wyzwalaczy sceny, które zauważają postacie i ciała dynamiczne po ich środkach ([scene.md](scene.md)).
 - Bryła dynamiczna nie może mieć kształtu z siatki trójkątów ani złożonego.
 - Bryły wypukłe nie są współdzielone między ciałami: każde `AddConvexHull` buduje własną, patrz „Ile to kosztuje”.
-- Kształty kolizyjne nie są rysowane drucianą siatką. `forest_scene` (klawisz B) rysuje zamiast tego pudełko otaczające każdej bryły jako pełne kolorowe pudło.
-- Renderer nie ma jeszcze siatek kuli ani walca, więc okrągłe bryły są w przykładach rysowane jako pudełka.
+- Świat fizyki sam nic nie rysuje. Edytor pokazuje kolizje encji poziomu (View, colliders, [editor.md](editor.md)); `forest_scene` (klawisz B) rysuje pudełko otaczające każdej bryły jako pełne kolorowe pudło.
+- Renderer ma siatki sześcianu, płaszczyzny i kuli (`CreateSphereMesh`), ale nie walca ani kapsuły; przykłady fizyki rysują okrągłe bryły jako pudełka.

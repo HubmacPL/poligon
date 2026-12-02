@@ -46,6 +46,6 @@ Invalid memory access, stack overflow, integer division by zero and other CPU ex
 - Function names need the `.pdb` file next to the program. All current presets produce it.
 - In the `asan` build, memory errors are reported by AddressSanitizer in its own format before our handler sees them.
 - Crashes that Windows ends without exception handling (`__fastfail`, for example a detected stack overwrite with `/GS`) give no report, only the exit code `0xC0000409`.
-- The stack reserve for reporting a stack overflow covers the main thread; the engine is single-threaded today.
+- The stack reserve for reporting a stack overflow covers the thread that installed the handler (the main thread); on other threads (loading) a stack overflow may give no report.
 - The report is text. No memory dump (`.dmp`) for a debugger is written.
 - File paths in a report are absolute (from the machine the program was built on).

@@ -98,7 +98,7 @@ world.component<poligon::AnimationPlayerState>()
 
 ## Warstwy
 
-Postać może grać kilka klipów naraz, każdy na swojej części ciała (luka 47 portu: nogi idą, a góra ciała celuje albo przeładowuje):
+Postać może grać kilka klipów naraz, każdy na swojej części ciała (nogi idą, a góra ciała celuje albo przeładowuje):
 
 ```cpp
 poligon::AnimationPlayer player(animations);
@@ -115,13 +115,13 @@ player.PlayOnLayer(upper, reload, 0.2f);            // góra ciała się zmienia
 - Warstwy `Override` są mieszane od góry: na każdej kości warstwa bierze swoją wagę razy swoją wagę kości z tego, co pokazałyby warstwy pod nią, a warstwa 0 (albo poza spoczynkowa, gdzie nic nie gra) resztę. Warstwa z maską od kręgosłupa w górę zastępuje więc górę ciała i zostawia nogi dokładnie takie, jak ma je warstwa 0; przy wadze 0,5 góra ciała jest w pół drogi. Klip zagrany na warstwie, która nic nie grała, narasta nad pozą pod spodem; `StopLayer(layer, fade)` go wygasza.
 - Warstwy `Additive` dodają do zmieszanej pozy ruch swojego klipu od jego pierwszej chwili, razy swoje wagi (tak jak robi takie klipy budowniczy addytywny ozz-animation: obrót `conj(first) * now`, przesunięcie `now - first`, skala `now / first`; różnica jest liczona w trakcie grania, więc każdy klip zestawu da się zagrać jako dodawany). Odrzut albo oddech zrobiony jako zwykły klip zaczynający się w spoczynku działa bez zmian.
 - Ruch korzenia pochodzi tylko z warstwy 0.
-- Mieszanie przez `BlendingJob` z ozz-animation z wagami na kość i warstwami dodawanymi. Gdy żadna warstwa nie gra, odtwarzacz idzie dawną drogą, więc odtwarzacz z samą warstwą 0 daje te same macierze co przed warstwami.
+- Mieszanie przez `BlendingJob` z ozz-animation z wagami na kość i warstwami dodawanymi. Gdy żadna warstwa nie gra, odtwarzacz z samą warstwą 0 daje te same macierze co jeden klip grany sam.
 - Stan: `GetLayersState()` i `SetLayersState(state)` dają i przyjmują warstwy nad 0 jako wartości (`AnimationLayersState`: `count` i tablica `AnimationLayerState`, która ma pola `AnimationPlayerState` i wagę warstwy), obok `GetState()` dla warstwy 0. Same warstwy (ile, zastępujące czy dodawane, wagi kości) są ustawieniem odtwarzacza, robionym przed ustawieniem stanu. Rejestracja we flecs jak w `tests/animation/animation_layers_test.cpp`: pola `AnimationLayerState`, potem `.member<poligon::AnimationLayerState>("layers", poligon::kMaxAnimationLayers - 1)`.
 - Test: `tests/animation/animation_layers_test.cpp` (szkielet z nogą oraz kręgosłupem z ręką pod miednicą: chód na dole i machanie na górze ułożone jak każdy klip w 0,5 s z dokładnością 0,002; przejście w górnej warstwie zostawia nogę i miednicę co do bitu; dodawany odrzut przy 0,5 daje połowę pchnięcia, 0,1000 z 0,2, i połowę obrotu, 9,99 z 20 stopni; warstwa w połowie narastania jest w połowie; po wygaszeniu poza warstwy 0; dwa odtwarzacze i świeży z obydwoma stanami zgadzają się co do bitu; stan warstw w hashu stanu). Przykład: `examples/animation/animation_layers`.
 
 ## Kości bez wierzchołków (kamera, punkty przypięcia)
 
-Szkielet zostawia tylko kości, za którymi idzie jakiś wierzchołek, i węzły nad nimi (żeby poziomy jednego modelu się zgadzały), co wyrzuca kości potrzebne grze, choć nic do nich nie jest przypięte: miejsce kamery pierwszej osoby przy głowie, punkt, na którym wisi broń przy dłoni, które klipy gry ruszają (luka 53 portu). Lista assetów je zostawia:
+Szkielet zostawia tylko kości, za którymi idzie jakiś wierzchołek, i węzły nad nimi (żeby poziomy jednego modelu się zgadzały), co wyrzuca kości potrzebne grze, choć nic do nich nie jest przypięte: miejsce kamery pierwszej osoby przy głowie, punkt, na którym wisi broń przy dłoni, które klipy gry ruszają. Lista assetów je zostawia:
 
 ```
 model hands/hunter

@@ -4,7 +4,20 @@ Program, który otwiera plik poziomu, pokazuje jego encje ([scene.md](scene.md))
 
 Nagłówki: `poligon/editor/editor.h` (dokument i program), `poligon/editor/commands.h` (polecenia), `poligon/editor/connection.h` (działający edytor sterowany przez inny program). Biblioteka: `poligon_editor` (obszar `editor`, strona narzędzi: wydana gra go nie linkuje). Programy: `tools/editor` (`editor.exe`), `tools/project_tool` (`poligon.exe`, z `editor-command`). Przykłady: `examples/editor/editor`, `examples/editor/commands`.
 
-**Stan (2026-11-30): zrobione** jako krok B planu autora (2026-11-17) i etapy 1 i 3 z [editor_roadmap.md](editor_roadmap.md): warstwa poleceń, połączenie lokalne, okna dokowane, pliki, konsola, historia, lista poleceń, odzyskiwanie po awarii; wiele encji naraz, kopiowanie i wklejanie, przyciąganie, szukanie, to, co widać nad sceną, pytania o nią, sprawdzenie poziomu. Uchwyty: ImGuizmo 1.10 (MIT, Cedric Guillemet; zależy tylko od Dear ImGui; z vcpkg), zatwierdzone przez autora 2026-11-17 zamiast własnych uchwytów. Okna dokowane: gałąź Dear ImGui z dokowaniem (MIT), zatwierdzona 2026-11-30.
+**Stan: zrobione** (2026-11-30) i przetestowane ręcznie przez autora (2026-12-01 i 02); na razie zostaje w tej wersji. Uchwyty: ImGuizmo 1.10 (MIT, Cedric Guillemet; zależy tylko od Dear ImGui; z vcpkg), zatwierdzone przez autora 2026-11-17 zamiast własnych uchwytów. Okna dokowane: gałąź Dear ImGui z dokowaniem (MIT), zatwierdzona 2026-11-30.
+
+## Decyzje i zasady
+
+Autora (2026-11-30); obowiązują przy każdej zmianie edytora.
+
+- Grę tworzy się, uruchamia, poprawia i pakuje bez wychodzenia z edytora. Jego okna i agent to dwa równe sposoby używania jednej warstwy poleceń: przycisk, skrót i linia poleceń wywołują to samo polecenie, a test nie przepuszcza przycisku bez polecenia.
+- Działającym edytorem steruje `poligon editor-command`, tylko lokalnie. Serwer MCP, jeśli kiedyś, to warstwa nad tym.
+- Poziomy, prefaby, materiały i pociągnięcia pędzla to tekst o stabilnym zapisie i małych różnicach w git; nowe formaty wyglądają jak istniejące, bez minijęzyka.
+- `describe` podaje polecenia, komponenty, pola, zakresy i opisy, a te same opisy są podpowiedziami. Wynik mówi, co się zmieniło; błąd podaje plik, linię, powód i dozwolone wartości.
+- Historia podaje autora każdego kroku; jedno Ctrl+Z cofa serię kroków agenta; encja przeciągana przez człowieka jest zablokowana dla innych. Zapisany ciąg poleceń odtwarza ten sam poziom.
+- Skrypty na razie tylko w C++ (Lua później). Silnik jako DLL tylko w buildach deweloperskich, dla hot reloadu; wydana gra jest linkowana statycznie. Play w osobnym oknie zostaje obok Play w edytorze.
+- Funkcja edytora jest zrobiona, gdy da się ją wykonać i sprawdzić bez myszy, z testem i przykładem, i gdy uruchomiono ją też w prawdziwym oknie. Wygodę w oknie potwierdza tylko autor.
+- Poza planem: graf węzłów do shaderów, skrypty wizualne, edytor modelowania, wielu użytkowników naraz, edytor interfejsu gry.
 
 ## Program
 

@@ -98,7 +98,7 @@ world.component<poligon::AnimationPlayerState>()
 
 ## Layers
 
-A character can play several clips at once, each over its own part of the body (gap 47 of the port: legs walking while the upper body aims or reloads):
+A character can play several clips at once, each over its own part of the body (legs walking while the upper body aims or reloads):
 
 ```cpp
 poligon::AnimationPlayer player(animations);
@@ -115,13 +115,13 @@ player.PlayOnLayer(upper, reload, 0.2f);            // the upper body changes; t
 - `Override` layers are mixed from the top down: on every joint a layer takes its weight times its joint weight of what the layers below would show, and layer 0 (or the rest pose, where it plays nothing) the rest. So a layer with a mask from the spine up replaces the upper body and leaves the legs exactly as layer 0 has them; at a weight of 0.5 the upper body is half way between. A clip played on a layer that played nothing fades in over the pose below; `StopLayer(layer, fade)` fades it out again.
 - `Additive` layers add the movement of their clip from the clip's first moment, times their weights, to the mixed pose (as ozz-animation's additive builder makes such clips: rotation `conj(first) * now`, translation `now - first`, scale `now / first`; the difference is taken while playing, so any clip of the set can be played as additive). A recoil or breathing made as an ordinary clip that starts at rest works as it is.
 - Root motion comes from layer 0 only.
-- Mixed by ozz-animation's `BlendingJob` with per-joint weights and additive layers. Without layers playing, the player takes its former path, so a player with only layer 0 gives the same matrices as before layers existed.
+- Mixed by ozz-animation's `BlendingJob` with per-joint weights and additive layers. Without layers playing, a player with only layer 0 gives the same matrices as one clip played alone.
 - State: `GetLayersState()` and `SetLayersState(state)` give and take the layers above 0 as values (`AnimationLayersState`: `count` and an array of `AnimationLayerState`, which has the fields of `AnimationPlayerState` and the layer's weight), beside `GetState()` for layer 0. The layers themselves (how many, override or additive, joint weights) are the player's setup, made before the state is set. Registered for flecs as in `tests/animation/animation_layers_test.cpp`: `AnimationLayerState`'s members, then `.member<poligon::AnimationLayerState>("layers", poligon::kMaxAnimationLayers - 1)`.
 - Test: `tests/animation/animation_layers_test.cpp` (a skeleton with a leg and a spine with an arm under the pelvis: walk below and wave above posed as each clip at 0.5 s within 0.002; a fade on the upper layer leaves the leg and pelvis to the bit; an additive recoil at 0.5 gives half the push, 0.1000 of 0.2, and half the turn, 9.99 of 20 degrees; a layer half way through its fade in is half in; after a stop's fade layer 0's pose; two players and a fresh one given both states agree to the bit; the layers' state in the state hash). Example: `examples/animation/animation_layers`.
 
 ## Joints no vertex follows (camera, attachment points)
 
-A skeleton keeps only the joints some vertex follows and the nodes above them (so that levels of one model agree), which leaves out joints a game needs though nothing is skinned to them: the first-person camera's place at the head, the point a weapon hangs on at a hand, which the game's clips move (gap 53 of the port). The asset list keeps them:
+A skeleton keeps only the joints some vertex follows and the nodes above them (so that levels of one model agree), which leaves out joints a game needs though nothing is skinned to them: the first-person camera's place at the head, the point a weapon hangs on at a hand, which the game's clips move. The asset list keeps them:
 
 ```
 model hands/hunter

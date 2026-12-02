@@ -4,7 +4,7 @@ Drawing plants, rocks and other things that stand around in great numbers: insta
 
 Headers: `poligon/world/vegetation.h`, `poligon/world/ground_cover.h`, `poligon/world/plant_rules.h`, `poligon/world/procedural_plants.h`, `poligon/world/trample.h`, `poligon/render/renderer.h` (`DrawMeshInstances`, `BakeImpostor`, `DrawImpostorInstances`, `SetTrampleMap`), `poligon/render/impostor.h`. Tool: `impostor_baker`. Examples: `examples/world/vegetation`, `examples/render/impostor`. Tests: `tests/world/vegetation_render_test.cpp`, `tests/render/impostor_render_test.cpp`, `tests/render/instance_brightness_test.cpp`, the instancing part of `tests/render/scene_render_test.cpp`.
 
-**State:** instancing, levels of detail chosen by distance, cells, separate handling of shadows, impostors for the farthest level, fading between levels, tools for simpler levels of trees and for impostors. Not yet: wind, placing plants by rules of the terrain, plants made on the fly around the player.
+**State:** instancing, levels of detail chosen by distance, cells, separate handling of shadows, impostors for the farthest level, fading between levels, tools for simpler levels of trees and for impostors, wind, plants placed by rules that read the terrain's maps, ground cover made on the fly around the camera, grass and flowers made by code, trampled paths, forests far away as strips.
 
 ## Terms
 

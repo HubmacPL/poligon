@@ -46,6 +46,6 @@ Błędny dostęp do pamięci, przepełnienie stosu, dzielenie całkowite przez z
 - Nazwy funkcji wymagają pliku `.pdb` obok programu. Wszystkie obecne presety go tworzą.
 - W budowie `asan` błędy pamięci raportuje AddressSanitizer we własnym formacie, zanim zobaczy je nasza obsługa.
 - Awarie kończone przez Windows z pominięciem obsługi wyjątków (`__fastfail`, np. wykryte nadpisanie stosu przy `/GS`) nie dają raportu, tylko kod wyjścia `0xC0000409`.
-- Obsługa dotyczy wątku głównego w zakresie rezerwy stosu na przepełnienie; silnik jest dziś jednowątkowy.
+- Rezerwa stosu na zgłoszenie przepełnienia dotyczy wątku, który zainstalował obsługę (głównego); w innych wątkach (ładowania) przepełnienie stosu może nie dać raportu.
 - Raport jest tekstowy. Zrzutu pamięci (`.dmp`) dla debugera nie zapisujemy.
 - Ścieżki plików w raporcie są bezwzględne (z maszyny, na której budowano).

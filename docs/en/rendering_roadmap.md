@@ -1,9 +1,7 @@
 # Rendering: what is still to be done
 
-Work on the renderer that has been agreed but not done yet. Points 1 to 6 of the comparison
-with Godot 4.7 (2026-10-17) and, from package 5 (2026-10-26), AgX (7), XeGTAO (8) and
-leaving out what hills hide (9) are done and described in [rendering.md](rendering.md) and
-[terrain.md](terrain.md). Remove a point from here when it is done.
+Work on the renderer that has been agreed but not done yet. Remove a point from here when it
+is done and describe it in [rendering.md](rendering.md).
 
 ## 10. FSR 2 upscaling (stopped on 2026-10-26: does not fit SDL GPU's bindings as it is)
 

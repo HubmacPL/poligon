@@ -32,7 +32,7 @@ By hand: `-Area render,physics` runs what a change in those areas would (`-Area 
 
 ## Tests in parallel
 
-The `dev` and `asan` test presets run 6 tests at a time and stop a test after 900 s (`"execution": { "jobs": 6, "timeout": 900 }` in `CMakePresets.json`; on 2026-11-17 `model_loading_test_d3d12` under ASan once hung busy for 12 hours and could not be made to hang again, so a hang is now a failure instead of a check that never ends). Measured on the GTX 980 machine (6 cores, 12 logical processors, 16 GB), with the desktop on the same card, which holds about 1 GB of it:
+The `dev` and `asan` test presets run 6 tests at a time and stop a test after 900 s (`"execution": { "jobs": 6, "timeout": 900 }` in `CMakePresets.json`; a hung test is a failure, not a check that never ends: `model_loading_test_d3d12` under ASan once hung for 12 hours, cause unknown). Measured on the GTX 980 machine (6 cores, 12 logical processors, 16 GB), with the desktop on the same card, which holds about 1 GB of it:
 
 | Jobs | dev | asan | Card's peak |
 |---|---|---|---|
@@ -41,7 +41,7 @@ The `dev` and `asan` test presets run 6 tests at a time and stop a test after 90
 | 6 | 84 s | 149 s | 2.3 GB |
 | 8 | 77 s | not measured | 2.2 GB |
 
-The limit is the card's memory, not the processor. Before `frame_memory_test` ran alone, 6 and 8 jobs filled the 4 GB: Windows then moves the card's memory out and back, a test of 3 s takes 200 s, and at 12 jobs the computer stopped answering and had to be reset. A test takes 130 to 350 MB of the card, so 6 together leave a margin for the desktop. Do not raise the number without watching `nvidia-smi` during a run.
+The limit is the card's memory, not the processor. When the 4 GB fill up, Windows moves the card's memory out and back, a test of 3 s takes 200 s, and at 12 jobs the computer stopped answering and had to be reset. A test takes 130 to 350 MB of the card, so 6 together leave a margin for the desktop. Do not raise the number without watching `nvidia-smi` during a run.
 
 What keeps tests from getting in each other's way:
 
@@ -86,7 +86,7 @@ Output goes to `build/<preset>/`; all programs and DLLs to `build/<preset>/bin/`
 |---|---|
 | `POLIGON_BUILD_TESTS` | `tests/` (and registers them with CTest) |
 | `POLIGON_BUILD_EXAMPLES` | `examples/` (each one is also a CTest test) |
-| `POLIGON_BUILD_TOOLS` | `model_viewer`, `forest_scene`, `asset_cooker`, `terrain_tool`, `impostor_baker`, `image_tool` |
+| `POLIGON_BUILD_TOOLS` | `model_viewer`, `forest_scene`, `asset_cooker`, `terrain_tool`, `impostor_baker`, `image_tool`, `editor`, `poligon` (`project_tool`), `game_host` |
 | `POLIGON_BUILD_TOY` | the toy game and its checks |
 
 All four are on when Poligon is the project being built (`PROJECT_IS_TOP_LEVEL`) and off when a game adds the repository with `add_subdirectory`: then only the engine's libraries are built and nothing of Poligon's lands in the game's CTest. `image_compare` and `state_compare` are built whenever the tests, the tools or the toy are. The engine finds its own `cmake/` folder from `engine/CMakeLists.txt` (`POLIGON_CMAKE_DIR`), so it does not depend on which project is the top one.
@@ -114,7 +114,7 @@ All four are on when Poligon is the project being built (`PROJECT_IS_TOP_LEVEL`)
 
 ## A game outside the repository
 
-A game in its own repository adds Poligon with `add_subdirectory`; then only the engine's libraries are built (see Build options) and the game links `poligon_runtime`. Checked on 2026-10-27 with a project in another folder laid out as below: configured, built and its test passed in under a minute when vcpkg's cache already held the packages.
+A game in its own repository adds Poligon with `add_subdirectory`; then only the engine's libraries are built (see Build options) and the game links `poligon_runtime`.
 
 ```
 my_game/
@@ -225,7 +225,7 @@ configured with `-DCMAKE_PREFIX_PATH=<the unpacked folder>`, and no toolchain fi
 - AddressSanitizer's runtime DLL is not in the package: `poligon_copy_runtime` takes it from the compiler in use, from the Visual Studio environment.
 - A game's own shaders ([shaders.md](shaders.md)): the package has `tools\poligon_shader_tool.exe`, the HLSL library (`include\poligon\shaders`), the engine's entry files (`shaders\internal`) and `poligon_add_material_shader` and `poligon_add_render_pass_shader`, and DXC's `dxcompiler.dll` next to the tool, which signs shaders itself (no `dxil.dll`; decision 8 of shaders.md). `-DPOLIGON_DXC_DIR=<a folder with dxcompiler.dll>` uses another DXC.
 - Limits: MSVC x64 only, of the version that built the package or newer. The tools are not in Debug or AddressSanitizer builds.
-- Checked by the script: `example_game` is built from the package's folder with no vcpkg, in `Debug`, `RelWithDebInfo`, `Release` and with `POLIGON_ASAN`, and run (renderer, flecs, physics, a material shader and a render pass built by the package's shader tool, a tool on `poligon_engine`, the package's `image_compare`). `check.ps1` does not build the package: run the script after changing the targets, `cmake/PoligonInstall.cmake` or a dependency. On 2026-11-02 the theHunter port built on it gave the same state hash and, to the bit, the same picture on its route in reserve 2 as when built with the engine from source.
+- Checked by the script: `example_game` is built from the package's folder with no vcpkg, in `Debug`, `RelWithDebInfo`, `Release` and with `POLIGON_ASAN`, and run (renderer, flecs, physics, a material shader and a render pass built by the package's shader tool, a tool on `poligon_engine`, the package's `image_compare`). `check.ps1` does not build the package: run the script after changing the targets, `cmake/PoligonInstall.cmake` or a dependency.
 
 ## Release packages
 
@@ -264,7 +264,7 @@ The engine is a set of static libraries, one per area. Each area has its public 
 | `poligon_audio` | `audio` | sounds in the world on SDL3_mixer ([audio.md](audio.md)) | core |
 | `poligon_assets` | `assets` | `runtime`: loading cooked assets by name, models on the card | core, render, animation |
 | `poligon_assets_cook` | `assets` | `cook`: model files (Assimp), asset list, cooking, packing (tool side) | core, render, animation, assets |
-| `poligon_world` | `world` | `terrain` (with sky occlusion, and the generator in `terrain/generator`: one file per stage, large scale, fine scale and maps), `vegetation` (with plant rules, plants made by code, trampling), `water`, `level`, `particles` (the emitter), `footprints` | core, render, animation, assets, physics |
+| `poligon_world` | `world` | `terrain` (with sky occlusion, and the generator in `terrain/generator`: one file per stage, large scale, fine scale and maps), `vegetation` (with plant rules, plants made by code, trampling), `water`, `level` (levels and `LevelLand`), `streaming`, `navigation`, `particles` (the emitter), `footprints` | core, render, animation, assets, physics |
 | `poligon_debug` | `debug` | debug windows, free camera | core, render, ecs |
 | `poligon_editor` | `editor` | the level editor: `EditorDocument` and its windows ([editor.md](editor.md)); tool side | every area above and scene |
 | `poligon_scene` | `scene` | entities drawn and simulated by the scene's systems, levels and prefabs as text, `Application` ([scene.md](scene.md)); not in `poligon_runtime` | every area above |

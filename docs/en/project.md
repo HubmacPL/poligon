@@ -4,7 +4,7 @@ A game's project is one text file, `NAME.poligon`, that says where everything of
 
 Headers: `poligon/scene/project.h` (the file), `poligon/scene/game_module.h` (the game's code as a module), `poligon/editor/project_template.h` (new projects, tool side), `poligon/editor/release.h` (releases, tool side). Programs: `tools/project_tool` (`poligon.exe`), `tools/game_host` (`poligon_game_host.exe`). CMake: `poligon_add_game` (`cmake/PoligonGame.cmake`). Examples: `examples/scene/game_module`, `examples/editor/project`. Tests: `project_test`, `new_project_builds`, `project_release`, `editor_build_headless`, `editor_build_window`, `build_output_test`.
 
-**State (2026-11-30): built**, step E of the author's plan (2026-11-29) and stage 2 of [editor_roadmap.md](editor_roadmap.md): the game's code as a DLL the editor builds, loads and exchanges while it runs, scripts, Play that builds; stage 9: releases.
+**State (2026-11-30): built**: the game's code as a DLL the editor builds, loads and exchanges while it runs, scripts, Play that builds, releases.
 
 ## A new game
 
