@@ -26,7 +26,7 @@ Encje to encje flecs ([ecs.md](ecs.md)), więc stan sceny jest w zrzucie stanu i
 | `RigidBody`, `Collider` | ciało statyczne albo dynamiczne w świecie fizyki (prostopadłościan, kula, kapsuła, walec albo trójkąty modelu); ciało dynamiczne przesuwa swoją encję |
 | `CharacterController` | chodząca postać: gra ustawia `walk_velocity` i `jump`, scena ją przesuwa |
 | `Light` | światło punktowe albo reflektor (reflektor wzdłuż -Z encji) |
-| `SoundSource` | dźwięk z assetów przy encji, idący za nią; startuje sam albo przez `Scene::PlaySound` |
+| `SoundSource` | dźwięk z assetów przy encji, idący za nią; startuje sam albo przez `Scene::PlaySound`; jego `group`, `pitch` i `volume` (śledzone w trakcie grania) i `streamed` (czytany z pliku w trakcie grania: muzyka) |
 | `Path`, `PathFollower` | droga przez świat (dzieci encji to jej punkty; zamknięta, gładka) i to, co się po niej porusza |
 | `NavAgent` | idzie do miejsca, omijając przeszkody, po siatce nawigacji poziomu: jako `CharacterController` albo sam |
 | `Trigger` | prostopadłościan albo kula, która zauważa wchodzące i wychodzące postacie i bryły dynamiczne: `inside`, `entered`, `left` oraz `Scene::SetTriggerHandler` |

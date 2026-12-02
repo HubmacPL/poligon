@@ -374,6 +374,30 @@ struct AssetLibrary::Impl {
         return 0;
     }
 
+    bool FindFileOnDisk(const std::string& file_name, std::string& path, std::uint64_t& offset, std::uint64_t& size) const {
+        for (const Source& source : sources) {
+            if (source.is_archive) {
+                const auto found = source.archive_table.find(HashName(file_name));
+                if (found != source.archive_table.end()) {
+                    path = source.archive_path.string();
+                    offset = found->second.first;
+                    size = found->second.second;
+                    return true;
+                }
+                continue;
+            }
+            std::error_code ec;
+            const std::uintmax_t file_size = fs::file_size(source.folder / file_name, ec);
+            if (!ec) {
+                path = (source.folder / file_name).string();
+                offset = 0;
+                size = static_cast<std::uint64_t>(file_size);
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool HasFile(const std::string& file_name) const {
         for (const Source& source : sources) {
             std::error_code ec;
@@ -835,6 +859,10 @@ bool AssetLibrary::Open(const std::vector<std::string>& paths, std::string& erro
 
 bool AssetLibrary::ReadFile(const std::string& file_name, std::vector<std::uint8_t>& bytes) const {
     return impl_->ReadFile(file_name, bytes);
+}
+
+bool AssetLibrary::FindFileOnDisk(const std::string& file_name, std::string& path, std::uint64_t& offset, std::uint64_t& size) const {
+    return impl_->FindFileOnDisk(file_name, path, offset, size);
 }
 
 MaterialShaderHandle AssetLibrary::LoadMaterialShader(Renderer& renderer, const std::string& name, std::string& error) {

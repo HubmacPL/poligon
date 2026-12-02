@@ -121,6 +121,7 @@ Scene::Scene(flecs::world& world, const SceneServices& services) : world_(world)
         .member<bool>("on_ground")
         .member<glm::vec3>("velocity");
     world.component<LightKind>("LightKind");
+    world.component<SoundGroup>("SoundGroup");
     world.component<Light>("Light")
         .member<LightKind>("kind")
         .member<Color>("color")
@@ -138,7 +139,10 @@ Scene::Scene(flecs::world& world, const SceneServices& services) : world_(world)
         .member<float>("reference_distance")
         .member<float>("max_distance")
         .member<bool>("delay_by_distance")
-        .member<bool>("started");
+        .member<bool>("started")
+        .member("group", &SoundSource::group)
+        .member("pitch", &SoundSource::pitch)
+        .member("streamed", &SoundSource::streamed);
     world.component<CameraComponent>("CameraComponent")
         .member<float>("vertical_fov_degrees")
         .member<float>("near_plane")
@@ -735,13 +739,27 @@ AnimationPlayer& Scene::Impl::GetPlayer(Scene& scene, flecs::entity entity) {
     return *player;
 }
 
-SoundHandle Scene::Impl::GetSound(AssetRef sound, const std::string& name) {
-    const auto found = sounds.find(sound.id);
-    if (found != sounds.end()) {
+SoundHandle Scene::Impl::GetSound(AssetRef sound, const std::string& name, bool streamed) {
+    std::map<std::uint64_t, SoundHandle>& loaded = streamed ? streamed_sounds : sounds;
+    const auto found = loaded.find(sound.id);
+    if (found != loaded.end()) {
         return found->second;
     }
     SoundHandle handle;
-    if (services.audio != nullptr && services.assets != nullptr && !name.empty()) {
+    std::string path;
+    std::uint64_t offset = 0;
+    std::uint64_t size = 0;
+    if (streamed && services.audio != nullptr && services.assets != nullptr && !name.empty()) {
+        if (services.assets->FindFileOnDisk(name + ".wav", path, offset, size) || services.assets->FindFileOnDisk(name + ".ogg", path, offset, size)) {
+            std::string error;
+            handle = services.audio->LoadStreamedSound(path.c_str(), offset, size, error);
+            if (handle.id == 0) {
+                std::fprintf(stderr, "scene: sound %s: %s\n", name.c_str(), error.c_str());
+            }
+        } else {
+            std::fprintf(stderr, "scene: no sound named %s\n", name.c_str());
+        }
+    } else if (services.audio != nullptr && services.assets != nullptr && !name.empty()) {
         std::vector<std::uint8_t> bytes;
         if (services.assets->ReadFile(name + ".wav", bytes) || services.assets->ReadFile(name + ".ogg", bytes)) {
             std::string error;
@@ -753,7 +771,7 @@ SoundHandle Scene::Impl::GetSound(AssetRef sound, const std::string& name) {
             std::fprintf(stderr, "scene: no sound named %s\n", name.c_str());
         }
     }
-    sounds[sound.id] = handle;
+    loaded[sound.id] = handle;
     return handle;
 }
 
@@ -766,11 +784,13 @@ bool Scene::Impl::StartSound(Scene& scene, flecs::entity entity) {
     if (services.audio == nullptr) {
         return false;
     }
-    const SoundHandle sound = GetSound(source->sound, scene.GetAssetName(source->sound));
+    const SoundHandle sound = GetSound(source->sound, scene.GetAssetName(source->sound), source->streamed);
     if (sound.id == 0) {
         return false;
     }
     PlaySettings settings;
+    settings.group = source->group < SoundGroup::Count ? source->group : SoundGroup::Effects;
+    settings.pitch = std::clamp(source->pitch, 0.01f, 100.0f);
     settings.volume = source->volume;
     settings.loop = source->loop;
     settings.positional = source->positional;
@@ -958,6 +978,10 @@ void Scene::Impl::UpdateSound(Scene& scene, float delta) {
             continue;
         }
         audio->SetVoicePosition(voice->second, place->position);
+        if (const SoundSource* source = entity.try_get<SoundSource>()) {
+            audio->SetVoiceVolume(voice->second, source->volume);
+            audio->SetVoicePitch(voice->second, std::clamp(source->pitch, 0.01f, 100.0f));
+        }
         ++voice;
     }
     Camera camera;

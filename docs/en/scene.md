@@ -26,7 +26,7 @@ Entities are flecs entities ([ecs.md](ecs.md)), so the scene's state is in the s
 | `RigidBody`, `Collider` | a static or dynamic body in the physics world (box, sphere, capsule, cylinder, or the model's triangles); a dynamic body moves its entity |
 | `CharacterController` | a walking character: the game sets `walk_velocity` and `jump`, the scene moves it |
 | `Light` | a point or spot light (spot along the entity's -Z) |
-| `SoundSource` | a sound asset at the entity, following it; starts by itself or by `Scene::PlaySound` |
+| `SoundSource` | a sound asset at the entity, following it; starts by itself or by `Scene::PlaySound`; its `group`, its `pitch` and `volume` (followed while it plays) and `streamed` (read from the file while it plays: music) |
 | `Path`, `PathFollower` | a way through the world (the entity's children are its points; closed, smooth) and what moves along it |
 | `NavAgent` | walks to a place around what is in the way by the level's navigation mesh: as a `CharacterController`, or by itself |
 | `Trigger` | a box or sphere that notices characters and dynamic bodies coming in and going out: `inside`, `entered`, `left`, and `Scene::SetTriggerHandler` |

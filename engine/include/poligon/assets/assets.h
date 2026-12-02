@@ -102,6 +102,10 @@ public:
 
     // The raw bytes of a cooked file ("trees/pine.pmodel"). Safe from any thread.
     bool ReadFile(const std::string& file_name, std::vector<std::uint8_t>& bytes) const;
+    // Where a cooked file lies on disk, for reading it bit by bit while it is used (a long sound played as it is
+    // read: AudioSystem::LoadStreamedSound): a file of its own (offset 0, its whole size), or a part of an
+    // archive. False when no source has it. Safe from any thread.
+    bool FindFileOnDisk(const std::string& file_name, std::string& path, std::uint64_t& offset, std::uint64_t& size) const;
 
 
     // --- Loading many models in the background ---

@@ -76,6 +76,7 @@ struct Scene::Impl {
     void LoseRefsInto(const Scene& scene, flecs::entity top);
     std::map<std::uint64_t, const LoadedModel*> models;
     std::map<std::uint64_t, SoundHandle> sounds;
+    std::map<std::uint64_t, SoundHandle> streamed_sounds;
     std::map<flecs::entity_t, std::unique_ptr<AnimationPlayer>> players;
     std::map<flecs::entity_t, VoiceHandle> voices;
     PrefabSource prefab_source;
@@ -151,7 +152,7 @@ struct Scene::Impl {
     AnimationPlayerState ToState(const Animator& animator) const;
     void FromState(const AnimationPlayerState& state, Animator& animator) const;
     AnimationPlayer& GetPlayer(Scene& scene, flecs::entity entity);
-    SoundHandle GetSound(AssetRef sound, const std::string& name);
+    SoundHandle GetSound(AssetRef sound, const std::string& name, bool streamed);
     bool StartSound(Scene& scene, flecs::entity entity);
     void ComputeWorldTransform(flecs::entity entity, const Transform& local, const WorldTransform* parent, WorldTransform& out);
     void CreateParts(Scene& scene);

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "poligon/audio/audio.h"
 #include "poligon/core/color.h"
 #include "poligon/core/math.h"
 #include "poligon/ecs/ecs.h"
@@ -229,6 +230,11 @@ struct SoundSource {
     float max_distance = 800.0f;
     bool delay_by_distance = false;
     bool started = false;  // set by the scene
+    SoundGroup group = SoundGroup::Effects;  // whose volume it follows (AudioSystem::SetGroupVolume)
+    // How fast and high it plays (PlaySettings::pitch); volume and pitch may be changed while it plays.
+    float pitch = 1.0f;
+    // Read from its file while it plays, not decoded at once: music, long ambience (AudioSystem::LoadStreamedSound).
+    bool streamed = false;
 };
 
 // A camera at the entity, looking along its forward direction (local -Z). The scene's camera is

@@ -76,6 +76,14 @@ const char* kLevel =
     "    SoundSource.sound sounds/tone\n"
     "    SoundSource.loop 1\n"
     "end\n"
+    "entity radio\n"
+    "    SoundSource.sound sounds/tone\n"
+    "    SoundSource.loop 1\n"
+    "    SoundSource.positional 0\n"
+    "    SoundSource.group Music\n"
+    "    SoundSource.pitch 1.5\n"
+    "    SoundSource.streamed 1\n"
+    "end\n"
     "entity camera\n"
     "    CameraComponent\n"
     "end\n";
@@ -176,6 +184,18 @@ int main(int argc, char** argv) {
         }
         std::printf("  the sound in front: left %.2f, right %.2f\n", left, right);
         Expect(left > 1.0 && std::abs(left - right) < 0.05 * left, "a sound in front is heard equally on both sides");
+        // The radio plays its sound streamed out of the cooked folder, in the music group.
+        Expect(scene.FindEntity("radio").get<poligon::SoundSource>().started && audio.GetStats().streamed_bytes_read > 0, "a streamed sound plays");
+        audio.SetGroupVolume(poligon::SoundGroup::Music, 0.0f);
+        audio.Generate(mixed.data(), 4410);
+        double without_music = 0.0;
+        for (size_t i = 0; i < mixed.size(); i += 2) {
+            without_music += std::abs(mixed[i]);
+        }
+        Expect(without_music < 0.9 * left, "the music group's volume takes the radio away");
+        Expect(saved.find("SoundSource.group Music\n") != std::string::npos && saved.find("SoundSource.pitch 1.5\n") != std::string::npos &&
+                   saved.find("SoundSource.streamed 1\n") != std::string::npos,
+               "a sound's group, pitch and streaming are written");
 
         Expect(scene.PlayAnimation(arm, "lift", 0.0f, true) && !scene.PlayAnimation(arm, "wave"), "PlayAnimation by name");
         Expect(scene.GetJointModelMatrices(arm).size() == scene.GetModel(arm)->model.skeleton.joints.size(),
