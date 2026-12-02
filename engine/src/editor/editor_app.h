@@ -199,7 +199,9 @@ private:
     void ReloadCooked(const std::map<std::string, std::filesystem::file_time_type>& before);
     bool Cook(std::string& text);
     void AddPlayCommands();
-    void GameWindow();
+    void GameInspector();
+    void GameNode(Scene& scene, flecs::entity entity);
+    bool in_game_inspector_ = false;
 
     // --- editor_brush.cpp ---
     void AddBrushCommands();
@@ -410,6 +412,7 @@ private:
     std::string refused_text_;  // a changed file that does not read
 
     std::string message_;
+    bool message_is_error_ = false;  // shown red in the status bar
     std::vector<ConsoleLine> console_;
     bool console_moved_ = false;
     char console_text_[1024] = {};

@@ -18,7 +18,7 @@ namespace poligon {
 
 namespace {
 
-const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Game", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Release", "Files", "Console", "History", "Problems"};
+const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Release", "Files", "Console", "History", "Problems"};
 
 std::string FormatNumbers(const float* values, int count) {
     std::string text;
@@ -146,10 +146,6 @@ void EditorApp::Windows(const Camera& camera) {
         LookWindow();
     }
     ImGui::End();
-    if (BeginWindow("Game")) {
-        GameWindow();
-    }
-    ImGui::End();
     if (BeginWindow("Material")) {
         MaterialWindow();
     }
@@ -227,7 +223,6 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("Level", left);
         ImGui::DockBuilderDockWindow("Inspector", right);
         ImGui::DockBuilderDockWindow("Material", right);
-        ImGui::DockBuilderDockWindow("Game", right);
         ImGui::DockBuilderDockWindow("Look", right);
         for (const char* name : {"Assets", "Animation", "Keys", "Release"}) {
             ImGui::DockBuilderDockWindow(name, right);
@@ -344,8 +339,13 @@ void EditorApp::StatusBar() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 2.0f));
     if (ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down, height, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking)) {
         ImGui::AlignTextToFramePadding();
-        ImGui::Text("%s%s   |   %s", document_.GetPath().empty() ? "(new level)" : document_.GetPath().c_str(), document_.IsDirty() ? " *" : "",
-                    message_.c_str());
+        ImGui::Text("%s%s   |", document_.GetPath().empty() ? "(new level)" : document_.GetPath().c_str(), document_.IsDirty() ? " *" : "");
+        ImGui::SameLine();
+        if (message_is_error_) {
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s", message_.c_str());
+        } else {
+            ImGui::TextUnformatted(message_.c_str());
+        }
         ShowTooltip("Right mouse held over the scene: look around, W A S D fly, E and Q up and down, Shift faster. Wheel: forward and back. Ctrl+P: every command.");
     }
     ImGui::End();
@@ -363,16 +363,28 @@ void EditorApp::SceneWindow(const Camera& camera) {
     ImGui::SetNextItemAllowOverlap();
     ImGui::Image(static_cast<ImTextureID>(renderer_.GetDebugUiTexture(renderer_.GetRenderTargetTexture(scene_target_))), size);
     scene_hovered_ = ImGui::IsItemHovered();
+    // Play, pause, step, the camera: as the bar over Unity's view.
+    ImGui::SetCursorScreenPos(ImVec2(corner.x + 6.0f, corner.y + 6.0f));
+    ImGui::BeginGroup();
+    ui_.SmallButton("play.toggle", {}, session_ != nullptr ? "stop" : builder_.IsRunning() ? "building..." : "play");
+    if (session_ != nullptr) {
+        ImGui::SameLine();
+        ui_.SmallButton("play.pause", {}, paused_ ? "go on" : "pause");
+        ImGui::SameLine();
+        ui_.SmallButton("play.step");
+        ImGui::SameLine();
+        ui_.SmallButton("play.camera", {}, play_own_camera_ ? "game's camera" : "own camera");
+        ImGui::SameLine();
+        const std::string text = (paused_ ? "paused, tick " : "tick ") + std::to_string(session_->GetTickCount()) +
+                                 (play_captured_ ? "   Escape: the mouse back" : play_own_camera_ ? "   F8: the game's camera" : paused_ ? "   F6 goes on, F7 steps" : "   click: play   F5: stop");
+        ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1.0f), "%s", text.c_str());
+    }
+    ImGui::EndGroup();
+    const bool over_bar = ImGui::IsItemHovered();
     if (session_ != nullptr) {
         // The game: a click gives it the mouse and the keyboard.
-        ImDrawList* over = ImGui::GetWindowDrawList();
-        const std::string text = (paused_ ? "paused, tick " : "playing, tick ") + std::to_string(session_->GetTickCount()) +
-                                 (play_captured_ ? "   Escape: the mouse back" : play_own_camera_ ? "   F8: the game's camera" : paused_ ? "   F6 goes on, F7 steps" : "   click: play   F5: stop");
-        const ImVec2 room = ImGui::CalcTextSize(text.c_str());
-        over->AddRectFilled(ImVec2(corner.x + 6.0f, corner.y + 6.0f), ImVec2(corner.x + room.x + 14.0f, corner.y + room.y + 12.0f), IM_COL32(0, 0, 0, 170), 3.0f);
-        over->AddText(ImVec2(corner.x + 10.0f, corner.y + 9.0f), IM_COL32(120, 220, 120, 255), text.c_str());
-        over->AddRect(corner, ImVec2(corner.x + size.x, corner.y + size.y), IM_COL32(90, 200, 90, 255), 0.0f, 0, 2.0f);
-        if (scene_hovered_ && !paused_ && !play_own_camera_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        ImGui::GetWindowDrawList()->AddRect(corner, ImVec2(corner.x + size.x, corner.y + size.y), IM_COL32(90, 200, 90, 255), 0.0f, 0, 2.0f);
+        if (scene_hovered_ && !over_bar && !paused_ && !play_own_camera_ && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             CapturePlay();
         }
         if (!play_own_camera_) {
@@ -380,6 +392,7 @@ void EditorApp::SceneWindow(const Camera& camera) {
         }
         return;
     }
+    scene_hovered_ = scene_hovered_ && !over_bar;
     const float aspect = size.x / size.y;
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     const EditorRay ray = GetRay(camera, (mouse.x - corner.x) / size.x, (mouse.y - corner.y) / size.y, aspect);
@@ -736,7 +749,46 @@ void EditorApp::EntityNode(flecs::entity entity) {
     }
 }
 
+// The running game's entities, as the level's tree; a click shows one in the inspector.
+void EditorApp::GameNode(Scene& scene, flecs::entity entity) {
+    const std::vector<flecs::entity> children = scene.GetChildren(entity, true);
+    const std::string path = scene.GetEntityPath(entity);
+    ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | (children.empty() ? ImGuiTreeNodeFlags_Leaf : 0) |
+                               (path == play_selected_ ? ImGuiTreeNodeFlags_Selected : 0);
+    const std::string name = entity.name().c_str();
+    const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<std::uintptr_t>(entity.id())), flags, "%s", name.empty() ? "(entity)" : name.c_str());
+    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+        ui_.Run("play.select", {{"entity", path}});
+    }
+    if (open) {
+        for (const flecs::entity child : children) {
+            GameNode(scene, child);
+        }
+        ImGui::TreePop();
+    }
+}
+
 void EditorApp::LevelWindow() {
+    if (session_ != nullptr) {
+        Scene& scene = session_->GetScene();
+        ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1.0f), "The game (tick %lld)", static_cast<long long>(session_->GetTickCount()));
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint("##find", "find", play_filter_, sizeof(play_filter_));
+        ImGui::SeparatorText("Entities of the game");
+        if (play_filter_[0] != '\0') {
+            for (const flecs::entity entity : scene.ListEntities(true)) {
+                const std::string path = scene.GetEntityPath(entity);
+                if (path.find(play_filter_) != std::string::npos) {
+                    ui_.Selectable("play.select", {{"entity", path}}, path.c_str(), path == play_selected_);
+                }
+            }
+            return;
+        }
+        for (const flecs::entity root : scene.GetRoots()) {
+            GameNode(scene, root);
+        }
+        return;
+    }
     if (document_.IsPrefab()) {
         ImGui::TextColored(ImVec4(0.5f, 0.8f, 1.0f, 1.0f), "prefab %s", document_.GetPrefabName(document_.GetPath()).c_str());
         ImGui::SameLine();
@@ -785,18 +837,25 @@ void EditorApp::LevelWindow() {
 
 // One member of a component as a widget; changes are the command entity.set.
 void EditorApp::MemberWidget(flecs::entity entity, const std::string& entity_path, flecs::entity_t component, const ecs_member_t& member) {
-    flecs::world& world = document_.GetWorld();
+    // The running game's entity (GameInspector) or the level's.
+    const bool game = in_game_inspector_ && session_ != nullptr;
+    Scene& scene = game ? session_->GetScene() : document_.GetScene();
+    flecs::world& world = scene.GetWorld();
     const std::string component_name = ecs_get_name(world.c_ptr(), component);
     const std::string path = component_name + "." + member.name;
     const char* data = static_cast<const char*>(entity.get(component)) + member.offset;
     const std::string label = std::string(member.name) + "##" + path;
     const auto call = [&](const std::string& value) {
         CommandCall set;
-        set.name = "entity.set";
+        set.name = game ? "play.set" : "entity.set";
         set.arguments = {{"entity", entity_path}, {"member", path}, {"value", value}};
         return set;
     };
     const auto set = [&](const std::string& value) {
+        if (game) {
+            ui_.Run(call(value));
+            return;
+        }
         commands_.BeginLive(entity_path);
         const CommandResult result = commands_.RunLive(call(value));
         if (!result.ok) {
@@ -804,11 +863,11 @@ void EditorApp::MemberWidget(flecs::entity entity, const std::string& entity_pat
         }
     };
     const auto activated = [&]() {
-        if (ImGui::IsItemActivated()) {
+        if (!game && ImGui::IsItemActivated()) {
             commands_.BeginLive(entity_path);
         }
     };
-    const MemberDescription* description = document_.GetScene().FindDescription(path);
+    const MemberDescription* description = scene.FindDescription(path);
     float low = 0.0f;
     float high = 0.0f;
     if (description != nullptr && description->minimum < description->maximum) {
@@ -883,11 +942,11 @@ void EditorApp::MemberWidget(flecs::entity entity, const std::string& entity_pat
     } else if (type == world.component<AssetRef>().id()) {
         AssetRef value;
         std::memcpy(&value, data, sizeof(value));
-        const std::string name = document_.GetScene().GetAssetName(value);
+        const std::string name = scene.GetAssetName(value);
         const bool is_sound = component == world.component<SoundSource>().id();
         const bool is_override = component == world.component<MaterialOverride>().id();
         const bool is_part = is_override && std::strncmp(member.name, "part", 4) == 0;
-        const std::vector<std::string> choices = is_sound ? sounds_ : is_part ? document_.GetScene().GetMaterialParts(entity) : is_override ? materials_ : models_;
+        const std::vector<std::string> choices = is_sound ? sounds_ : is_part ? scene.GetMaterialParts(entity) : is_override ? materials_ : models_;
         const ItemKind dropped = is_sound ? ItemKind::Sound : is_override ? ItemKind::Material : ItemKind::Model;
         const bool open = ImGui::BeginCombo(label.c_str(), name.empty() ? "-" : name.c_str());
         // A model or a sound dropped here from the files.
@@ -911,10 +970,14 @@ void EditorApp::MemberWidget(flecs::entity entity, const std::string& entity_pat
     } else if (type == world.component<EntityRef>().id()) {
         EntityRef value;
         std::memcpy(&value, data, sizeof(value));
-        EntityRefWidget(entity, call("").arguments, label, value);
+        if (game) {
+            ImGui::TextDisabled("%s: %s", member.name, scene.GetEntityRefText(entity, value).c_str());
+        } else {
+            EntityRefWidget(entity, call("").arguments, label, value);
+        }
     } else {
         std::string now;
-        for (const std::string& line : document_.GetScene().GetComponentLines(entity, component, false)) {
+        for (const std::string& line : scene.GetComponentLines(entity, component, false)) {
             if (line.rfind(path + " ", 0) == 0) {
                 now = line.substr(path.size() + 1);
             }
@@ -980,7 +1043,54 @@ void EditorApp::EntityRefWidget(flecs::entity holder, std::map<std::string, std:
     }
 }
 
+// An entity of the running game: its values change at once and go with the game; "keep" (a right click on a
+// value, or "keep all") puts them into the level.
+void EditorApp::GameInspector() {
+    Scene& scene = session_->GetScene();
+    const flecs::entity entity = play_selected_.empty() ? flecs::entity() : scene.FindEntityByPath(play_selected_);
+    if (!entity) {
+        ImGui::TextDisabled("The game runs. Choose one of its entities in the Level window.");
+        return;
+    }
+    const std::string path = play_selected_;
+    ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1.0f), "%s  (in the game)", path.c_str());
+    ImGui::SameLine();
+    ui_.SmallButton("play.keep", {{"entity", path}, {"add", "1"}}, "keep all");
+    ImGui::TextDisabled("Changes go when the game ends; a right click on one keeps it.");
+    in_game_inspector_ = true;
+    for (const flecs::entity_t component : scene.GetComponents()) {
+        if (!entity.is_alive() || !entity.has(component)) {
+            continue;
+        }
+        const std::string component_name = ecs_get_name(scene.GetWorld().c_ptr(), component);
+        const bool open = ImGui::CollapsingHeader(component_name.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+        if (ImGui::BeginPopupContextItem(("keep " + component_name).c_str())) {
+            ui_.MenuItem("play.keep", {{"entity", path}, {"member", component_name}}, "Keep all of it");
+            ImGui::EndPopup();
+        }
+        const EcsStruct* structure = ecs_get(scene.GetWorld().c_ptr(), component, EcsStruct);
+        if (!open || structure == nullptr) {
+            continue;
+        }
+        const int count = ecs_vec_count(&structure->members);
+        const ecs_member_t* members = ecs_vec_first_t(&structure->members, ecs_member_t);
+        for (int i = 0; i < count; ++i) {
+            const std::string member_path = component_name + "." + members[i].name;
+            MemberWidget(entity, path, component, members[i]);
+            if (ImGui::BeginPopupContextItem(("keep " + member_path).c_str())) {
+                ui_.MenuItem("play.keep", {{"entity", path}, {"member", member_path}}, "Keep in the level");
+                ImGui::EndPopup();
+            }
+        }
+    }
+    in_game_inspector_ = false;
+}
+
 void EditorApp::InspectorWindow() {
+    if (session_ != nullptr) {
+        GameInspector();
+        return;
+    }
     const EditorSelection selection = document_.GetSelection();
     if (selection.entity && selection.entity.is_alive()) {
         EntityInspector(selection.entity);

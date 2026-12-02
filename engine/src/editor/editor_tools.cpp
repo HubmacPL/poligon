@@ -275,6 +275,7 @@ void EditorApp::FilesWindow() {
 
 void EditorApp::Say(const std::string& message, bool is_error) {
     message_ = message.substr(0, message.find('\n'));
+    message_is_error_ = is_error;
     console_.push_back({message, is_error});
     if (console_.size() > 2000) {
         console_.erase(console_.begin(), console_.begin() + 500);

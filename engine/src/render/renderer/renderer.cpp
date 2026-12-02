@@ -1361,12 +1361,18 @@ void Renderer::Impl::UpdateMouseCapture() {
     if (window == nullptr) {
         return;
     }
-    // Dear ImGui's answer is from the last frame, which is when the mouse was over its windows.
+    // Dear ImGui's answer is from the last frame, which is when the mouse was over its windows. Once it is
+    // captured the mouse is the game's until it is let go or the window loses the focus: the hidden pointer
+    // moving over a debug window must not take it back.
     const bool focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
-    const bool windows_want_mouse = debug_ui_active && ImGui::GetIO().WantCaptureMouse;
+    const bool windows_want_mouse = debug_ui_active && !mouse_captured && ImGui::GetIO().WantCaptureMouse;
     const bool capture = mouse_capture_wanted && focused && !windows_want_mouse;
     if (capture != mouse_captured && SDL_SetWindowRelativeMouseMode(window, capture)) {
         mouse_captured = capture;
+        if (debug_ui_active) {
+            ImGuiIO& io = ImGui::GetIO();
+            io.ConfigFlags = capture ? (io.ConfigFlags | ImGuiConfigFlags_NoMouse) : (io.ConfigFlags & ~ImGuiConfigFlags_NoMouse);
+        }
     }
 }
 

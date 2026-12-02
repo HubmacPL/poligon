@@ -158,7 +158,7 @@ try {
     $step = Send 'play.step', 'ticks=120'
     Expect ($step.data.tick -eq 120 -and $step.data.state_hash -eq $hash) "after 120 ticks it is in the state of the program's ($($step.data.state_hash), $hash)"
     Expect ((Send 'level.text').data -ceq $before) 'the level is not touched'
-    $null = Send 'window.show', 'name=Game'
+    Expect ((Send 'play.select', 'entity=player').ok -and -not (Send 'play.select', 'entity=nobody').ok) 'an entity of the game is shown in the inspector'
     Expect ((Send 'play.actions').data.name -contains 'forward') 'its actions are known'
     $from = ((Send 'play.get', 'entity=player').data.'Transform.position' -split ' ')[2]
     $null = Send 'play.input', 'action=forward', 'value=1'

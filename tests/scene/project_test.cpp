@@ -103,7 +103,9 @@ int main(int argc, char** argv) {
     Expect(fs::file_size(game / "icon.ico", ec) == size, "of five sizes");
     picture = poligon::MakeSolidImage(64, 32, 0, 0, 0);
     poligon::SaveImageToPng((game / "picture.png").string().c_str(), picture);
-    Expect(!poligon::MakeIconFile((game / "picture.png").string(), (game / "icon.ico").string(), error) && error.find("square") != std::string::npos, "of a square picture only");
+    Expect(poligon::MakeIconFile((game / "picture.png").string(), (game / "icon.ico").string(), error) && fs::file_size(game / "icon.ico", ec) == size,
+           "and of a picture not square, in the middle of a transparent square");
+    Expect(!poligon::MakeIconFile((game / "nothing.png").string(), (game / "icon.ico").string(), error), "but not of a picture that is not there");
     poligon::ReleaseReport report;
     poligon::ReleaseSettings release;
     release.project = file;

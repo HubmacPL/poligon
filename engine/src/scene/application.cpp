@@ -331,6 +331,9 @@ public:
         if (renderer.IsDebugUiActive()) {
             if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) {
                 context_.show_windows = !context_.show_windows;
+                if (context_.show_windows) {
+                    renderer.SetMouseCaptured(false);  // the windows want the mouse; a click in the game takes it again
+                }
             }
             if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !ImGui::GetIO().WantTextInput) {
                 context_.free_camera_on = !context_.free_camera_on;

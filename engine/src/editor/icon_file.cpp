@@ -1,4 +1,5 @@
 // An icon file for Windows out of one picture. Scaled by stb_image_resize2 (of the stb package).
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -62,8 +63,16 @@ bool MakeIconFile(const std::string& picture, const std::string& icon, std::stri
         return false;
     }
     if (image.width != image.height) {
-        error = picture + " is " + std::to_string(image.width) + " x " + std::to_string(image.height) + ": an icon's picture is square";
-        return false;
+        // A picture not square is put in the middle of a square, the rest transparent.
+        const int side = std::max(image.width, image.height);
+        Image square = MakeSolidImage(side, side, 0, 0, 0, 0);
+        const size_t left = static_cast<size_t>((side - image.width) / 2);
+        const size_t top = static_cast<size_t>((side - image.height) / 2);
+        const size_t row_bytes = static_cast<size_t>(image.width) * 4;
+        for (size_t row = 0; row < static_cast<size_t>(image.height); ++row) {
+            std::copy_n(&image.pixels[row * row_bytes], row_bytes, &square.pixels[((top + row) * static_cast<size_t>(side) + left) * 4]);
+        }
+        image = std::move(square);
     }
     const int sizes[] = {256, 64, 48, 32, 16};
     std::vector<std::uint8_t> header;

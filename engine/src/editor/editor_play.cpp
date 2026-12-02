@@ -158,6 +158,7 @@ void EditorApp::StopPlay() {
     if (session_ == nullptr) {
         return;
     }
+    play_selected_.clear();
     StopSession();
     land_.Resume();
 }
@@ -581,6 +582,16 @@ void EditorApp::AddPlayCommands() {
                        }
                        result.data = json.EndArray().GetText();
                    }});
+    commands_.Add({"play.select", "Show in the inspector", "Shows an entity of the running game in the inspector, where its values can be set and kept.", CommandKind::View,
+                   {Argument("entity", "text", "its path in the game", true)}, "", [this, find](CommandCall& call, R& result) {
+                       flecs::entity entity;
+                       if (!find(call, result, entity)) {
+                           return;
+                       }
+                       play_selected_ = call.Get("entity");
+                       closed_windows_.erase("Inspector");
+                       focus_window_ = "Inspector";
+                   }});
     commands_.Add({"play.get", "Entity of the game", "Every value of an entity of the running game.", CommandKind::Query, {Argument("entity", "text", "its path in the game", true)}, "",
                    [this, find](CommandCall& call, R& result) {
                        flecs::entity entity;
@@ -670,71 +681,6 @@ void EditorApp::AddPlayCommands() {
                        }
                        result.message = kept == 0 ? "nothing of it differs" : std::to_string(kept) + " values kept";
                    }});
-}
-
-// --- The window ---
-
-void EditorApp::GameWindow() {
-    ui_.SmallButton("play.toggle", {}, session_ != nullptr ? "stop" : builder_.IsRunning() ? "building..." : "play");
-    ImGui::SameLine();
-    if (session_ == nullptr) {
-        ImGui::TextDisabled("F5: play here. Values of the running game are shown here and can be kept.");
-        return;
-    }
-    ui_.SmallButton("play.pause", {}, paused_ ? "go on" : "pause");
-    ImGui::SameLine();
-    ui_.SmallButton("play.step");
-    ImGui::SameLine();
-    ui_.SmallButton("play.camera", {}, play_own_camera_ ? "game's camera" : "own camera");
-    ImGui::SameLine();
-    ImGui::Text("tick %lld", static_cast<long long>(session_->GetTickCount()));
-    Scene& scene = session_->GetScene();
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##filter", "find", play_filter_, sizeof(play_filter_));
-    flecs::entity chosen;
-    if (ImGui::BeginChild("entities", ImVec2(0.0f, ImGui::GetContentRegionAvail().y * 0.35f), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeY)) {
-        for (const flecs::entity entity : scene.ListEntities(true)) {
-            const std::string path = scene.GetEntityPath(entity);
-            if (play_filter_[0] != '\0' && path.find(play_filter_) == std::string::npos) {
-                continue;
-            }
-            if (ImGui::Selectable(path.c_str(), path == play_selected_)) {  // view: which entity of the game is shown
-                play_selected_ = path;
-            }
-            if (path == play_selected_) {
-                chosen = entity;
-            }
-        }
-    }
-    ImGui::EndChild();
-    if (!chosen) {
-        return;
-    }
-    const std::string path = play_selected_;
-    ui_.SmallButton("play.keep", {{"entity", path}, {"add", "1"}}, "keep all");
-    for (const flecs::entity_t component : scene.GetComponents()) {
-        if (!chosen.has(component)) {
-            continue;
-        }
-        ImGui::SeparatorText(ecs_get_name(scene.GetWorld().c_ptr(), component));
-        for (const std::string& line : scene.GetComponentLines(chosen, component, false)) {
-            const size_t space = line.find(' ');
-            if (space == std::string::npos) {
-                continue;
-            }
-            const std::string member = line.substr(0, space);
-            const std::string value = line.substr(space + 1);
-            char buffer[256];
-            std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
-            ImGui::PushID(member.c_str());
-            ui_.SmallButton("play.keep", {{"entity", path}, {"member", member}}, "keep");
-            ImGui::SameLine();
-            if (ImGui::InputText(member.substr(member.find('.') + 1).c_str(), buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
-                ui_.Run("play.set", {{"entity", path}, {"member", member}, {"value", buffer}});
-            }
-            ImGui::PopID();
-        }
-    }
 }
 
 } // namespace poligon
