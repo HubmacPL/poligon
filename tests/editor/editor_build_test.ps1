@@ -200,6 +200,12 @@ try {
     Expect (($keys | Where-Object { $_.action -eq 'forward' }).bindings -contains 'key W 1') 'the game''s own keys'
     Expect ((Send 'keys.bind', 'action=forward', 'key=Up', 'value=1').ok -and (Test-Path "$Folder\bindings.txt")) 'one is bound'
     Expect ((Send 'keys.bind', 'action=forward', 'key=Hyper').error.reason -match 'no key') 'a key that is none'
+    Expect ((Send 'keys.bind', 'action=forward', 'key=gamepad_axis:LeftY', 'value=-1', 'dead_zone=0.2').ok -and
+            ((Send 'keys.list').data | Where-Object { $_.action -eq 'forward' }).bindings -contains 'gamepad_axis LeftY -1 dead_zone=0.200000003') 'a gamepad''s stick is bound'
+    Expect ((Send 'keys.bind', 'action=jump', 'key=joystick_hat:0:Up', 'device=1').ok -and
+            ((Send 'keys.list').data | Where-Object { $_.action -eq 'jump' }).bindings -contains 'joystick_hat 0 Up 1 device=1') 'a joystick''s hat is bound'
+    Expect ((Send 'keys.bind', 'action=forward', 'key=gamepad:Cross').error.reason -match 'no gamepad button') 'a gamepad button that is none'
+    Expect ((Send 'keys.devices').ok) 'the controllers connected are listed'
     Expect ((Send 'keys.unbind', 'action=forward', 'binding=key W 1').ok -and ((Send 'keys.list').data | Where-Object { $_.action -eq 'forward' }).bindings -notcontains 'key W 1') 'one is taken away'
     Expect ((Send 'play.start', 'paused=1', 'build=0').ok) 'the game starts with them'
     $profile = Send 'profile.run', 'frames=10', 'width=160', 'height=90'

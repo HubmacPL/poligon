@@ -119,6 +119,9 @@ public:
         input.BindKey(right_, poligon::Key::D, 1.0f);
         input.BindKey(right_, poligon::Key::A, -1.0f);
         input.BindKey(jump_, poligon::Key::Space);
+        input.BindGamepadAxis(forward_, poligon::GamepadAxis::LeftY, -1.0f);  // y is down
+        input.BindGamepadAxis(right_, poligon::GamepadAxis::LeftX, 1.0f);
+        input.BindGamepadButton(jump_, poligon::GamepadButton::South);
     }
 
     void OnCreateWorld() override {

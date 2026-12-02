@@ -1,6 +1,8 @@
 #include "poligon/core/input.h"
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstring>
 #include <sstream>
 
@@ -38,6 +40,127 @@ const SDL_Scancode kKeyToScancode[static_cast<int>(Key::Count)] = {
     SDL_SCANCODE_F11,   SDL_SCANCODE_F12,   SDL_SCANCODE_ESCAPE,
 };
 
+// Gamepads and joysticks that are open, by slot. SDL gives every connection an id of its own (never reused
+// while SDL runs); 0 is none.
+struct OpenControllers {
+    SDL_JoystickID gamepad_ids[kMaxGamepads] = {};
+    SDL_Gamepad* gamepads[kMaxGamepads] = {};
+    SDL_JoystickID joystick_ids[kMaxJoysticks] = {};
+    SDL_Joystick* joysticks[kMaxJoysticks] = {};
+};
+
+OpenControllers& GetOpenControllers() {
+    static OpenControllers controllers;
+    return controllers;
+}
+
+float NormalizeAxis(Sint16 value) {
+    return std::clamp(static_cast<float>(value) / static_cast<float>(SDL_JOYSTICK_AXIS_MAX), -1.0f, 1.0f);
+}
+
+// Opens what has come since the last call and closes what has gone, then reads all of it. SDL brings the
+// devices' state up to date when the window's events are read (ProcessPlatformEvents).
+void ReadControllers(InputDeviceState& state) {
+    OpenControllers& open = GetOpenControllers();
+    if (!SDL_WasInit(SDL_INIT_GAMEPAD)) {
+        open = OpenControllers{};  // SDL was ended and started again: what was open is gone with it
+        if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+            return;
+        }
+    }
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+    const auto present = [&](SDL_JoystickID id) {
+        for (int i = 0; i < count; ++i) {
+            if (ids[i] == id) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (int slot = 0; slot < kMaxGamepads; ++slot) {
+        if (open.gamepad_ids[slot] != 0 && !present(open.gamepad_ids[slot])) {
+            SDL_CloseGamepad(open.gamepads[slot]);
+            open.gamepad_ids[slot] = 0;
+            open.gamepads[slot] = nullptr;
+        }
+    }
+    for (int slot = 0; slot < kMaxJoysticks; ++slot) {
+        if (open.joystick_ids[slot] != 0 && !present(open.joystick_ids[slot])) {
+            SDL_CloseJoystick(open.joysticks[slot]);
+            open.joystick_ids[slot] = 0;
+            open.joysticks[slot] = nullptr;
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        const SDL_JoystickID id = ids[i];
+        const bool gamepad = SDL_IsGamepad(id);
+        SDL_JoystickID* slot_ids = gamepad ? open.gamepad_ids : open.joystick_ids;
+        const int slots = gamepad ? kMaxGamepads : kMaxJoysticks;
+        int free_slot = -1;
+        bool known = false;
+        for (int slot = 0; slot < slots; ++slot) {
+            known = known || slot_ids[slot] == id;
+            if (slot_ids[slot] == 0 && free_slot < 0) {
+                free_slot = slot;
+            }
+        }
+        if (known || free_slot < 0) {
+            continue;
+        }
+        if (gamepad) {
+            open.gamepads[free_slot] = SDL_OpenGamepad(id);
+            open.gamepad_ids[free_slot] = open.gamepads[free_slot] != nullptr ? id : 0;
+        } else {
+            open.joysticks[free_slot] = SDL_OpenJoystick(id);
+            open.joystick_ids[free_slot] = open.joysticks[free_slot] != nullptr ? id : 0;
+        }
+    }
+    SDL_free(ids);
+
+    for (int slot = 0; slot < kMaxGamepads; ++slot) {
+        SDL_Gamepad* gamepad = open.gamepads[slot];
+        if (gamepad == nullptr) {
+            continue;
+        }
+        GamepadState& pad = state.gamepads[slot];
+        pad.connected = true;
+        for (int button = 0; button < static_cast<int>(GamepadButton::Count); ++button) {
+            pad.buttons[button] = SDL_GetGamepadButton(gamepad, static_cast<SDL_GamepadButton>(SDL_GAMEPAD_BUTTON_SOUTH + button));
+        }
+        for (int axis = 0; axis < static_cast<int>(GamepadAxis::Count); ++axis) {
+            pad.axes[axis] = NormalizeAxis(SDL_GetGamepadAxis(gamepad, static_cast<SDL_GamepadAxis>(SDL_GAMEPAD_AXIS_LEFTX + axis)));
+        }
+    }
+    for (int slot = 0; slot < kMaxJoysticks; ++slot) {
+        SDL_Joystick* joystick = open.joysticks[slot];
+        if (joystick == nullptr) {
+            continue;
+        }
+        JoystickState& stick = state.joysticks[slot];
+        stick.connected = true;
+        SDL_GUIDToString(SDL_GetJoystickGUID(joystick), stick.guid, static_cast<int>(sizeof(stick.guid)));
+        const char* name = SDL_GetJoystickName(joystick);
+        std::snprintf(stick.name, sizeof(stick.name), "%s", name != nullptr ? name : "");
+        stick.axis_count = std::min(std::max(SDL_GetNumJoystickAxes(joystick), 0), kMaxJoystickAxes);
+        stick.button_count = std::min(std::max(SDL_GetNumJoystickButtons(joystick), 0), kMaxJoystickButtons);
+        stick.hat_count = std::min(std::max(SDL_GetNumJoystickHats(joystick), 0), kMaxJoystickHats);
+        for (int axis = 0; axis < stick.axis_count; ++axis) {
+            stick.axes[axis] = NormalizeAxis(SDL_GetJoystickAxis(joystick, axis));
+        }
+        for (int button = 0; button < stick.button_count; ++button) {
+            stick.buttons[button] = SDL_GetJoystickButton(joystick, button);
+        }
+        for (int hat = 0; hat < stick.hat_count; ++hat) {
+            const Uint8 value = SDL_GetJoystickHat(joystick, hat);
+            // SDL_HAT_UP, RIGHT, DOWN and LEFT are the bits 1, 2, 4 and 8, in HatDirection's order.
+            for (int direction = 0; direction < static_cast<int>(HatDirection::Count); ++direction) {
+                stick.hats[hat][direction] = (value & (1u << direction)) != 0;
+            }
+        }
+    }
+}
+
 void ReadRawDeviceState(InputDeviceState& state) {
     state = InputDeviceState{};
     if (!SDL_WasInit(SDL_INIT_VIDEO)) {
@@ -56,6 +179,8 @@ void ReadRawDeviceState(InputDeviceState& state) {
     state.mouse_buttons[static_cast<int>(MouseButton::Left)] = (buttons & SDL_BUTTON_LMASK) != 0;
     state.mouse_buttons[static_cast<int>(MouseButton::Right)] = (buttons & SDL_BUTTON_RMASK) != 0;
     state.mouse_buttons[static_cast<int>(MouseButton::Middle)] = (buttons & SDL_BUTTON_MMASK) != 0;
+
+    ReadControllers(state);
 }
 
 void ReadLiveDeviceState(InputDeviceState& state) {
@@ -177,6 +302,133 @@ void Input::BindMouseMotion(InputAction action, MouseAxis axis, float scale) {
     bindings_.push_back(Binding{index, kind, 0, scale});
 }
 
+void Input::AddControllerBinding(InputAction action, BindingKind kind, int code, int direction, float value,
+                                 const ControllerBindingOptions& options, const char* function_name) {
+    const int index = CheckAction(action, function_name);
+    const int device_count = kind == BindingKind::GamepadButton || kind == BindingKind::GamepadAxis ? kMaxGamepads : kMaxJoysticks;
+    if (options.device < -1 || options.device >= device_count) {
+        FatalError((std::string(function_name) + ": device must be -1 (any) or a slot from 0 to " + std::to_string(device_count - 1)).c_str());
+    }
+    if (!(options.dead_zone < 1.0f) || (options.dead_zone < 0.0f && options.dead_zone != -1.0f)) {
+        FatalError((std::string(function_name) + ": dead_zone must be from 0 to below 1, or -1 for the default").c_str());
+    }
+    Binding binding{index, kind, code, value};
+    binding.direction = direction;
+    binding.options = options;
+    bindings_.push_back(binding);
+}
+
+void Input::BindGamepadButton(InputAction action, GamepadButton button, float value, const ControllerBindingOptions& options) {
+    if (button >= GamepadButton::Count) {
+        FatalError("Input::BindGamepadButton: invalid button");
+    }
+    AddControllerBinding(action, BindingKind::GamepadButton, static_cast<int>(button), 0, value, options, "Input::BindGamepadButton");
+}
+
+void Input::BindGamepadAxis(InputAction action, GamepadAxis axis, float scale, const ControllerBindingOptions& options) {
+    if (axis >= GamepadAxis::Count) {
+        FatalError("Input::BindGamepadAxis: invalid axis");
+    }
+    AddControllerBinding(action, BindingKind::GamepadAxis, static_cast<int>(axis), 0, scale, options, "Input::BindGamepadAxis");
+}
+
+void Input::BindJoystickButton(InputAction action, int button, float value, const ControllerBindingOptions& options) {
+    if (button < 0 || button >= kMaxJoystickButtons) {
+        FatalError("Input::BindJoystickButton: a button is from 0 to 31");
+    }
+    AddControllerBinding(action, BindingKind::JoystickButton, button, 0, value, options, "Input::BindJoystickButton");
+}
+
+void Input::BindJoystickAxis(InputAction action, int axis, float scale, const ControllerBindingOptions& options) {
+    if (axis < 0 || axis >= kMaxJoystickAxes) {
+        FatalError("Input::BindJoystickAxis: an axis is from 0 to 7");
+    }
+    AddControllerBinding(action, BindingKind::JoystickAxis, axis, 0, scale, options, "Input::BindJoystickAxis");
+}
+
+void Input::BindJoystickHat(InputAction action, int hat, HatDirection direction, float value, const ControllerBindingOptions& options) {
+    if (hat < 0 || hat >= kMaxJoystickHats || direction >= HatDirection::Count) {
+        FatalError("Input::BindJoystickHat: a hat is from 0 to 3, with a direction");
+    }
+    AddControllerBinding(action, BindingKind::JoystickHat, hat, static_cast<int>(direction), value, options, "Input::BindJoystickHat");
+}
+
+namespace {
+
+constexpr float kDefaultStickDeadZone = 0.15f;
+constexpr float kDefaultTriggerDeadZone = 0.05f;
+
+bool IsStick(int axis) {
+    return axis <= static_cast<int>(GamepadAxis::RightY);
+}
+
+// What is nearer the middle than `dead_zone` is 0; the rest is spread over 0 to 1 again.
+float ApplyDeadZone(float value, float dead_zone) {
+    const float size = std::abs(value);
+    if (size <= dead_zone) {
+        return 0.0f;
+    }
+    return std::copysign(std::min((size - dead_zone) / (1.0f - dead_zone), 1.0f), value);
+}
+
+} // namespace
+
+float Input::ReadControllerBinding(const Binding& binding, const InputDeviceState& state) const {
+    const bool gamepad = binding.kind == BindingKind::GamepadButton || binding.kind == BindingKind::GamepadAxis;
+    const bool axis = binding.kind == BindingKind::GamepadAxis || binding.kind == BindingKind::JoystickAxis;
+    const int slots = gamepad ? kMaxGamepads : kMaxJoysticks;
+    float dead_zone = binding.options.dead_zone;
+    if (dead_zone < 0.0f) {
+        dead_zone = binding.kind == BindingKind::GamepadAxis ? (IsStick(binding.code) ? kDefaultStickDeadZone : kDefaultTriggerDeadZone) : 0.0f;
+    }
+    float best = 0.0f;
+    for (int slot = 0; slot < slots; ++slot) {
+        if (binding.options.joystick_guid.empty() && binding.options.device >= 0 && slot != binding.options.device) {
+            continue;
+        }
+        float value = 0.0f;
+        if (gamepad) {
+            const GamepadState& pad = state.gamepads[slot];
+            if (!pad.connected) {
+                continue;
+            }
+            if (!axis) {
+                value = pad.buttons[binding.code] ? 1.0f : 0.0f;
+            } else if (IsStick(binding.code)) {
+                // A stick's dead zone is a circle over both of its axes, so a diagonal is not cut into a cross.
+                const int first = binding.code & ~1;
+                const float x = pad.axes[first];
+                const float y = pad.axes[first + 1];
+                const float length = std::sqrt(x * x + y * y);
+                const float kept = ApplyDeadZone(length, dead_zone);
+                value = length > 0.0f ? pad.axes[binding.code] * kept / length : 0.0f;
+            } else {
+                value = ApplyDeadZone(pad.axes[binding.code], dead_zone);
+            }
+        } else {
+            const JoystickState& stick = state.joysticks[slot];
+            if (!stick.connected || (!binding.options.joystick_guid.empty() && binding.options.joystick_guid != stick.guid)) {
+                continue;
+            }
+            switch (binding.kind) {
+            case BindingKind::JoystickButton:
+                value = binding.code < stick.button_count && stick.buttons[binding.code] ? 1.0f : 0.0f;
+                break;
+            case BindingKind::JoystickAxis:
+                value = binding.code < stick.axis_count ? ApplyDeadZone(stick.axes[binding.code], dead_zone) : 0.0f;
+                break;
+            default:
+                value = binding.code < stick.hat_count && stick.hats[binding.code][binding.direction] ? 1.0f : 0.0f;
+                break;
+            }
+        }
+        if (std::abs(value) > std::abs(best)) {
+            best = value;
+        }
+    }
+    return best * binding.value;
+}
+
 namespace {
 
 const char* const kKeyNames[static_cast<int>(Key::Count)] = {
@@ -188,8 +440,58 @@ const char* const kKeyNames[static_cast<int>(Key::Count)] = {
     "Escape",
 };
 const char* const kMouseButtonNames[] = {"Left", "Right", "Middle"};
+const char* const kGamepadButtonNames[static_cast<int>(GamepadButton::Count)] = {
+    "South", "East", "West", "North", "Back", "Guide", "Start", "LeftStick", "RightStick",
+    "LeftShoulder", "RightShoulder", "DpadUp", "DpadDown", "DpadLeft", "DpadRight",
+};
+const char* const kGamepadAxisNames[static_cast<int>(GamepadAxis::Count)] = {
+    "LeftX", "LeftY", "RightX", "RightY", "LeftTrigger", "RightTrigger",
+};
+const char* const kHatDirectionNames[static_cast<int>(HatDirection::Count)] = {"Up", "Right", "Down", "Left"};
+
+template <typename T, int N>
+T FindName(const char* const (&names)[N], const std::string& name) {
+    for (int i = 0; i < N; ++i) {
+        if (name == names[i]) {
+            return static_cast<T>(i);
+        }
+    }
+    return static_cast<T>(N);
+}
+
+std::string JoinNames(const char* const* names, int count) {
+    std::string text;
+    for (int i = 0; i < count; ++i) {
+        text += (i > 0 ? ", " : "") + std::string(names[i]);
+    }
+    return text;
+}
 
 } // namespace
+
+const char* GetGamepadButtonName(GamepadButton button) {
+    return button < GamepadButton::Count ? kGamepadButtonNames[static_cast<int>(button)] : "";
+}
+
+GamepadButton FindGamepadButton(const std::string& name) {
+    return FindName<GamepadButton>(kGamepadButtonNames, name);
+}
+
+const char* GetGamepadAxisName(GamepadAxis axis) {
+    return axis < GamepadAxis::Count ? kGamepadAxisNames[static_cast<int>(axis)] : "";
+}
+
+GamepadAxis FindGamepadAxis(const std::string& name) {
+    return FindName<GamepadAxis>(kGamepadAxisNames, name);
+}
+
+const char* GetHatDirectionName(HatDirection direction) {
+    return direction < HatDirection::Count ? kHatDirectionNames[static_cast<int>(direction)] : "";
+}
+
+HatDirection FindHatDirection(const std::string& name) {
+    return FindName<HatDirection>(kHatDirectionNames, name);
+}
 
 const char* GetKeyName(Key key) {
     return key < Key::Count ? kKeyNames[static_cast<int>(key)] : "";
@@ -225,8 +527,35 @@ std::string Input::WriteBindings() const {
             case BindingKind::MouseMotionY:
                 text += "mouse_y ";
                 break;
+            case BindingKind::GamepadButton:
+                text += std::string("gamepad_button ") + kGamepadButtonNames[binding.code] + " ";
+                break;
+            case BindingKind::GamepadAxis:
+                text += std::string("gamepad_axis ") + kGamepadAxisNames[binding.code] + " ";
+                break;
+            case BindingKind::JoystickButton:
+                text += "joystick_button " + std::to_string(binding.code) + " ";
+                break;
+            case BindingKind::JoystickAxis:
+                text += "joystick_axis " + std::to_string(binding.code) + " ";
+                break;
+            case BindingKind::JoystickHat:
+                text += "joystick_hat " + std::to_string(binding.code) + " " + kHatDirectionNames[binding.direction] + " ";
+                break;
             }
-            text += FormatFloat(binding.value) + "\n";
+            text += FormatFloat(binding.value);
+            if (binding.kind >= BindingKind::GamepadButton) {
+                if (binding.options.device >= 0) {
+                    text += " device=" + std::to_string(binding.options.device);
+                }
+                if (!binding.options.joystick_guid.empty()) {
+                    text += " joystick=" + binding.options.joystick_guid;
+                }
+                if ((binding.kind == BindingKind::GamepadAxis || binding.kind == BindingKind::JoystickAxis) && binding.options.dead_zone >= 0.0f) {
+                    text += " dead_zone=" + FormatFloat(binding.options.dead_zone);
+                }
+            }
+            text += "\n";
         }
     }
     return text;
@@ -272,27 +601,82 @@ bool Input::ReadBindings(const std::string& text, std::string& error) {
         if (action == -2) {
             return fail("\"" + words[0] + "\" before an action");
         }
-        const bool motion = words[0] == "mouse_x" || words[0] == "mouse_y";
+        const std::string& word = words[0];
+        const bool motion = word == "mouse_x" || word == "mouse_y";
+        const bool controller = word.compare(0, 8, "gamepad_") == 0 || word.compare(0, 9, "joystick_") == 0;
+        const size_t positional = motion ? 2u : word == "joystick_hat" ? 4u : 3u;
         Binding binding{action, BindingKind::Key, 0, 1.0f};
-        if (words.size() != (motion ? 2u : 3u) || !ParseNumber(words.back(), binding.value)) {
-            return fail(motion ? words[0] + " takes a number" : words[0] + " takes a name and a number");
+        if (words.size() < positional || (!controller && words.size() != positional) || !ParseNumber(words[positional - 1], binding.value)) {
+            return fail(motion ? word + " takes a number"
+                        : word == "joystick_hat" ? word + " takes a hat, a direction and a number"
+                                                 : word + " takes a name and a number");
         }
-        if (words[0] == "key") {
+        int number_code = -1;
+        const bool numbered = word == "joystick_button" || word == "joystick_axis" || word == "joystick_hat";
+        if (numbered && (!ParseNumber(words[1], number_code) || number_code < 0 ||
+                         number_code >= (word == "joystick_button" ? kMaxJoystickButtons : word == "joystick_axis" ? kMaxJoystickAxes : kMaxJoystickHats))) {
+            return fail("no " + word.substr(9) + " \"" + words[1] + "\" of a joystick (axes 0 to 7, buttons 0 to 31, hats 0 to 3)");
+        }
+        if (word == "key") {
             const Key key = FindKey(words[1]);
             if (key == Key::Count) {
                 return fail("no key \"" + words[1] + "\"");
             }
             binding.code = static_cast<int>(key);
-        } else if (words[0] == "mouse_button") {
+        } else if (word == "mouse_button") {
             binding.kind = BindingKind::MouseButton;
             binding.code = words[1] == "Left" ? 0 : words[1] == "Right" ? 1 : words[1] == "Middle" ? 2 : -1;
             if (binding.code < 0) {
                 return fail("no mouse button \"" + words[1] + "\" (Left, Right, Middle)");
             }
         } else if (motion) {
-            binding.kind = words[0] == "mouse_x" ? BindingKind::MouseMotionX : BindingKind::MouseMotionY;
+            binding.kind = word == "mouse_x" ? BindingKind::MouseMotionX : BindingKind::MouseMotionY;
+        } else if (word == "gamepad_button") {
+            binding.kind = BindingKind::GamepadButton;
+            binding.code = static_cast<int>(FindGamepadButton(words[1]));
+            if (binding.code == static_cast<int>(GamepadButton::Count)) {
+                return fail("no gamepad button \"" + words[1] + "\" (" + JoinNames(kGamepadButtonNames, static_cast<int>(GamepadButton::Count)) + ")");
+            }
+        } else if (word == "gamepad_axis") {
+            binding.kind = BindingKind::GamepadAxis;
+            binding.code = static_cast<int>(FindGamepadAxis(words[1]));
+            if (binding.code == static_cast<int>(GamepadAxis::Count)) {
+                return fail("no gamepad axis \"" + words[1] + "\" (" + JoinNames(kGamepadAxisNames, static_cast<int>(GamepadAxis::Count)) + ")");
+            }
+        } else if (word == "joystick_button" || word == "joystick_axis") {
+            binding.kind = word == "joystick_button" ? BindingKind::JoystickButton : BindingKind::JoystickAxis;
+            binding.code = number_code;
+        } else if (word == "joystick_hat") {
+            binding.kind = BindingKind::JoystickHat;
+            binding.code = number_code;
+            binding.direction = static_cast<int>(FindHatDirection(words[2]));
+            if (binding.direction == static_cast<int>(HatDirection::Count)) {
+                return fail("no hat direction \"" + words[2] + "\" (Up, Right, Down, Left)");
+            }
         } else {
-            return fail("unknown word \"" + words[0] + "\" (action, key, mouse_button, mouse_x, mouse_y)");
+            return fail("unknown word \"" + word + "\" (action, key, mouse_button, mouse_x, mouse_y, gamepad_button, gamepad_axis, "
+                        "joystick_button, joystick_axis, joystick_hat)");
+        }
+        const bool gamepad = word.compare(0, 8, "gamepad_") == 0;
+        const bool is_axis = word == "gamepad_axis" || word == "joystick_axis";
+        for (size_t i = positional; i < words.size(); ++i) {
+            const size_t equals = words[i].find('=');
+            const std::string name = words[i].substr(0, equals);
+            const std::string value = equals == std::string::npos ? std::string() : words[i].substr(equals + 1);
+            if (name == "device" && ParseNumber(value, binding.options.device) && binding.options.device >= 0 &&
+                binding.options.device < (gamepad ? kMaxGamepads : kMaxJoysticks)) {
+                continue;
+            }
+            if (name == "joystick" && !gamepad && value.size() == 32 && value.find_first_not_of("0123456789abcdef") == std::string::npos) {
+                binding.options.joystick_guid = value;
+                continue;
+            }
+            if (name == "dead_zone" && is_axis && ParseNumber(value, binding.options.dead_zone) && binding.options.dead_zone >= 0.0f &&
+                binding.options.dead_zone < 1.0f) {
+                continue;
+            }
+            return fail("\"" + words[i] + "\" is no option of " + word + " (device=SLOT from 0 to 3" + (gamepad ? "" : ", joystick=GUID of 32 hex digits") +
+                        (is_axis ? ", dead_zone=D from 0 to below 1" : "") + ")");
         }
         if (action >= 0) {
             read.push_back(binding);
@@ -554,6 +938,9 @@ void Input::ComputeFromDevices(const InputDeviceState& state) {
             break;
         case BindingKind::MouseMotionY:
             contribution = state.mouse_motion_y * binding.value;
+            break;
+        default:
+            contribution = ReadControllerBinding(binding, state);
             break;
         }
         values_[static_cast<size_t>(binding.action)] += contribution;

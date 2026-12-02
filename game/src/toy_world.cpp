@@ -244,6 +244,9 @@ ToyActions SetUpToyInput(poligon::Input& input) {
     input.BindKey(actions.move_z, poligon::Key::Down, 1.0f);
     input.BindKey(actions.move_z, poligon::Key::Up, -1.0f);
     input.BindKey(actions.jump, poligon::Key::Space);
+    input.BindGamepadAxis(actions.move_x, poligon::GamepadAxis::LeftX);
+    input.BindGamepadAxis(actions.move_z, poligon::GamepadAxis::LeftY);  // y is down, as S's +1
+    input.BindGamepadButton(actions.jump, poligon::GamepadButton::South);
     input.BindMouseMotion(actions.look_x, poligon::MouseAxis::X);
     input.BindMouseButton(actions.look_hold, poligon::MouseButton::Right);
     return actions;

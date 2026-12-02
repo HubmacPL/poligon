@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -378,6 +379,34 @@ void EditorApp::AddGameToolCommands() {
                        result.message = text;
                    }});
 
+    commands_.Add({"keys.devices", "Controllers", "The gamepads and joysticks connected now, by slot, with a joystick's model (guid), name, axes, buttons and hats.",
+                   CommandKind::Query, {}, "", [](CommandCall&, R& result) {
+                       const InputDeviceState state = ReadInputDevices();
+                       JsonWriter json;
+                       json.BeginObject().Key("gamepads").BeginArray();
+                       for (int slot = 0; slot < kMaxGamepads; ++slot) {
+                           if (state.gamepads[slot].connected) {
+                               json.BeginObject().Key("slot").Integer(slot).EndObject();
+                               result.message += "gamepad " + std::to_string(slot) + "\n";
+                           }
+                       }
+                       json.EndArray().Key("joysticks").BeginArray();
+                       for (int slot = 0; slot < kMaxJoysticks; ++slot) {
+                           const JoystickState& stick = state.joysticks[slot];
+                           if (!stick.connected) {
+                               continue;
+                           }
+                           json.BeginObject().Key("slot").Integer(slot).Key("name").Text(stick.name).Key("guid").Text(stick.guid);
+                           json.Key("axes").Integer(stick.axis_count).Key("buttons").Integer(stick.button_count).Key("hats").Integer(stick.hat_count).EndObject();
+                           result.message += "joystick " + std::to_string(slot) + ": " + stick.name + " (" + stick.guid + "), " + std::to_string(stick.axis_count) +
+                                             " axes, " + std::to_string(stick.button_count) + " buttons, " + std::to_string(stick.hat_count) + " hats\n";
+                       }
+                       result.data = json.EndArray().EndObject().GetText();
+                       if (result.message.empty()) {
+                           result.message = "no gamepad or joystick";
+                       }
+                   }});
+
     const CommandParameter action = Argument("action", "text", "the action's name", true);
     commands_.Add({"keys.list", "Keys", "The game's actions with the keys, buttons and mouse motions bound to them.", CommandKind::Query, {}, "", [this](CommandCall&, R& result) {
                        Input input;
@@ -430,16 +459,48 @@ void EditorApp::AddGameToolCommands() {
         result.Fail("the game has no action \"" + call.Get("action") + "\"", names);
         result.error.argument = "action";
     };
-    commands_.Add({"keys.bind", "Bind key", "Binds a key (W, Space, LeftShift), mouse:Left, mouse:Right, mouse:Middle, mouse_x or mouse_y to an action, in the project's bindings file.", CommandKind::File,
-                   {action, Argument("key", "text", "what is bound", true), Argument("value", "number", "what it adds to the action while held; of a motion, times the pixels", false, "1"),
-                    Argument("only", "bool", "1: in place of what was bound", false, "0")},
+    commands_.Add({"keys.bind", "Bind key",
+                   "Binds a key (W, Space, LeftShift), mouse:Left, mouse:Right, mouse:Middle, mouse_x, mouse_y, a gamepad's button (gamepad:South) or axis "
+                   "(gamepad_axis:LeftX), or a joystick's button (joystick:3), axis (joystick_axis:2) or hat (joystick_hat:0:Up) to an action, in the project's bindings file.",
+                   CommandKind::File,
+                   {action, Argument("key", "text", "what is bound", true), Argument("value", "number", "what it adds to the action while held; of a motion, times the pixels; of an axis, times its position", false, "1"),
+                    Argument("only", "bool", "1: in place of what was bound", false, "0"),
+                    Argument("device", "number", "a gamepad's or joystick's slot, 0 to 3 (keys.devices lists them)", false, "any"),
+                    Argument("joystick", "text", "a joystick's model: its guid as keys.devices gives it", false, "any"),
+                    Argument("dead_zone", "number", "of an axis: what is nearer the middle counts as 0 (0 to below 1)", false, "0.15 for a stick, 0.05 for a trigger, 0 for a joystick")},
                    "", [change](CommandCall& call, R& result) {
                        const std::string key = call.Get("key");
                        char value[40];
                        std::snprintf(value, sizeof(value), "%.9g", call.GetNumber("value", 1.0));
-                       const std::string line = key == "mouse_x" || key == "mouse_y" ? key + " " + value
-                                                : key.compare(0, 6, "mouse:") == 0   ? "mouse_button " + key.substr(6) + " " + value
-                                                                                      : "key " + key + " " + value;
+                       const auto after = [&](const char* prefix) {
+                           const size_t length = std::strlen(prefix);
+                           return key.compare(0, length, prefix) == 0 ? key.substr(length) : std::string();
+                       };
+                       std::string line;
+                       if (key == "mouse_x" || key == "mouse_y") {
+                           line = key + " " + value;
+                       } else if (!after("mouse:").empty()) {
+                           line = "mouse_button " + after("mouse:") + " " + value;
+                       } else if (!after("gamepad:").empty()) {
+                           line = "gamepad_button " + after("gamepad:") + " " + value;
+                       } else if (!after("gamepad_axis:").empty()) {
+                           line = "gamepad_axis " + after("gamepad_axis:") + " " + value;
+                       } else if (!after("joystick:").empty()) {
+                           line = "joystick_button " + after("joystick:") + " " + value;
+                       } else if (!after("joystick_axis:").empty()) {
+                           line = "joystick_axis " + after("joystick_axis:") + " " + value;
+                       } else if (!after("joystick_hat:").empty()) {
+                           std::string hat = after("joystick_hat:");
+                           std::replace(hat.begin(), hat.end(), ':', ' ');
+                           line = "joystick_hat " + hat + " " + value;
+                       } else {
+                           line = "key " + key + " " + value;
+                       }
+                       for (const char* option : {"device", "joystick", "dead_zone"}) {
+                           if (call.Has(option)) {
+                               line += std::string(" ") + option + "=" + call.Get(option);
+                           }
+                       }
                        change(call, result, [&](ActionBindings& bindings) {
                            if (call.GetBool("only")) {
                                bindings.lines.clear();
@@ -551,6 +612,21 @@ void EditorApp::KeysWindow() {
         return;
     }
     ui_.SmallButton("keys.reset");
+    const InputDeviceState devices = ReadInputDevices();  // only shown
+    for (int slot = 0; slot < kMaxGamepads; ++slot) {
+        if (devices.gamepads[slot].connected) {
+            ImGui::TextDisabled("gamepad %d", slot);
+        }
+    }
+    for (int slot = 0; slot < kMaxJoysticks; ++slot) {
+        if (devices.joysticks[slot].connected) {
+            ImGui::TextDisabled("joystick %d: %s", slot, devices.joysticks[slot].name);
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("%s, %d axes, %d buttons, %d hats", devices.joysticks[slot].guid, devices.joysticks[slot].axis_count,
+                                  devices.joysticks[slot].button_count, devices.joysticks[slot].hat_count);
+            }
+        }
+    }
     for (const ActionBindings& one : ReadActions(input.WriteBindings())) {
         ImGui::SeparatorText(one.action.c_str());
         ImGui::PushID(one.action.c_str());
@@ -569,6 +645,25 @@ void EditorApp::KeysWindow() {
             for (int key = 0; key < static_cast<int>(Key::Count); ++key) {
                 const char* name = GetKeyName(static_cast<Key>(key));
                 ui_.Selectable("keys.bind", {{"action", one.action}, {"key", name}}, name, false);
+            }
+            std::vector<std::string> controls;
+            for (int button = 0; button < static_cast<int>(GamepadButton::Count); ++button) {
+                controls.push_back(std::string("gamepad:") + GetGamepadButtonName(static_cast<GamepadButton>(button)));
+            }
+            for (int axis = 0; axis < static_cast<int>(GamepadAxis::Count); ++axis) {
+                controls.push_back(std::string("gamepad_axis:") + GetGamepadAxisName(static_cast<GamepadAxis>(axis)));
+            }
+            for (int axis = 0; axis < kMaxJoystickAxes; ++axis) {
+                controls.push_back("joystick_axis:" + std::to_string(axis));
+            }
+            for (int direction = 0; direction < static_cast<int>(HatDirection::Count); ++direction) {
+                controls.push_back(std::string("joystick_hat:0:") + GetHatDirectionName(static_cast<HatDirection>(direction)));
+            }
+            for (int button = 0; button < kMaxJoystickButtons; ++button) {
+                controls.push_back("joystick:" + std::to_string(button));
+            }
+            for (const std::string& control : controls) {
+                ui_.Selectable("keys.bind", {{"action", one.action}, {"key", control}}, control.c_str(), false);
             }
             ImGui::EndCombo();
         }

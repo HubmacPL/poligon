@@ -239,6 +239,15 @@ ForestActions SetUpInput(poligon::Input& input) {
     input.BindKey(actions.jump, poligon::Key::Space);
     input.BindKey(actions.throw_crate, poligon::Key::T);
     input.BindKey(actions.toggle_collision_view, poligon::Key::B);
+    input.BindGamepadAxis(actions.walk, poligon::GamepadAxis::LeftY, -1.0f);  // y is down
+    input.BindGamepadAxis(actions.strafe, poligon::GamepadAxis::LeftX, 1.0f);
+    input.BindGamepadAxis(actions.turn, poligon::GamepadAxis::RightX, -1.0f);
+    input.BindGamepadAxis(actions.tilt, poligon::GamepadAxis::RightY, -1.0f);
+    input.BindGamepadButton(actions.run, poligon::GamepadButton::LeftStick);
+    input.BindGamepadButton(actions.rise, poligon::GamepadButton::RightShoulder, 1.0f);
+    input.BindGamepadButton(actions.rise, poligon::GamepadButton::LeftShoulder, -1.0f);
+    input.BindGamepadButton(actions.toggle_fly, poligon::GamepadButton::North);
+    input.BindGamepadButton(actions.jump, poligon::GamepadButton::South);
     input.BindMouseMotion(actions.drag_x, poligon::MouseAxis::X);
     input.BindMouseMotion(actions.drag_y, poligon::MouseAxis::Y);
     input.BindMouseButton(actions.drag_hold, poligon::MouseButton::Left);

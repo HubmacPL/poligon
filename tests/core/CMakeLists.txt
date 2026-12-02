@@ -13,6 +13,11 @@ add_executable(input_test input_test.cpp)
 target_link_libraries(input_test PRIVATE poligon_engine poligon_build_options)
 add_test(NAME input_test COMMAND input_test ${CMAKE_BINARY_DIR}/test_output)
 
+find_package(SDL3 CONFIG REQUIRED)
+add_executable(gamepad_test gamepad_test.cpp)
+target_link_libraries(gamepad_test PRIVATE poligon_engine poligon_build_options SDL3::SDL3)
+add_test(NAME gamepad_test COMMAND gamepad_test ${CMAKE_BINARY_DIR}/test_output)
+
 # Crash reports: each test crashes on purpose and passes only when the report names what
 # happened and the function it happened in. The timeout catches a dialog box waiting for a click.
 add_executable(crash_test crash_test.cpp)

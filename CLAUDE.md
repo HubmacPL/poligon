@@ -61,7 +61,7 @@ Networking, Lua scripting and gamepad are still to come.
 ## Standing rules
 
 1. **Library first.** Before writing any non-trivial code, look for an existing library that does it and fits the license rules. If there is one, use it and say so; write our own only when nothing suitable exists, and say why. The author asked for this explicitly: less code of our own is better.
-2. **Licenses.** Dependencies of the engine and the game: MIT, BSD, Apache 2.0, zlib, Boost, MPL 2.0 only. No GPL or LGPL. Check the license of every new dependency (and of what it pulls in) at the source and report it before adding. Tools that run as separate programs (Blender, shader compiler) may have any license.
+2. **Licenses.** Dependencies of the engine and the game: MIT, BSD, Apache 2.0, zlib, Boost, MPL 2.0, and the FreeType License (FTL, chosen over FreeType's GPLv2; it asks for credit in the documentation; author's decision of 2026-12-02) only. No GPL or LGPL. Every dependency is listed in `THIRD_PARTY_LICENSES.md` with its version, license and source. Check the license of every new dependency (and of what it pulls in) at the source and report it before adding. Tools that run as separate programs (Blender, shader compiler) may have any license.
 3. **Verify, do not remember.** State of libraries and licenses is checked online or in the repository. When something is from memory, say so.
 4. **No silent shortcuts.** If there is a cheaper way, describe it with the cost of both versions and wait for a decision. In the report, name every simplification.
 5. **Clean history.** No third-party assets, unlicensed code, passwords or private paths in the repository. Downloaded models and textures live outside the repository.

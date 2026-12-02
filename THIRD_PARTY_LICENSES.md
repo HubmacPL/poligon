@@ -25,6 +25,7 @@ and are shipped beside the programs in the release archive.
 | Recast Navigation, its Recast and Detour (navigation meshes) | 1.6.0 | zlib (License.txt read at the source on 2026-11-30) | https://github.com/recastnavigation/recastnavigation |
 | ozz-animation (skeletal animation; built from our port in `ports/ozz-animation`) | 0.17.0 | MIT | https://github.com/guillaumeblanc/ozz-animation |
 | Jolt Physics (physics; built from our port in `ports/joltphysics`, double precision) | 5.6.0 | MIT | https://github.com/jrouwe/JoltPhysics |
+| SDL3_mixer (sound; built by vcpkg without features: WAV, AIFF, VOC and AU by its own code, Ogg Vorbis by the stb_vorbis it bundles; no FLAC, MP3, MIDI or tracker music) | 3.2.4 | zlib; its bundled `stb_vorbis` is MIT or public domain (MIT chosen). `LICENSE.txt` and `src/stb_vorbis/stb_vorbis.h` read in the source archive on 2026-12-02 | https://github.com/libsdl-org/SDL_mixer |
 
 ### Pulled in by Assimp
 
@@ -52,6 +53,7 @@ code from MeshLab (GPL); it is not built.
 |---|---|---|---|
 | Sky and atmosphere model by Sébastien Hillaire ("A Scalable and Production Ready Sky and Atmosphere Rendering Technique", 2020), ported | `engine/src/render/shaders/common/atmosphere.hlsli`, `engine/src/render/sky/sky.cpp` | MIT, Copyright (c) 2020 Epic Games, Inc. (text in `atmosphere.hlsli`) | https://github.com/sebh/UnrealEngineSkyAtmosphere |
 | XeGTAO (ambient occlusion), `XeGTAO.h` and `XeGTAO.hlsli` as they are; entry points and the denoise pass adapted from them and from `vaGTAO.hlsl` | `engine/src/render/shaders/third_party/xegtao/`, `engine/src/render/shaders/post/gtao_*` | MIT, Copyright (C) 2016-2021 Intel Corporation (text in `third_party/xegtao/LICENSE`) | https://github.com/GameTechDev/XeGTAO |
+| AMD FidelityFX CAS (contrast adaptive sharpening after TAA), `ffx_cas.h` and `ffx_a.h` as they are, commit 9fabcc9a2c45f958aff55ddfda337e74ef894b7f | `engine/src/render/shaders/third_party/fidelityfx_cas/` | MIT, Copyright (c) 2017-2020 Advanced Micro Devices, Inc. (text in the headers and in the repository's `LICENSE.txt`, read on 2026-12-02) | https://github.com/GPUOpen-Effects/FidelityFX-CAS |
 | AgX Minimal (tone mapping) by Benjamin Wrensch, ported to HLSL | `engine/src/render/shaders/post/agx.hlsli` | MIT, Copyright (c) 2024 Missing Deadlines (Benjamin Wrensch) (text in the file) | https://iolite-engine.com/blog_posts/minimal_agx_implementation |
 
 Formulas and methods taken from papers and talks (for example the ACES curve fit by Krzysztof
