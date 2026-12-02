@@ -468,6 +468,10 @@ private:
                 return false;
             }
         }
+        // The game's user interface (documents, styles, pictures, fonts, texts) as it is, beside the program.
+        if (fs::is_directory(project_.GetPath("ui"), ec) && !CopyAll(project_.GetPath("ui"), part_ / "ui")) {
+            return false;
+        }
         if (!shipped.start_level.empty()) {
             beside_.insert(shipped.start_level);
         }

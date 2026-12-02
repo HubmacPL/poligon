@@ -5,7 +5,7 @@ Header: `poligon/core/input.h`. Examples: `examples/core/input`, `examples/core/
 ## Model
 
 - The game does not read the keyboard or mouse. It reads **actions**: named numbers, one value per tick (a button is 0 or 1, an axis any number).
-- **Bindings** turn devices into actions: `BindKey(action, key, value)` (keys: letters, digits, arrows, Space, Enter, Tab, Backspace, left Shift, Control and Alt, F1 to F12, Escape), `BindMouseButton`, `BindMouseMotion`, and for controllers `BindGamepadButton`, `BindGamepadAxis`, `BindJoystickButton`, `BindJoystickAxis`, `BindJoystickHat` (below). Two keys with +1 and -1 on the same action make an axis. Binding values add up, so limiting the range is the game's job.
+- **Bindings** turn devices into actions: `BindKey(action, key, value)` (keys: letters, digits, arrows, Space, Enter, Tab, Backspace, left Shift, Control and Alt, F1 to F12, Escape), `BindMouseButton`, `BindMouseMotion`, `BindMousePosition` (where the cursor is in the window, in pixels: a menu's pointer), `BindMouseWheel` (notches since the previous tick), and for controllers `BindGamepadButton`, `BindGamepadAxis`, `BindJoystickButton`, `BindJoystickAxis`, `BindJoystickHat` (below). Two keys with +1 and -1 on the same action make an axis. Binding values add up, so limiting the range is the game's job.
 - The source of values is chosen once per run: real devices (`UseLiveDevices`), a state supplied by hand (`UseManualDevices` + `SetDeviceState`, for tests), a recording (`StartReplay`) or nothing (everything 0).
 - `GameLoopConfig::input = &input` makes the loop call `AdvanceTick` before every `FixedUpdate`.
 - Reading: `GetValue`, `IsDown` (above 0.5), `WasPressed` and `WasReleased` (only on the tick of the change).
@@ -81,6 +81,10 @@ joystick_hat 0 Down -1
 action jump
 gamepad_button South 1 device=0
 joystick_button 3 1
+action ui_pointer_x
+mouse_position_x 1
+action ui_scroll
+mouse_wheel 1
 ```
 
 Words after a controller's value are options: `device=SLOT`, `joystick=GUID` (joysticks), `dead_zone=D` (axes). An action the game does not have is passed over; a wrong key or number is an error naming the line. Recordings hold actions, so a rebound key replays as before. `HoldAction` (manual devices) holds an action without a key, for tools and tests; `ReadInputDevices` is the keyboard, mouse, gamepads and joysticks as they are, for a host that gives a game its input (the editor's Play).

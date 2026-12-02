@@ -1,5 +1,7 @@
 #include "poligon/core/platform.h"
 
+#include "../input/mouse_wheel.h"
+
 #include <SDL3/SDL.h>
 
 #ifdef _WIN32
@@ -37,6 +39,8 @@ bool ProcessPlatformEvents(bool escape_quits) {
         }
         if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
             keep_running = false;
+        } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+            AddMouseWheel(event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y);
         } else if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE && !event.key.repeat) {
             escape_pressed = true;
             keep_running = keep_running && !escape_quits;

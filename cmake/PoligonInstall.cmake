@@ -21,7 +21,7 @@ else()
 endif()
 
 install(TARGETS poligon_build_options poligon_core poligon_ecs poligon_render poligon_animation poligon_animation_build
-                poligon_physics poligon_audio poligon_assets poligon_assets_cook poligon_world poligon_debug poligon_scene poligon_editor poligon_runtime
+                poligon_physics poligon_audio poligon_assets poligon_assets_cook poligon_world poligon_debug poligon_ui poligon_scene poligon_editor poligon_runtime
                 poligon_engine
         EXPORT poligonTargets
         ARCHIVE DESTINATION lib/${poligon_kind})

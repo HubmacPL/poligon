@@ -5,7 +5,7 @@ Nagłówek: `poligon/core/input.h`. Przykłady: `examples/core/input`, `examples
 ## Model
 
 - Gra nie czyta klawiatury ani myszy. Czyta **akcje**: nazwane liczby, po jednej wartości na tick (przycisk to 0 lub 1, oś to dowolna liczba).
-- **Wiązania** zamieniają urządzenia na akcje: `BindKey(akcja, klawisz, wartość)` (klawisze: litery, cyfry, strzałki, Space, Enter, Tab, Backspace, lewe Shift, Control i Alt, F1 do F12, Escape), `BindMouseButton`, `BindMouseMotion`, a dla kontrolerów `BindGamepadButton`, `BindGamepadAxis`, `BindJoystickButton`, `BindJoystickAxis`, `BindJoystickHat` (niżej). Dwa klawisze z +1 i -1 na tej samej akcji dają oś. Wartości wiązań się sumują, więc grę obowiązuje ewentualne ograniczenie zakresu.
+- **Wiązania** zamieniają urządzenia na akcje: `BindKey(akcja, klawisz, wartość)` (klawisze: litery, cyfry, strzałki, Space, Enter, Tab, Backspace, lewe Shift, Control i Alt, F1 do F12, Escape), `BindMouseButton`, `BindMouseMotion`, `BindMousePosition` (gdzie jest kursor w oknie, w pikselach: wskaźnik menu), `BindMouseWheel` (ząbki od poprzedniego ticku), a dla kontrolerów `BindGamepadButton`, `BindGamepadAxis`, `BindJoystickButton`, `BindJoystickAxis`, `BindJoystickHat` (niżej). Dwa klawisze z +1 i -1 na tej samej akcji dają oś. Wartości wiązań się sumują, więc grę obowiązuje ewentualne ograniczenie zakresu.
 - Źródło wartości wybiera się raz na przebieg: prawdziwe urządzenia (`UseLiveDevices`), stan podany ręcznie (`UseManualDevices` + `SetDeviceState`, dla testów), nagranie (`StartReplay`) albo nic (wszystko 0).
 - `GameLoopConfig::input = &input` sprawia, że pętla woła `AdvanceTick` przed każdym `FixedUpdate`.
 - Odczyt: `GetValue`, `IsDown` (powyżej 0,5), `WasPressed` i `WasReleased` (tylko w ticku zmiany).
@@ -81,6 +81,10 @@ joystick_hat 0 Down -1
 action jump
 gamepad_button South 1 device=0
 joystick_button 3 1
+action ui_pointer_x
+mouse_position_x 1
+action ui_scroll
+mouse_wheel 1
 ```
 
 Słowa po wartości kontrolera to opcje: `device=GNIAZDO`, `joystick=GUID` (joysticki), `dead_zone=D` (osie). Akcja, której gra nie ma, jest pomijana; zły klawisz albo liczba to błąd z wierszem. Nagrania trzymają akcje, więc zmieniony klawisz odtwarza się jak przedtem. `HoldAction` (urządzenia ręczne) trzyma akcję bez klawisza, dla narzędzi i testów; `ReadInputDevices` to klawiatura, mysz, pady i joysticki takie, jakie są, dla gospodarza, który daje grze wejście (Play w edytorze).

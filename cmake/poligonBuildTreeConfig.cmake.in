@@ -14,7 +14,7 @@ set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO "RelWithDebInfo;Release;")
 
 set(POLIGON_DEPS_DIR "@VCPKG_INSTALLED_DIR@/@VCPKG_TARGET_TRIPLET@")
 list(PREPEND CMAKE_PREFIX_PATH "${POLIGON_DEPS_DIR}")
-foreach(dependency SDL3 glm flecs imgui imguizmo ozz-animation Jolt SDL3_mixer assimp recastnavigation)
+foreach(dependency SDL3 glm flecs imgui imguizmo ozz-animation Jolt SDL3_mixer assimp recastnavigation RmlUi)
   find_dependency(${dependency} CONFIG PATHS "${POLIGON_DEPS_DIR}" NO_DEFAULT_PATH)
 endforeach()
 list(REMOVE_AT CMAKE_PREFIX_PATH 0)

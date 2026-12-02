@@ -13,5 +13,5 @@ add_library(poligon_scene STATIC
   game_module.cpp
   application.cpp
 )
-target_link_libraries(poligon_scene PUBLIC poligon_runtime)
+target_link_libraries(poligon_scene PUBLIC poligon_runtime poligon_ui)
 target_link_libraries(poligon_scene PRIVATE poligon_build_options)

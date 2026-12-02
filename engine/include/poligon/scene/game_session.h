@@ -68,6 +68,8 @@ public:
     // The game called Application::Quit.
     bool WantsToQuit() const;
     Scene& GetScene();
+    // The game's user interface, nullptr when it has none.
+    UserInterface* GetUi();
     flecs::world& GetWorld();
     Input& GetInput();
     LevelLand* GetLand();

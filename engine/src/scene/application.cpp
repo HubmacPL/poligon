@@ -42,6 +42,10 @@ struct Application::Context {
     Input input;
     std::optional<PhysicsWorld> physics;
     std::optional<AudioSystem> audio;
+    // The game's user interface (ApplicationConfig::ui_folder), and the actions it reads.
+    bool has_ui = false;
+    UiActions ui_actions;
+    std::unique_ptr<UserInterface> ui;
     AssetLibrary own_assets;
     AssetLibrary* assets = &own_assets;
     std::optional<flecs::world> world;
@@ -268,6 +272,9 @@ void RequireLand(Application::Context& context) {
 }
 
 void TickGame(Application& application, Application::Context& context, const TickInfo& tick) {
+    if (context.ui) {
+        context.ui->Update(context.input, context.ui_actions, tick.delta_seconds);
+    }
     application.OnTick(tick);
     context.time_seconds += tick.delta_seconds;
     RequireLand(context);
@@ -303,6 +310,9 @@ void DrawGame(Application& application, Application::Context& context, const Cam
     }
     renderer.SetPostSettings(post);
     context.scene->LoadMaterials();
+    if (context.ui) {
+        context.ui->PrepareDraw();
+    }
     renderer.BeginFrame(camera, context.settings.sun, environment, target);
     if (context.land) {
         context.land->Draw(camera);
@@ -314,6 +324,9 @@ void DrawGame(Application& application, Application::Context& context, const Cam
         }
     }
     application.OnDraw();
+    if (context.ui) {
+        context.ui->Draw();
+    }
 }
 
 class LoopGame : public Game {
@@ -436,6 +449,14 @@ void Application::SetNextTick(std::int64_t tick) {
     context_->time_seconds = static_cast<double>(tick) / context_->config.ticks_per_second;
 }
 
+UserInterface* Application::GetUi() {
+    return context_ != nullptr ? context_->ui.get() : nullptr;
+}
+
+const UiActions& Application::GetUiActions() const {
+    return context_->ui_actions;
+}
+
 bool Application::LoadLevel(const std::string& path, std::string& error) {
     return LoadLevelInto(*context_, Resolve(context_->program_folder, path), error);
 }
@@ -471,9 +492,19 @@ bool UseProject(ApplicationConfig& config, std::string& title, const std::string
     fill(config.level, project.start_level);
     fill(config.prefab_folder, project.prefabs);
     fill(config.material_folder, project.materials);
+    fill(config.ui_folder, "ui");
     fill(config.bindings, project.bindings);
     fill(config.land_folder, project.land);
     return true;
+}
+
+// Whether the game has a user interface: its folder is named and there.
+bool HasUiFolder(const Application::Context& context) {
+    if (context.config.ui_folder.empty()) {
+        return false;
+    }
+    std::error_code error;
+    return std::filesystem::is_directory(Resolve(context.program_folder, context.config.ui_folder), error);
 }
 
 // The player's or the editor's bindings in place of the game's own; no file: those.
@@ -508,6 +539,12 @@ void MakeWorld(Application& application, Application::Context& context, bool wit
     }
     if (!config.material_folder.empty()) {
         context.scene->SetMaterialSource(MakeMaterialFolderSource(Resolve(context.program_folder, config.material_folder)));
+    }
+    if (context.has_ui && context.renderer != nullptr) {
+        UiConfig ui_config;
+        ui_config.name = "game";
+        ui_config.folder = Resolve(context.program_folder, config.ui_folder);
+        context.ui = std::make_unique<UserInterface>(*context.renderer, ui_config);
     }
     application.OnCreateWorld();
 }
@@ -551,6 +588,7 @@ GameSession::~GameSession() {
         // In the order of RunApplication's end: what a game holds goes while its world is there.
         impl_->context.objects.clear();
         impl_->context.land.reset();
+        impl_->context.ui.reset();
         impl_->context.scene.reset();
         impl_->context.world.reset();
         impl_->application->context_ = nullptr;
@@ -587,6 +625,10 @@ bool GameSession::Start(Application& application, const ApplicationConfig& given
         impl_->first_tick = tick - impl_->ticks;
     };
     context.time_seconds = static_cast<double>(setup.first_tick) / context.config.ticks_per_second;
+    context.has_ui = HasUiFolder(context);
+    if (context.has_ui) {
+        context.ui_actions = AddUiActions(context.input);
+    }
     application.OnSetUpInput(context.input);
     if (!ReadBindings(context, error)) {
         return false;
@@ -662,6 +704,10 @@ Scene& GameSession::GetScene() {
     return *impl_->context.scene;
 }
 
+UserInterface* GameSession::GetUi() {
+    return impl_->context.ui.get();
+}
+
 flecs::world& GameSession::GetWorld() {
     return *impl_->context.world;
 }
@@ -734,6 +780,10 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     application.context_ = &context;
 
     // Input first: a replay needs the game's actions.
+    context.has_ui = HasUiFolder(context);
+    if (context.has_ui) {
+        context.ui_actions = AddUiActions(context.input);
+    }
     application.OnSetUpInput(context.input);
     if (!ReadBindings(context, error)) {
         SayError(context.options, name, error);
@@ -752,6 +802,8 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
         context.time_seconds = static_cast<double>(loop_config.first_tick) / config.ticks_per_second;
     }
     loop_config.headless = given.headless;
+    // A game with a user interface takes Escape as the interface's "back" (UiActions::back), recorded like any key.
+    loop_config.escape_quits = !context.has_ui;
     loop_config.ticks_per_second = config.ticks_per_second;
     loop_config.max_ticks = given.ticks;
     loop_config.render_every_iteration = !given.headless;
@@ -917,6 +969,7 @@ int RunApplication(Application& application, const ApplicationConfig& given_conf
     }
     RemovePlacedObjects(context);
     context.land.reset();
+    context.ui.reset();
     context.scene.reset();
     context.world.reset();
     application.context_ = nullptr;

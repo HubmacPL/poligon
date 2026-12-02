@@ -25,7 +25,17 @@ and are shipped beside the programs in the release archive.
 | Recast Navigation, its Recast and Detour (navigation meshes) | 1.6.0 | zlib (License.txt read at the source on 2026-11-30) | https://github.com/recastnavigation/recastnavigation |
 | ozz-animation (skeletal animation; built from our port in `ports/ozz-animation`) | 0.17.0 | MIT | https://github.com/guillaumeblanc/ozz-animation |
 | Jolt Physics (physics; built from our port in `ports/joltphysics`, double precision) | 5.6.0 | MIT | https://github.com/jrouwe/JoltPhysics |
+| RmlUi (a game's user interface: documents, styles, data binding) | 6.3 | MIT (`LICENSE.txt` read in the installed package on 2026-12-02) | https://github.com/mikke89/RmlUi |
+| RmlUi's debugger (the editor's preview only; a released game does not link it), with the font Courier Prime Code built into it | 6.3 | MIT; the font under the SIL Open Font License 1.1, reserved font name Courier Prime, Copyright (c) 2013 Quote-Unquote Apps (`Source/Debugger/LICENSE.txt`) | https://github.com/mikke89/RmlUi |
+| FreeType (fonts for RmlUi; built without brotli, bzip2, libpng and zlib) | 2.14.3 | the FreeType License (FTL), chosen over the GPLv2; it contains a gzip module under zlib, BDF and PCF drivers under an X11-style license and a few files from HarfBuzz under the Old MIT license (`LICENSE.TXT` read at the source on 2026-12-02). Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved. | https://freetype.org |
 | SDL3_mixer (sound; built by vcpkg without features: WAV, AIFF, VOC and AU by its own code, Ogg Vorbis by the stb_vorbis it bundles; no FLAC, MP3, MIDI or tracker music) | 3.2.4 | zlib; its bundled `stb_vorbis` is MIT or public domain (MIT chosen). `LICENSE.txt` and `src/stb_vorbis/stb_vorbis.h` read in the source archive on 2026-12-02 | https://github.com/libsdl-org/SDL_mixer |
+
+### Pulled in by RmlUi
+
+| Name | Version | License | Source |
+|---|---|---|---|
+| itlib | 1.12.2 | MIT | https://github.com/iboB/itlib |
+| robin-hood-hashing | 3.11.5 | MIT | https://github.com/martinus/robin-hood-hashing |
 
 ### Pulled in by Assimp
 

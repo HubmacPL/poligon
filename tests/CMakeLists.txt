@@ -25,7 +25,7 @@ function(poligon_add_render_test name)
 endfunction()
 
 # Each area's tests carry its name as a label (ctest -L render, tools/check.ps1 -Quick).
-foreach(area core ecs render animation physics audio assets world scene editor)
+foreach(area core ecs render animation physics audio assets world ui scene editor)
   add_subdirectory(${area})
   set_property(DIRECTORY ${area} PROPERTY LABELS ${area})
 endforeach()

@@ -189,6 +189,8 @@ poligon_embed_shader(shaders/particles/particle.frag.hlsl fragment kParticleFrag
 
 poligon_embed_shader(shaders/overlay/overlay.vert.hlsl vertex kOverlayVert overlay_vert)
 poligon_embed_shader(shaders/overlay/overlay.frag.hlsl fragment kOverlayFrag overlay_frag)
+poligon_embed_shader(shaders/overlay/geometry2d.vert.hlsl vertex kGeometry2dVert geometry2d_vert)
+poligon_embed_shader(shaders/overlay/geometry2d.frag.hlsl fragment kGeometry2dFrag geometry2d_frag)
 
 poligon_embed_shader(shaders/post/fullscreen.vert.hlsl vertex kFullscreenVert fullscreen_vert)
 poligon_embed_shader(shaders/post/tonemap.frag.hlsl fragment kTonemapFrag tonemap_frag)

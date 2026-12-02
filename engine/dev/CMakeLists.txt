@@ -2,7 +2,7 @@
 # development builds only. The editor and game_host run on it and load games' modules (DLLs of a game's
 # code alone) that use the same one engine (docs/en/project.md). A released game links the static
 # libraries and has nothing of this.
-set(areas core ecs render animation animation_build physics audio assets assets_cook world debug scene editor)
+set(areas core ecs render animation animation_build physics audio assets assets_cook world debug ui scene editor)
 set(objects)
 set(object_dependencies)
 set(thirdparty)
@@ -19,7 +19,7 @@ foreach(area ${areas})
 endforeach()
 list(REMOVE_DUPLICATES thirdparty)
 # Imported targets are known in the folder that found them only.
-foreach(package SDL3 SDL3_mixer flecs glm assimp imgui imguizmo ozz-animation Jolt recastnavigation)
+foreach(package SDL3 SDL3_mixer flecs glm assimp imgui imguizmo ozz-animation Jolt recastnavigation RmlUi)
   find_package(${package} CONFIG REQUIRED)
 endforeach()
 

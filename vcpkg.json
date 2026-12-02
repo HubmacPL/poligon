@@ -28,6 +28,11 @@
       ]
     },
     "imguizmo",
+    "rmlui",
+    {
+      "name": "freetype",
+      "default-features": false
+    },
     "recastnavigation",
     {
       "name": "directx-dxc",

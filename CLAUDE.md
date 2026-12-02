@@ -19,6 +19,7 @@ This file is the table of contents and the rule book. Details live in topic file
 - Determinism: what is guaranteed, how to compare two runs and find the tick where they diverge, what breaks it: [docs/en/determinism.md](docs/en/determinism.md)
 - Crashes: report with call stack, program exit codes, how to read a report: [docs/en/crashes.md](docs/en/crashes.md)
 - Debug windows (Dear ImGui), render settings file, debug views, free camera: [docs/en/debug_tools.md](docs/en/debug_tools.md)
+- A game's user interface on RmlUi: documents and styles, drawing by the renderer's 2D geometry, scaling, input through recorded actions (mouse and pad), game time, translations, data binding, hot reload, tools for agents, the editor's preview: [docs/en/ui.md](docs/en/ui.md)
 - Skeletal animation: skeleton and clips from model files, skinned meshes, joint matrices, layers by body part and additive clips: [docs/en/animation.md](docs/en/animation.md)
 - Physics: bodies, characters, rays, bone shapes that rays hit, how it stays deterministic, the pattern for flecs: [docs/en/physics.md](docs/en/physics.md)
 - Sound: sounds in the world on SDL3_mixer, the listener, distance and delay, long sounds streamed, groups and pitch, mixing into memory for tests, sounds in the asset list: [docs/en/audio.md](docs/en/audio.md)
@@ -27,7 +28,7 @@ This file is the table of contents and the rule book. Details live in topic file
 - Assets and levels: the asset list, the cooker and texture compression, loading by name from a folder or an archive, textures shared between models and freeing models, plants made from models and their settings in the list, the level file, the level's land (`LevelLand`): [docs/en/assets.md](docs/en/assets.md)
 - World streaming: patches, the window around the camera, background loading, what keeps it deterministic, patches computed from the whole land: [docs/en/streaming.md](docs/en/streaming.md)
 - Terrain: the terrain generator (uplift, erosion, lakes, maps), ground layers chosen by the maps, height maps, real elevation data from Geoportal and its pitfalls, the terrain tool, the Batorz map: [docs/en/terrain.md](docs/en/terrain.md)
-- Layout: `engine/` (libraries per area: core, ecs, render, animation, physics, audio, assets, world, debug, scene, editor, all linked by `poligon_engine`; headers in `engine/include/poligon/<area>/`, sources in `engine/src/<area>/<module>/`; layers and how to add code: [docs/en/building.md](docs/en/building.md)), `game/` (toy game `toy`), `examples/<area>/` and `tests/<area>/` (grouped like the engine), `tools/` (scripts, `image_compare`, `state_compare`, `model_viewer`, `forest_scene`, `image_tool`, `terrain_tool`, `impostor_baker`, `asset_cooker`, `shader_tool`, `editor`, `game_host`, `project_tool`, `package_dev`), `cmake/`, `docs/en/` and `docs/pl/`.
+- Layout: `engine/` (libraries per area: core, ecs, render, animation, physics, audio, assets, world, debug, ui, scene, editor, all linked by `poligon_engine`; headers in `engine/include/poligon/<area>/`, sources in `engine/src/<area>/<module>/`; layers and how to add code: [docs/en/building.md](docs/en/building.md)), `game/` (toy game `toy`), `examples/<area>/` and `tests/<area>/` (grouped like the engine), `tools/` (scripts, `image_compare`, `state_compare`, `model_viewer`, `forest_scene`, `image_tool`, `terrain_tool`, `impostor_baker`, `asset_cooker`, `shader_tool`, `editor`, `game_host`, `project_tool`, `package_dev`), `cmake/`, `docs/en/` and `docs/pl/`.
 - While working run the quick check `powershell -ExecutionPolicy Bypass -File tools\check.ps1 -Quick`; before every commit run the full `powershell -ExecutionPolicy Bypass -File tools\check.ps1` (author's decision of 2026-11-01). Only `CHECK PASSED` from the full check means it works.
 
 ## Project state
@@ -50,7 +51,9 @@ Goal scene: about 1 km² of terrain with forest and a lake, one animal species, 
 
 A layer over the API and an editor (the author's plan of 2026-11-17) is done: the scene and `Application` ([docs/en/scene.md](docs/en/scene.md)), the level's land `LevelLand` ([docs/en/assets.md](docs/en/assets.md)), game projects ([docs/en/project.md](docs/en/project.md)) and the full editor ([docs/en/editor.md](docs/en/editor.md)), tried by the author by hand on 2026-12-01 and 02 (not by hand: the file dialogs of Save as and Open, navigation, the animation window). The editor stays at this version while the work returns to the engine.
 
-Networking, Lua scripting and gamepad are still to come.
+Four engine steps of the author's plan of 2026-12-02 are done: gamepads and joysticks as actions ([docs/en/input.md](docs/en/input.md)), long sounds streamed, groups and pitch ([docs/en/audio.md](docs/en/audio.md)), tools for save games ([docs/en/save_games.md](docs/en/save_games.md)) and a game's user interface on RmlUi ([docs/en/ui.md](docs/en/ui.md)).
+
+Networking and Lua scripting are still to come (Lua not now: the author's decision of 2026-12-02).
 
 ## What this is
 
@@ -62,7 +65,7 @@ Networking, Lua scripting and gamepad are still to come.
 ## Standing rules
 
 1. **Library first.** Before writing any non-trivial code, look for an existing library that does it and fits the license rules. If there is one, use it and say so; write our own only when nothing suitable exists, and say why. The author asked for this explicitly: less code of our own is better.
-2. **Licenses.** Dependencies of the engine and the game: MIT, BSD, Apache 2.0, zlib, Boost, MPL 2.0, and the FreeType License (FTL, chosen over FreeType's GPLv2; it asks for credit in the documentation; author's decision of 2026-12-02) only. No GPL or LGPL. Every dependency is listed in `THIRD_PARTY_LICENSES.md` with its version, license and source. Check the license of every new dependency (and of what it pulls in) at the source and report it before adding. Tools that run as separate programs (Blender, shader compiler) may have any license.
+2. **Licenses.** Dependencies of the engine and the game: MIT, BSD, Apache 2.0, zlib, Boost, MPL 2.0, and the FreeType License (FTL, chosen over FreeType's GPLv2; it asks for credit in the documentation; author's decision of 2026-12-02) only; for fonts also the SIL Open Font License 1.1 (author's decision of 2026-12-02: a font may be built in and sold with a game, never sold alone; its license text goes with it). No GPL or LGPL. Every dependency is listed in `THIRD_PARTY_LICENSES.md` with its version, license and source. Check the license of every new dependency (and of what it pulls in) at the source and report it before adding. Tools that run as separate programs (Blender, shader compiler) may have any license.
 3. **Verify, do not remember.** State of libraries and licenses is checked online or in the repository. When something is from memory, say so.
 4. **No silent shortcuts.** If there is a cheaper way, describe it with the cost of both versions and wait for a decision. In the report, name every simplification.
 5. **Clean history.** No third-party assets, unlicensed code, passwords or private paths in the repository. Downloaded models and textures live outside the repository.
@@ -96,7 +99,10 @@ Networking, Lua scripting and gamepad are still to come.
 - Level editor handles: ImGuizmo 1.10 (MIT), approved on 2026-11-17 over handles of our own; tool side only (`poligon_editor`).
 - Debug windows: Dear ImGui (MIT) with its SDL3 and SDL GPU backends, from vcpkg. Used directly (`ImGui::` calls in game code); never active in headless mode. The docking branch since 2026-11-30, for the editor's windows. Every setting a window can change must also be settable from code or from a file, so the agent can reproduce what the author set by hand.
 - Skeletal animation: ozz-animation (MIT), approved on 2026-10-14 over a player of our own because blending by body part and foot placement come with it. Built as DLLs from our own vcpkg port in `ports/ozz-animation`, since the vcpkg catalog does not have it. Hidden behind `poligon/animation/animation.h`, like Assimp behind `model.h`.
-- Sound: SDL3_mixer 3.2.4 (zlib, in vcpkg, WAV and OGG through its own stb_vorbis), approved on 2026-11-16; miniaudio was the other candidate (its licence, Unlicense or MIT-0, is not on the list). Hidden behind `poligon/audio/audio.h`.
+- Sound: SDL3_mixer 3.2.4 (zlib, in vcpkg, WAV and OGG through its own stb_vorbis), approved on 2026-11-16; miniaudio was the other candidate (its licence, Unlicense or MIT-0, is not on the list). Hidden behind `poligon/audio/audio.h`. Groups' volumes are multiplied by us (SDL_mixer has no lasting group volume); pitch is its frequency ratio (height and speed together).
+- Gamepads and joysticks: through SDL3 as actions like keys (2026-12-02); recordings keep holding actions.
+- Save games: the engine gives tools, the game decides what it saves; no slots, save menu or saving by itself (2026-12-02).
+- A game's user interface: RmlUi 6.3 (MIT) with FreeType under the FTL, approved on 2026-12-02; no interface system of our own. Used directly by the game (`Rml::Context`), drawn by our own render interface on the renderer's 2D geometry (RmlUi's SDL GPU backend has SPIR-V only and no effects). RmlUi's debugger (font under the OFL) is linked by the editor only. Laying out documents with the mouse in the editor is put off.
 - Physics: Jolt Physics 5.6.0 (MIT, in vcpkg, a DLL), approved on 2026-10-14. Bullet was considered and rejected (no development for games since 2022, determinism not a goal); writing our own was rejected. Hidden behind `poligon/physics/physics.h`. Single-threaded on purpose. Jolt's own code is not to be modified; if a need arises that it does not cover, stop and ask.
 - Navigation: Recast and Detour 1.6.0 (zlib, in vcpkg, static), approved on 2026-11-30, license read at the source. Hidden behind `poligon/world/navigation.h`.
 - Model import: Assimp (BSD-3), linked into the engine, behind `poligon/assets/model.h`. Any format Assimp reads is accepted. cgltf was approved earlier and then dropped in favor of Assimp.
@@ -117,5 +123,7 @@ Networking, Lua scripting and gamepad are still to come.
 ## Open
 
 - Clearings in the plant rules; moving `forest_scene` onto `LevelLand` (it stays as the reference for now).
+- RmlUi's effects (clipping masks, filters, layers, gradients and box shadows) are not drawn yet (`docs/en/ui.md`); text fields are not recorded input.
+- Test programs do not install the crash handler: in Debug an `abort()` (a flecs assertion) opens the C runtime's dialog and the test waits until CTest's timeout instead of failing at once.
 - Waiting for the author's decision: the text for SDL issue 16369 (not sent); what to do about 16 point and spot lights costing 0.7 to 2.1 ms (0.5 ms was asked for); a shared or background-built shape for convex hulls (`docs/en/physics.md`); shadows, the sky light map, fog and exposure for a game's own render passes; moon, stars and the night sky.
 - A game without physics not linking Jolt would need `poligon_world` split further (plants make colliders). A 32 km land would need a tiled terrain generator.

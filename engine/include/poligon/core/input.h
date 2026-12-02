@@ -94,6 +94,11 @@ struct InputDeviceState {
     bool mouse_buttons[static_cast<int>(MouseButton::Count)] = {};
     float mouse_motion_x = 0.0f;
     float mouse_motion_y = 0.0f;
+    // Where the cursor is in the window, in pixels from its top-left corner (a menu's pointer), and how far
+    // the wheel turned since the previous tick (notches, away from the user is positive).
+    float mouse_x = 0.0f;
+    float mouse_y = 0.0f;
+    float mouse_wheel = 0.0f;
     GamepadState gamepads[kMaxGamepads];
     JoystickState joysticks[kMaxJoysticks];
 };
@@ -138,6 +143,11 @@ public:
     void BindMouseButton(InputAction action, MouseButton button, float value = 1.0f);
     // Adds mouse movement since the previous tick, in pixels, multiplied by `scale`.
     void BindMouseMotion(InputAction action, MouseAxis axis, float scale = 1.0f);
+    // Adds where the cursor is in the window, in pixels, times `scale`: a menu's pointer, recorded and
+    // replayed like any action.
+    void BindMousePosition(InputAction action, MouseAxis axis, float scale = 1.0f);
+    // Adds the wheel's turn since the previous tick, in notches, times `scale`.
+    void BindMouseWheel(InputAction action, float scale = 1.0f);
 
     // Gamepads and joysticks. A button adds `value` while it is down; an axis adds its position (after the dead
     // zone) times `scale`.
@@ -157,6 +167,10 @@ public:
     //     mouse_button Left 1
     //     action look_x
     //     mouse_x 0.002
+    //     action pointer_x
+    //     mouse_position_x 1
+    //     action scroll
+    //     mouse_wheel 1
     //     gamepad_axis RightX 0.05 dead_zone=0.15
     //     action throttle
     //     joystick_axis 2 -1 dead_zone=0 joystick=030000004f04000004b3000000000000
@@ -219,7 +233,8 @@ public:
 
 private:
     enum class Source { None, Live, Manual, Replay };
-    enum class BindingKind { Key, MouseButton, MouseMotionX, MouseMotionY, GamepadButton, GamepadAxis, JoystickButton, JoystickAxis, JoystickHat };
+    enum class BindingKind { Key, MouseButton, MouseMotionX, MouseMotionY, GamepadButton, GamepadAxis, JoystickButton, JoystickAxis, JoystickHat,
+                             MousePositionX, MousePositionY, MouseWheel };
 
     struct Binding {
         int action;

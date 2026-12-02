@@ -1,0 +1,29 @@
+# The settings menu used with the pad, written by hand: open it (East), right twice from "Low" to "High",
+# choose it (South), down to the master volume, left twice (100 -> 80), down to the music, right once
+# (80 -> 90). The menu stays open for the picture at the end.
+poligon-input 1
+ticks_per_second 60
+action ui_back
+action ui_down
+action ui_left
+action ui_right
+action ui_accept
+tick 20 ui_back=1
+tick 21 ui_back=0
+tick 40 ui_right=1
+tick 41 ui_right=0
+tick 50 ui_right=1
+tick 51 ui_right=0
+tick 60 ui_accept=1
+tick 61 ui_accept=0
+tick 80 ui_down=1
+tick 81 ui_down=0
+tick 90 ui_left=1
+tick 91 ui_left=0
+tick 100 ui_left=1
+tick 101 ui_left=0
+tick 120 ui_down=1
+tick 121 ui_down=0
+tick 130 ui_right=1
+tick 131 ui_right=0
+end 200

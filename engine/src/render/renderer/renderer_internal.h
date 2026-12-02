@@ -413,6 +413,8 @@ enum class FullscreenBlend {
     Mix,
     // target = target + written color (light added: sparks, glowing dust)
     Add,
+    // target = written color + target * (1 - written alpha): colors premultiplied by alpha (2D geometry)
+    Premultiplied,
 };
 
 struct DrawCommand {

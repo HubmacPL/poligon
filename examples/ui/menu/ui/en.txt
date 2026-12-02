@@ -1,0 +1,13 @@
+# The example's texts in English: key = text. Documents name them as "@key".
+hud.health = Health
+hud.heading = Heading
+menu.title = Settings
+menu.quality = Graphics quality
+menu.low = Low
+menu.medium = Medium
+menu.high = High
+menu.ultra = Ultra
+menu.master = Master volume
+menu.music = Music
+menu.effects = Effects
+menu.resume = Back to the game

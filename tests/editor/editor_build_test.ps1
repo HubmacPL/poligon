@@ -291,6 +291,21 @@ try {
         Expect ((Send 'editor.info').ok) 'it still answers'
     }
 
+    # The game's user interface: a document of the ui folder previewed and read again; the running game's own.
+    New-Item -ItemType Directory -Force "$Folder\ui" | Out-Null
+    $menu = '<rml><head><style>body { display: block; width: 100%; height: 100%; font-family: Arial; font-size: 20px; } button { display: block; width: 100px; height: 30px; }</style></head><body><button id="start">Start</button></body></rml>'
+    [IO.File]::WriteAllText("$Folder\ui\menu.rml", $menu)
+    Expect ((Send 'ui.preview', 'path=menu.rml').ok -and (Send 'ui.elements', 'width=320', 'height=180').message -match 'button #start box 0 0 100 30') 'a document previewed, its elements as text'
+    Expect ((Send 'ui.picture', "path=$Folder\menu.png", 'width=320', 'height=180').ok -and (Test-Path "$Folder\menu.png")) 'a picture of it'
+    [IO.File]::WriteAllText("$Folder\ui\menu.rml", $menu.Replace('Start', 'Begin'))
+    Expect ((Send 'ui.reload').ok -and (Send 'ui.elements').message -match '"Begin"') 'read again after its file changed'
+    Expect ((Send 'ui.debugger', 'on=1').ok -and (Send 'ui.debugger', 'on=0').ok) 'RmlUi''s debugger over it'
+    Expect (-not (Send 'ui.preview', 'path=none.rml').ok) 'a document that is not there'
+    $null = Send 'play.start', 'paused=1', 'build=0'
+    for ($i = 0; $i -lt 50 -and -not (Send 'play.status').data.playing; $i++) { Start-Sleep -Milliseconds 100 }  # with a window it starts at the next frame
+    Expect ((Send 'play.ui').ok -and (Send 'play.ui_click', 'id=start').error.reason -match 'no element') 'the running game has an interface (its folder is there)'
+    $null = Send 'play.stop'
+
     # Play builds first, and starts the game with the level as it is here.
     $null = Send 'entity.add', 'name=only_here'
     Edit-File 'game.cpp' 'void OnCreateWorld() override {' "void OnStart() override {`n        if (GetScene().FindEntity(`"only_here`")) { std::ofstream(`"$($Folder.Replace('\', '/'))/played.txt`") << `"played`"; }`n    }`n    void OnCreateWorld() override {"

@@ -106,6 +106,7 @@ int main(int argc, char** argv) {
 }
 ```
 
+- `ApplicationConfig::ui_folder` (a project's `ui` folder): when it is there, the game has a user interface (`GetUi`, `GetUiActions`; [ui.md](ui.md)), its actions are added before `OnSetUpInput`, it takes the input every tick before `OnTick`, is drawn after `OnDraw`, and Escape is its "back" instead of ending the game.
 - `ApplicationConfig::project` names the game's project file ([project.md](project.md)), which fills in the assets, level, prefabs and land left empty.
 - Command line: the standard options ([game_loop.md](game_loop.md)) plus `--project PATH`, `--level PATH`, `--assets PATH;PATH`, `--land PATH` and the config's own (`ApplicationConfig::options`, read from `GetOptions().extra`). Paths of the config are relative to the program's folder, those on the command line to the current folder.
 - At the end it prints `ticks=`, `frames=` (headless) and `state_hash=`, and writes `--dump-state`, `--dump-frame`, `--record` and `--hash-log`, as the toy game does.

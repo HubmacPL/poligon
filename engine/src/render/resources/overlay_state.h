@@ -48,12 +48,44 @@ struct Font {
     bool alive = false;
 };
 
+// One vertex of 2D geometry as the shader reads it (32 bytes; see geometry2d.vert.hlsl).
+struct Geometry2DVertex {
+    glm::vec2 position;
+    glm::vec2 uv;
+    glm::vec4 color;  // premultiplied, sRGB-encoded, 0..1
+};
+
+// A draw of 2D geometry this frame: its triangles' vertices in `geometry_vertices`.
+struct Geometry2DDraw {
+    SDL_GPUTexture* texture = nullptr;
+    Uint32 first = 0;
+    Uint32 count = 0;
+    glm::vec2 translation{0.0f};
+    glm::mat4 transform{1.0f};
+    bool scissor = false;
+    SDL_Rect scissor_rect{};
+};
+
+// What the overlay pass draws, in the order it was asked for: a batch of quads or a draw of 2D geometry.
+struct OverlayItem {
+    bool geometry = false;
+    size_t index = 0;  // into batches or geometry_draws
+};
+
 struct OverlayState {
     std::vector<Font> fonts;  // FontHandle::id - 1; the first is the built-in font
     std::vector<OverlayQuad> quads;
     std::vector<OverlayBatch> batches;
     DynamicBuffer buffer;
     SDL_GPUGraphicsPipeline* pipeline = nullptr;
+    // 2D geometry (Renderer::CreateGeometry2D): each one's triangles as vertices, three a triangle, by handle id - 1.
+    std::vector<std::vector<Geometry2DVertex>> geometries;
+    std::vector<char> geometry_alive;
+    std::vector<Geometry2DVertex> geometry_vertices;  // this frame's
+    std::vector<Geometry2DDraw> geometry_draws;
+    DynamicBuffer geometry_buffer;
+    SDL_GPUGraphicsPipeline* geometry_pipeline = nullptr;
+    std::vector<OverlayItem> items;
 };
 
 // The glyph atlas of the built-in font (stb_easy_font: ASCII, 12 pixels a line) and its glyphs.

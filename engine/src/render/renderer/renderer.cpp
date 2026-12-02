@@ -366,6 +366,9 @@ void Renderer::BeginFrame(const Camera& camera, const DirectionalLight& light, c
     impl_->instance_sources.clear();
     impl_->overlay.quads.clear();
     impl_->overlay.batches.clear();
+    impl_->overlay.geometry_vertices.clear();
+    impl_->overlay.geometry_draws.clear();
+    impl_->overlay.items.clear();
     impl_->decals.commands.clear();
     impl_->ground_strips.commands.clear();
     impl_->particles.calls.clear();

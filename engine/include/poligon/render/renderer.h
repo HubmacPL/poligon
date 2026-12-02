@@ -1430,6 +1430,17 @@ public:
     void DrawText(FontHandle font, const char* utf8, glm::vec2 position, float size, Color color);
     // Width (of the widest line) and height in pixels that DrawText would cover.
     glm::vec2 MeasureText(FontHandle font, const char* utf8, float size) const;
+    // Triangles in pixels (a user interface library's boxes, borders and text: poligon/ui/ui.h), kept until
+    // destroyed and drawn any number of times. Colors are premultiplied by alpha, as they look on screen
+    // (sRGB); textures drawn with them are read as they are (premultiplied, not converted: make them with
+    // TextureOptions::is_color false) and smoothed. `indices` name the vertices, three a triangle.
+    Geometry2DHandle CreateGeometry2D(const Vertex2D* vertices, int vertex_count, const int* indices, int index_count);
+    void DestroyGeometry2D(Geometry2DHandle geometry);
+    // Draws it moved by `translation`, then through `transform` (pixels to pixels; nullptr: none), only
+    // inside `scissor` (nullptr: everywhere), with `texture` (id 0: plain white). In the order of the other
+    // 2D calls.
+    void DrawGeometry2D(Geometry2DHandle geometry, glm::vec2 translation, TextureHandle texture, const Rect* scissor = nullptr,
+                        const glm::mat4* transform = nullptr);
     // A font that needs no file: printable ASCII from stb_easy_font, 12 pixels a line, sharp at
     // sizes 12, 24, 36... Always there; for HUD text, debugging and tests.
     FontHandle GetBuiltinFont() const;

@@ -1,6 +1,7 @@
 # Editor: the level editor's document (operations that can be undone) and its windows (Dear
 # ImGui, ImGuizmo). Tool side: a released game does not link it.
 find_package(imguizmo CONFIG REQUIRED)
+find_package(RmlUi CONFIG REQUIRED)
 add_library(poligon_editor STATIC
   commands.cpp
   connection.cpp
@@ -22,6 +23,7 @@ add_library(poligon_editor STATIC
   editor_files.cpp
   editor_input.cpp
   editor_game_tools.cpp
+  editor_ui.cpp
   shader_builder.cpp
   run_program.cpp
   release.cpp
@@ -37,7 +39,9 @@ add_library(poligon_editor STATIC
 )
 target_link_libraries(poligon_editor PUBLIC poligon_scene poligon_debug)
 # advapi32 (Windows): who may open the local connection.
-target_link_libraries(poligon_editor PRIVATE poligon_build_options poligon_assets_cook imguizmo::imguizmo SDL3::SDL3 advapi32)
+# RmlUi's debugger (its font, Courier Prime, under the SIL Open Font License) for the preview: the editor's
+# alone, so a released game, which does not link the editor, has neither.
+target_link_libraries(poligon_editor PRIVATE poligon_build_options poligon_assets_cook imguizmo::imguizmo SDL3::SDL3 advapi32 RmlUi::Debugger)
 
 # The editor's own render passes, built as a game's are (docs/en/shaders.md) and embedded.
 function(poligon_editor_pass name symbol)

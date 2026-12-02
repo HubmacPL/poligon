@@ -1,0 +1,25 @@
+<rml>
+<head>
+    <title>Settings</title>
+    <link type="text/rcss" href="style.rcss"/>
+</head>
+<body data-model="game">
+    <div id="menu">
+        <h1>@menu.title</h1>
+        <p class="label">@menu.quality</p>
+        <div class="row">
+            <button id="quality-low" data-class-chosen="quality == 'low'" data-event-click="set_quality('low')">@menu.low</button>
+            <button id="quality-medium" data-class-chosen="quality == 'medium'" data-event-click="set_quality('medium')">@menu.medium</button>
+            <button id="quality-high" data-class-chosen="quality == 'high'" data-event-click="set_quality('high')">@menu.high</button>
+            <button id="quality-ultra" data-class-chosen="quality == 'ultra'" data-event-click="set_quality('ultra')">@menu.ultra</button>
+        </div>
+        <p class="label">@menu.master {{master_volume}}%</p>
+        <input type="range" id="master" min="0" max="100" step="10" data-value="master_volume"/>
+        <p class="label">@menu.music {{music_volume}}%</p>
+        <input type="range" id="music" min="0" max="100" step="10" data-value="music_volume"/>
+        <p class="label">@menu.effects {{effects_volume}}%</p>
+        <input type="range" id="effects" min="0" max="100" step="10" data-value="effects_volume"/>
+        <button id="resume" data-event-click="resume">@menu.resume</button>
+    </div>
+</body>
+</rml>

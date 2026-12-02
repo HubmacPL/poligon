@@ -31,6 +31,7 @@
 #include "poligon/scene/game_module.h"
 #include "poligon/scene/game_session.h"
 #include "poligon/scene/project.h"
+#include "poligon/ui/ui.h"
 #include "poligon/assets/material_asset.h"
 #include "poligon/audio/audio.h"
 #include "poligon/world/navigation.h"
@@ -225,6 +226,16 @@ private:
     void AddGameToolCommands();
     void KeysWindow();
     void ProfilerWindow();
+
+    // --- editor_ui.cpp ---
+    std::string UiFolder() const;
+    bool OpenUiPreview(const std::string& path, std::string& error);
+    std::map<std::string, std::filesystem::file_time_type> ListUiFiles() const;
+    void WatchUi();
+    bool DrawUiPreview(RenderTargetHandle target, int width, int height);
+    void DrawInterfaceWindowPicture();
+    void AddUiCommands();
+    void InterfaceWindow();
 
     // --- editor_look.cpp ---
     bool SetLook(const std::string& name, const std::string& value, CommandResult& result);
@@ -460,6 +471,16 @@ private:
     float tile_size_ = 84.0f;
 
     std::set<std::string> closed_windows_;
+    // The previewed document of the game's user interface (editor_ui.cpp).
+    std::unique_ptr<UserInterface> ui_preview_;
+    std::string ui_preview_path_;
+    std::map<std::string, std::filesystem::file_time_type> ui_preview_files_;
+    std::chrono::steady_clock::time_point ui_watch_time_{};
+    glm::ivec2 ui_preview_size_{1280, 720};
+    glm::ivec2 ui_target_size_{0, 0};
+    RenderTargetHandle ui_target_;
+    RenderTargetHandle ui_picture_target_;
+    bool ui_debugger_ = false;
     std::string focus_window_;
     bool reset_layout_ = false;
     bool layout_made_ = false;

@@ -20,6 +20,7 @@ hunt/
   hunt.poligon              the project file
   CMakeLists.txt, src/      the game: game.cpp, scripts.cpp, scripts/*, main.cpp
   levels/  prefabs/         text files
+  ui/                       the game's user interface, when it has one (ui.md): documents, styles, fonts, texts
   assets/assets.txt         the asset list (sources relative to assets/)
   cooked/  land/            made by the editor, not for git (.gitignore has them)
   CLAUDE.md                 what an AI agent needs to know of the project
@@ -93,7 +94,7 @@ or `release.build` in the editor (Build, Make a release; the Release window), wh
 1. the shaders that changed are built, the asset list is cooked;
 2. the game's program is built in a folder of its own (`build/release_PRESET`) by the CMake preset `release`, or `dev` when there is none (with a poligon-dev package `dev` is optimized already);
 3. every level is played without a window where the program was built (120 ticks); a land that is missing or out of date is made by that;
-4. put together: the program and the DLLs it names, `cooked.pak` (what the asset list and the shaders folder name, nothing else), levels, prefabs and materials as plain text (the author's decision of 2026-11-30), the bindings, what levels name beside themselves, the levels' cooked lands, `licenses/`, `README.txt`, the project file with the lines a game needs, and `release_files`;
+4. put together: the program and the DLLs it names, `cooked.pak` (what the asset list and the shaders folder name, nothing else), levels, prefabs and materials as plain text (the author's decision of 2026-11-30), the `ui` folder as it is, the bindings, what levels name beside themselves, the levels' cooked lands, `licenses/`, `README.txt`, the project file with the lines a game needs, and `release_files`;
 5. every level is played in the release. A state hash that differs from step 3, a complaint of the game that was not there before, or a file the release made itself (a land it had to cook) is a failure.
 
 The release of before is replaced only then: a failure leaves it as it was, also when somebody is playing it. A folder that is there and is not a release of the game is refused. `NAME-VERSION-windows-x64.pdb` beside it is for reading crash reports. `--json` prints a line `RELEASE {...}` with everything (`release.status` has it as `report`); errors of the compilers have their file and line, as in a build.

@@ -1,0 +1,26 @@
+/* The example's look: a HUD at the top left and a settings menu in the middle. Sizes in dp follow the
+   picture's height (1 dp is a pixel at 1080 pixels). */
+body { display: block; width: 100%; height: 100%; font-family: Arial; font-size: 28dp; color: #f0f0f0; }
+div, p, h1, button { display: block; }
+
+#hud { position: absolute; left: 30dp; top: 30dp; width: 420dp; pointer-events: none; }
+#health-bar { height: 22dp; background-color: #303030; margin-top: 8dp; }
+#health-fill { height: 100%; background-color: #c03030; }
+#compass { margin-top: 8dp; color: #ffe080; }
+
+#menu { position: absolute; left: 50%; top: 50%; width: 760dp; margin-left: -380dp; margin-top: -330dp;
+        padding: 30dp; background-color: rgba(20, 24, 32, 85%); border: 2dp #8090c0; }
+h1 { font-size: 44dp; margin-bottom: 20dp; }
+p.label { margin-top: 18dp; color: #b0b8d0; }
+.row { display: flex; }
+button { width: 160dp; height: 52dp; margin-right: 12dp; margin-top: 8dp; text-align: center; line-height: 52dp;
+         background-color: #2a3040; nav: auto; tab-index: auto; focus: auto; transition: background-color 0.15s linear-in-out; }
+button:hover { background-color: #3a4460; }
+button:focus { background-color: #5060a0; }
+button.chosen { color: #ffe080; border: 2dp #ffe080; }
+input.range { display: block; width: 600dp; height: 28dp; margin-top: 8dp; nav: auto; tab-index: auto; }
+input.range slidertrack { background-color: #303848; height: 10dp; margin-top: 9dp; }
+input.range sliderbar { width: 28dp; height: 28dp; background-color: #8090c0; }
+input.range:focus sliderbar { background-color: #ffe080; }
+input.range sliderarrowdec, input.range sliderarrowinc { width: 0dp; }
+#resume { width: 300dp; margin-top: 26dp; }

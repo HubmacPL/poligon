@@ -1,0 +1,13 @@
+# Teksty przykładu po polsku: klucz = tekst.
+hud.health = Zdrowie
+hud.heading = Kurs
+menu.title = Ustawienia
+menu.quality = Jakość grafiki
+menu.low = Niska
+menu.medium = Średnia
+menu.high = Wysoka
+menu.ultra = Ultra
+menu.master = Głośność
+menu.music = Muzyka
+menu.effects = Efekty
+menu.resume = Wróć do gry

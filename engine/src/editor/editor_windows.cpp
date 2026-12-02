@@ -18,7 +18,7 @@ namespace poligon {
 
 namespace {
 
-const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Release", "Files", "Console", "History", "Problems"};
+const char* const kWindows[] = {"Scene", "Level", "Inspector", "Material", "Look", "Land", "Assets", "Animation", "Keys", "Profiler", "Release", "Interface", "Files", "Console", "History", "Problems"};
 
 std::string FormatNumbers(const float* values, int count) {
     std::string text;
@@ -138,6 +138,10 @@ void EditorApp::Windows(const Camera& camera) {
         ProfilerWindow();
     }
     ImGui::End();
+    if (BeginWindow("Interface")) {
+        InterfaceWindow();
+    }
+    ImGui::End();
     if (BeginWindow("Release")) {
         ReleaseWindow();
     }
@@ -224,7 +228,7 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("Inspector", right);
         ImGui::DockBuilderDockWindow("Material", right);
         ImGui::DockBuilderDockWindow("Look", right);
-        for (const char* name : {"Assets", "Animation", "Keys", "Release"}) {
+        for (const char* name : {"Assets", "Animation", "Keys", "Release", "Interface"}) {
             ImGui::DockBuilderDockWindow(name, right);
         }
         ImGui::DockBuilderDockWindow("Profiler", bottom);
@@ -234,7 +238,7 @@ void EditorApp::Layout() {
         ImGui::DockBuilderDockWindow("History", bottom);
         ImGui::DockBuilderDockWindow("Problems", bottom);
         ImGui::DockBuilderFinish(root);
-        closed_windows_ = {"Assets", "Animation", "Keys", "Profiler", "Release"};  // shown from the Windows menu
+        closed_windows_ = {"Assets", "Animation", "Keys", "Profiler", "Release", "Interface"};  // shown from the Windows menu
         focus_files_ = 3;  // once the windows are docked
     }
     layout_made_ = true;

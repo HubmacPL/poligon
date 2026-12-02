@@ -8,6 +8,7 @@
 #include "poligon/core/game_loop.h"
 #include "poligon/render/render_settings.h"
 #include "poligon/scene/scene.h"
+#include "poligon/ui/ui.h"
 #include "poligon/world/level.h"
 
 namespace poligon {
@@ -42,6 +43,11 @@ struct ApplicationConfig {
     std::string bindings;
     // The folder of the material files (NAME.material), likewise; empty = no materials.
     std::string material_folder;
+    // The folder of the game's user interface (poligon/ui/ui.h: RML documents, RCSS styles, pictures,
+    // fonts, translations), likewise; a project's "ui" folder. When it is there the game has a
+    // UserInterface (GetUi): its actions are added before OnSetUpInput, it takes the input every tick before
+    // OnTick and is drawn every frame after OnDraw. Empty or missing: none.
+    std::string ui_folder;
     // Where the land of a level that names one ("world NAME") is cooked when it is missing or out of
     // date, likewise relative; --land PATH replaces it. Empty: the cooked land is read from the
     // asset paths as it is (a released game).
@@ -82,8 +88,8 @@ struct ApplicationConfig {
 // the camera, with its bodies around every moving body and character of the scene. World
 // coordinates are then the map's. Without a camera entity the view starts at the level's start.
 //
-// Keys with a window: Escape quits, Tab shows or hides the debug windows, F switches the free
-// camera (docs/en/debug_tools.md).
+// Keys with a window: Escape quits (not in a game with a user interface, where it is the interface's
+// "back"), Tab shows or hides the debug windows, F switches the free camera (docs/en/debug_tools.md).
 class Application {
 public:
     Application();
@@ -119,6 +125,9 @@ public:
     RenderSettings& GetRenderSettings();
     const CommandLineOptions& GetOptions() const;
     const ApplicationConfig& GetConfig() const;
+    // The game's user interface, nullptr without a ui folder (ApplicationConfig::ui_folder), and its actions.
+    UserInterface* GetUi();
+    const UiActions& GetUiActions() const;
     // The level loaded (its land, start, objects and the lines the game reads itself).
     Level& GetLevel();
     const std::string& GetLevelPath() const;

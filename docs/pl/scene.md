@@ -106,6 +106,7 @@ int main(int argc, char** argv) {
 }
 ```
 
+- `ApplicationConfig::ui_folder` (folder `ui` projektu): gdy istnieje, gra ma interfejs (`GetUi`, `GetUiActions`; [ui.md](ui.md)), jego akcje są dodawane przed `OnSetUpInput`, co tick bierze wejście przed `OnTick`, jest rysowany po `OnDraw`, a Escape jest jego „wstecz” zamiast kończyć grę.
 - `ApplicationConfig::project` podaje plik projektu gry ([project.md](project.md)), który uzupełnia puste assety, poziom, prefaby i ląd.
 - Wiersz poleceń: standardowe opcje ([game_loop.md](game_loop.md)) plus `--project PATH`, `--level PATH`, `--assets PATH;PATH`, `--land PATH` i własne z konfiguracji (`ApplicationConfig::options`, czytane z `GetOptions().extra`). Ścieżki z konfiguracji są względem folderu programu, te z wiersza poleceń względem bieżącego folderu.
 - Na końcu wypisuje `ticks=`, `frames=` (bez okna) i `state_hash=` oraz zapisuje `--dump-state`, `--dump-frame`, `--record` i `--hash-log`, jak gra toy.

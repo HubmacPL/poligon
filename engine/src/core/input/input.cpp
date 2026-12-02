@@ -9,6 +9,7 @@
 #include <SDL3/SDL.h>
 #include <imgui.h>
 
+#include "mouse_wheel.h"
 #include "poligon/core/fatal_error.h"
 
 namespace poligon {
@@ -161,6 +162,9 @@ void ReadControllers(InputDeviceState& state) {
     }
 }
 
+// The wheel's turn: SDL gives it only as events, which ProcessPlatformEvents reads (AddMouseWheel).
+float g_mouse_wheel = 0.0f;
+
 void ReadRawDeviceState(InputDeviceState& state) {
     state = InputDeviceState{};
     if (!SDL_WasInit(SDL_INIT_VIDEO)) {
@@ -180,6 +184,13 @@ void ReadRawDeviceState(InputDeviceState& state) {
     state.mouse_buttons[static_cast<int>(MouseButton::Right)] = (buttons & SDL_BUTTON_RMASK) != 0;
     state.mouse_buttons[static_cast<int>(MouseButton::Middle)] = (buttons & SDL_BUTTON_MMASK) != 0;
 
+    float x = 0.0f;
+    float y = 0.0f;
+    SDL_GetMouseState(&x, &y);
+    state.mouse_x = x;
+    state.mouse_y = y;
+    state.mouse_wheel = TakeMouseWheel();
+
     ReadControllers(state);
 }
 
@@ -192,6 +203,7 @@ void ReadLiveDeviceState(InputDeviceState& state) {
         if (io.WantCaptureMouse) {
             state.mouse_motion_x = 0.0f;
             state.mouse_motion_y = 0.0f;
+            state.mouse_wheel = 0.0f;
             for (bool& button : state.mouse_buttons) {
                 button = false;
             }
@@ -245,6 +257,16 @@ std::vector<std::string> SplitWords(const std::string& line) {
 
 } // namespace
 
+void AddMouseWheel(float notches) {
+    g_mouse_wheel += notches;
+}
+
+float TakeMouseWheel() {
+    const float notches = g_mouse_wheel;
+    g_mouse_wheel = 0.0f;
+    return notches;
+}
+
 Input::Input() = default;
 
 Input::~Input() {
@@ -294,6 +316,16 @@ void Input::BindMouseButton(InputAction action, MouseButton button, float value)
         FatalError("Input::BindMouseButton: invalid button");
     }
     bindings_.push_back(Binding{index, BindingKind::MouseButton, static_cast<int>(button), value});
+}
+
+void Input::BindMousePosition(InputAction action, MouseAxis axis, float scale) {
+    const int index = CheckAction(action, "Input::BindMousePosition");
+    bindings_.push_back(Binding{index, axis == MouseAxis::X ? BindingKind::MousePositionX : BindingKind::MousePositionY, 0, scale});
+}
+
+void Input::BindMouseWheel(InputAction action, float scale) {
+    const int index = CheckAction(action, "Input::BindMouseWheel");
+    bindings_.push_back(Binding{index, BindingKind::MouseWheel, 0, scale});
 }
 
 void Input::BindMouseMotion(InputAction action, MouseAxis axis, float scale) {
@@ -527,6 +559,15 @@ std::string Input::WriteBindings() const {
             case BindingKind::MouseMotionY:
                 text += "mouse_y ";
                 break;
+            case BindingKind::MousePositionX:
+                text += "mouse_position_x ";
+                break;
+            case BindingKind::MousePositionY:
+                text += "mouse_position_y ";
+                break;
+            case BindingKind::MouseWheel:
+                text += "mouse_wheel ";
+                break;
             case BindingKind::GamepadButton:
                 text += std::string("gamepad_button ") + kGamepadButtonNames[binding.code] + " ";
                 break;
@@ -544,7 +585,7 @@ std::string Input::WriteBindings() const {
                 break;
             }
             text += FormatFloat(binding.value);
-            if (binding.kind >= BindingKind::GamepadButton) {
+            if (binding.kind >= BindingKind::GamepadButton && binding.kind <= BindingKind::JoystickHat) {
                 if (binding.options.device >= 0) {
                     text += " device=" + std::to_string(binding.options.device);
                 }
@@ -602,7 +643,7 @@ bool Input::ReadBindings(const std::string& text, std::string& error) {
             return fail("\"" + words[0] + "\" before an action");
         }
         const std::string& word = words[0];
-        const bool motion = word == "mouse_x" || word == "mouse_y";
+        const bool motion = word == "mouse_x" || word == "mouse_y" || word == "mouse_position_x" || word == "mouse_position_y" || word == "mouse_wheel";
         const bool controller = word.compare(0, 8, "gamepad_") == 0 || word.compare(0, 9, "joystick_") == 0;
         const size_t positional = motion ? 2u : word == "joystick_hat" ? 4u : 3u;
         Binding binding{action, BindingKind::Key, 0, 1.0f};
@@ -630,7 +671,11 @@ bool Input::ReadBindings(const std::string& text, std::string& error) {
                 return fail("no mouse button \"" + words[1] + "\" (Left, Right, Middle)");
             }
         } else if (motion) {
-            binding.kind = word == "mouse_x" ? BindingKind::MouseMotionX : BindingKind::MouseMotionY;
+            binding.kind = word == "mouse_x"            ? BindingKind::MouseMotionX
+                           : word == "mouse_y"          ? BindingKind::MouseMotionY
+                           : word == "mouse_position_x" ? BindingKind::MousePositionX
+                           : word == "mouse_position_y" ? BindingKind::MousePositionY
+                                                        : BindingKind::MouseWheel;
         } else if (word == "gamepad_button") {
             binding.kind = BindingKind::GamepadButton;
             binding.code = static_cast<int>(FindGamepadButton(words[1]));
@@ -654,8 +699,8 @@ bool Input::ReadBindings(const std::string& text, std::string& error) {
                 return fail("no hat direction \"" + words[2] + "\" (Up, Right, Down, Left)");
             }
         } else {
-            return fail("unknown word \"" + word + "\" (action, key, mouse_button, mouse_x, mouse_y, gamepad_button, gamepad_axis, "
-                        "joystick_button, joystick_axis, joystick_hat)");
+            return fail("unknown word \"" + word + "\" (action, key, mouse_button, mouse_x, mouse_y, mouse_position_x, mouse_position_y, "
+                        "mouse_wheel, gamepad_button, gamepad_axis, joystick_button, joystick_axis, joystick_hat)");
         }
         const bool gamepad = word.compare(0, 8, "gamepad_") == 0;
         const bool is_axis = word == "gamepad_axis" || word == "joystick_axis";
@@ -977,6 +1022,15 @@ void Input::ComputeFromDevices(const InputDeviceState& state) {
             break;
         case BindingKind::MouseMotionY:
             contribution = state.mouse_motion_y * binding.value;
+            break;
+        case BindingKind::MousePositionX:
+            contribution = state.mouse_x * binding.value;
+            break;
+        case BindingKind::MousePositionY:
+            contribution = state.mouse_y * binding.value;
+            break;
+        case BindingKind::MouseWheel:
+            contribution = state.mouse_wheel * binding.value;
             break;
         default:
             contribution = ReadControllerBinding(binding, state);

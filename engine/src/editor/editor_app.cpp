@@ -291,6 +291,8 @@ void EditorApp::Tick() {
     WatchPrefabs();
     WatchMaterials();
     WatchAssetList();
+    WatchUi();
+    DrawInterfaceWindowPicture();
     FinishShaders();
     // What may not be done while a frame is drawn.
     std::vector<std::function<void()>> later;

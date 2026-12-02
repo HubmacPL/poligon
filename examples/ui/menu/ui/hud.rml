@@ -1,0 +1,13 @@
+<rml>
+<head>
+    <title>HUD</title>
+    <link type="text/rcss" href="style.rcss"/>
+</head>
+<body data-model="game">
+    <div id="hud">
+        <p>@hud.health {{health}}</p>
+        <div id="health-bar"><div id="health-fill" data-style-width="health + '%'"></div></div>
+        <p id="compass">@hud.heading {{heading}}</p>
+    </div>
+</body>
+</rml>
