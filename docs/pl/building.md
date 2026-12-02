@@ -203,7 +203,7 @@ Konfiguracja z toolchainem vcpkg, tak jak w konfiguracjach Poligonu (`CMAKE_TOOL
 
 ## Paczka deweloperska (poligon-dev)
 
-`tools\package_dev.ps1 [-Install]` tworzy `build\release_package\poligon-dev-WERSJA-windows-x64.zip` (180 MB, po rozpakowaniu 830 MB), gdzie WERSJA to ta z `project()` w `CMakeLists.txt`, jedynego miejsca, które trzyma wersję silnika (także w `poligon-version.txt` paczki i każdego folderu buildu). `-Install` kładzie ją potem do `C:\Poligon\WERSJA` (`poligon install`; nigdy na folder, który już jest): wersje obok siebie i przenoszenie gry między nimi są w [project.md](project.md), Wersje silnika. Z nią gra buduje się bez źródeł Poligonu i bez vcpkg, na samym Visual Studio 2022:
+`tools\package_dev.ps1 [-Install]` tworzy `build\release_package\poligon-dev-WERSJA-windows-x64.zip` (300 MB, po rozpakowaniu 1,4 GB; zmierzone dla 0.2.0), gdzie WERSJA to ta z `project()` w `CMakeLists.txt`, jedynego miejsca, które trzyma wersję silnika (także w `poligon-version.txt` paczki i każdego folderu buildu). `-Install` kładzie ją potem do `C:\Poligon\WERSJA` (`poligon install`; nigdy na folder, który już jest): wersje obok siebie i przenoszenie gry między nimi są w [project.md](project.md), Wersje silnika. Z nią gra buduje się bez źródeł Poligonu i bez vcpkg, na samym Visual Studio 2022:
 
 ```cmake
 find_package(poligon CONFIG REQUIRED)

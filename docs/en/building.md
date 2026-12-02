@@ -203,7 +203,7 @@ Configure with vcpkg's toolchain, as Poligon's presets do (`CMAKE_TOOLCHAIN_FILE
 
 ## Development package (poligon-dev)
 
-`tools\package_dev.ps1 [-Install]` makes `build\release_package\poligon-dev-VERSION-windows-x64.zip` (180 MB, 830 MB unpacked), VERSION being `project()`'s in `CMakeLists.txt`, the one place that holds the engine's version (also in `poligon-version.txt` of the package and of every build folder). `-Install` then puts it into `C:\Poligon\VERSION` (`poligon install`; never over a folder that is there): versions side by side and a game moved between them are in [project.md](project.md), Engine versions. With it a game is built without Poligon's source and without vcpkg, on Visual Studio 2022 alone:
+`tools\package_dev.ps1 [-Install]` makes `build\release_package\poligon-dev-VERSION-windows-x64.zip` (300 MB, 1.4 GB unpacked; measured for 0.2.0), VERSION being `project()`'s in `CMakeLists.txt`, the one place that holds the engine's version (also in `poligon-version.txt` of the package and of every build folder). `-Install` then puts it into `C:\Poligon\VERSION` (`poligon install`; never over a folder that is there): versions side by side and a game moved between them are in [project.md](project.md), Engine versions. With it a game is built without Poligon's source and without vcpkg, on Visual Studio 2022 alone:
 
 ```cmake
 find_package(poligon CONFIG REQUIRED)
