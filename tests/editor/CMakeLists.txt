@@ -79,6 +79,13 @@ if(TARGET editor AND TARGET poligon_tool AND TARGET poligon_game_host AND NOT PO
   add_test(NAME project_release COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/release_test.ps1
            -Bin ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} -Folder ${CMAKE_BINARY_DIR}/test_output/project_release -LandLevel ${CMAKE_CURRENT_SOURCE_DIR}/land.level)
 endif()
+# Versions of Poligon side by side, made of this build folder, and a game moved between them (docs/en/project.md,
+# Engine versions). Likewise in the plain presets only.
+if(TARGET editor AND TARGET poligon_tool AND TARGET poligon_game_host AND NOT POLIGON_ASAN AND NOT POLIGON_ANALYZE)
+  add_test(NAME engine_upgrade COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/engine_upgrade_test.ps1
+           -Bin ${CMAKE_RUNTIME_OUTPUT_DIRECTORY} -Folder ${CMAKE_BINARY_DIR}/test_output/engine_upgrade)
+  set_tests_properties(engine_upgrade PROPERTIES RESOURCE_LOCK editor_build)
+endif()
 # A new project builds against this build folder and runs (docs/en/project.md). The build folder is a
 # package in the plain presets only.
 if(TARGET poligon_tool AND NOT POLIGON_ASAN AND NOT POLIGON_ANALYZE)

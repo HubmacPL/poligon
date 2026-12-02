@@ -17,6 +17,9 @@ add_library(poligon_core STATIC
   platform/platform.cpp
   platform/save_file.cpp
 )
+# The version of CMakeLists.txt's project(), the one place that holds it.
+set_source_files_properties(app/version.cpp PROPERTIES COMPILE_DEFINITIONS
+  "POLIGON_VERSION_MAJOR=${PROJECT_VERSION_MAJOR};POLIGON_VERSION_MINOR=${PROJECT_VERSION_MINOR};POLIGON_VERSION_PATCH=${PROJECT_VERSION_PATCH};POLIGON_VERSION_TEXT=\"${PROJECT_VERSION}\"")
 target_include_directories(poligon_core PUBLIC $<BUILD_INTERFACE:${POLIGON_INCLUDE_DIR}> $<INSTALL_INTERFACE:include>)
 target_include_directories(poligon_core SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 # dbghelp is a Windows system library: turns addresses into function names for crash reports.

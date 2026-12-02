@@ -5,9 +5,12 @@
 # itself; Microsoft's dxil.dll is not used) and every library the engine links (deps\). Then the
 # example game, with a material shader and a render pass of its own, is built from the
 # package's folder in all three configurations, without vcpkg, and run.
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\package_dev.ps1 [-Version 0.1.0]
+# The version is project()'s in CMakeLists.txt. -Install puts the package into the folder of its version
+# among the installed ones (poligon install: C:\Poligon\VERSION, or POLIGON_ENGINES\VERSION), never over
+# another; docs/en/project.md, Engine versions.
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\package_dev.ps1 [-Install]
 param(
-    [string]$Version = '0.1.0'
+    [switch]$Install
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +18,8 @@ $root = Split-Path -Parent $PSScriptRoot
 
 . (Join-Path $PSScriptRoot 'dev_env.ps1')
 . (Join-Path $PSScriptRoot 'package_licenses.ps1')
+. (Join-Path $PSScriptRoot 'engine_version.ps1')
+$Version = Get-EngineVersion
 
 function Invoke-Step([string]$title, [scriptblock]$command) {
     Write-Host "== $title"
@@ -74,7 +79,7 @@ Build Tools) with the C++ x64 toolset, of this version or newer: run CMake from 
 
 In a game's CMakeLists.txt:
 
-    find_package(poligon 0.1 CONFIG REQUIRED)
+    find_package(poligon CONFIG REQUIRED)
     add_executable(my_game main.cpp)
     target_link_libraries(my_game PRIVATE poligon_runtime)   # poligon_engine for tools that cook
     poligon_copy_runtime(my_game)                            # the DLLs, next to the program
@@ -84,6 +89,9 @@ and configure with -DCMAKE_PREFIX_PATH=<this folder>:
     CMAKE_BUILD_TYPE=Debug           lib\debug
     CMAKE_BUILD_TYPE=RelWithDebInfo  lib\release (Release and MinSizeRel too)
     the latter + POLIGON_ASAN=ON     lib\asan, AddressSanitizer; the whole game is built with it
+
+Installed (tools\poligon.exe install) it is C:\Poligon\$Version, where a game's project names it by
+its line "engine $Version"; tools\poligon.exe new FOLDER makes such a game.
 
 example_game\ is a complete game of this kind. The targets are those of add_subdirectory, so a
 game switches by replacing that line with find_package.
@@ -138,10 +146,17 @@ Documentation: docs\en\building.md in the repository.
     }
     $env:VCPKG_ROOT = $vcpkgRoot
 
+    Invoke-Step 'version' {
+        $said = & (Join-Path $stage 'tools\poligon.exe') --version
+        if ("$said" -notmatch [regex]::Escape($Version)) { Write-Host "poligon --version says: $said"; $global:LASTEXITCODE = 1 }
+    }
     $zip = Join-Path $out "$name.zip"
     if (Test-Path $zip) { Remove-Item -Force $zip }
     Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal
     '{0}: {1:N1} MB' -f $zip, ((Get-Item $zip).Length / 1MB)
+    if ($Install) {
+        Invoke-Step 'install' { & (Join-Path $stage 'tools\poligon.exe') install }
+    }
 }
 finally {
     Pop-Location

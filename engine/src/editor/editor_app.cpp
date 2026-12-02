@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -17,7 +18,9 @@
 #include "poligon/core/crash_handler.h"
 #include "poligon/core/image.h"
 #include "poligon/core/platform.h"
+#include "poligon/core/version.h"
 #include "poligon/debug/debug_ui.h"
+#include "poligon/editor/engine_versions.h"
 #include "poligon/scene/scene_level.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -981,6 +984,12 @@ void EditorApp::FindRecovered() {
 
 int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     InstallCrashHandler();
+    if (argc == 2 && std::strcmp(argv[1], "--version") == 0) {
+        const std::string folder = GetProgramEngineFolder(GetOwnProgramPath());
+        std::printf("editor %s%s%s\n", GetEngineVersionString(), folder.empty() ? "" : " in ", folder.c_str());
+        return 0;
+    }
+    const bool forwarded = TakeForwarded();
     EditorConfig config = given_config;
     CommandLineOptions options;
     std::string error;
@@ -1053,6 +1062,39 @@ int RunEditor(const EditorConfig& given_config, int argc, char** argv) {
     if (!project_path.empty()) {
         if (!LoadProject(project_path, project, error)) {
             std::fprintf(stderr, "editor: %s\n", error.c_str());
+            return 2;
+        }
+        // The version of Poligon the project is on: this editor's, or that version's editor takes over.
+        EngineFolder engine;
+        bool pinned = false;
+        const std::string own_folder = GetProgramEngineFolder(GetOwnProgramPath());
+        std::string refusal;
+        if (!ResolveProjectEngine(project, engine, pinned, refusal)) {
+            refusal = "this editor is Poligon " + std::string(GetEngineVersionString()) + ". " + refusal;
+        } else if (pinned && !IsSameFolder(own_folder, engine.folder)) {
+            const std::string other = engine.GetProgram("editor");
+            if (!forwarded && fs::exists(other, path_error)) {
+                std::printf("editor: this editor is Poligon %s (%s); %s is on Poligon %s: starting %s\n", GetEngineVersionString(), own_folder.c_str(),
+                            project.name.c_str(), engine.version.c_str(), other.c_str());
+                return ForwardToProgram(other);
+            }
+            refusal = "this editor is Poligon " + std::string(GetEngineVersionString()) + " (" + own_folder + "); " + project.path + " is on Poligon " + engine.version + " (" +
+                      engine.folder + "), whose editor " + (forwarded ? "started this one" : other + " is not there") +
+                      ". Open the project with that version's editor, or move the game to this version: poligon upgrade " + GetEngineVersionString() + " \"" +
+                      project.path + "\"";
+        } else if (pinned) {
+            bool changed = false;
+            if (!WriteProjectPresets(project, engine.folder, changed, refusal)) {
+                refusal = "cannot make CMakeUserPresets.json: " + refusal;
+            } else if (changed) {
+                std::printf("editor: CMakeUserPresets.json made for %s\n", engine.folder.c_str());
+            }
+        }
+        if (!refusal.empty()) {
+            std::fprintf(stderr, "editor: %s\n", refusal.c_str());
+            if (!options.headless) {
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Poligon editor", refusal.c_str(), nullptr);
+            }
             return 2;
         }
         // A game's own editor knows its components, so it takes over when it is built.

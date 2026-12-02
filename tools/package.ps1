@@ -4,16 +4,16 @@
 # forest_scene's asset list and level, LICENSE, THIRD_PARTY_LICENSES.md, the license texts of
 # the libraries (licenses\) and README.txt. The assets are packed separately
 # (tools\package_assets.ps1).
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-Version 0.1.0]
-param(
-    [string]$Version = '0.1.0'
-)
+# The version is project()'s in CMakeLists.txt.
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\package.ps1
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
 . (Join-Path $PSScriptRoot 'dev_env.ps1')
 . (Join-Path $PSScriptRoot 'package_licenses.ps1')
+. (Join-Path $PSScriptRoot 'engine_version.ps1')
+$Version = Get-EngineVersion
 
 function Invoke-Step([string]$title, [scriptblock]$command) {
     Write-Host "== $title"

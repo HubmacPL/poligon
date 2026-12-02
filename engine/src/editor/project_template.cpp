@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "poligon/editor/engine_versions.h"
 #include "poligon/scene/project.h"
 
 namespace poligon {
@@ -14,8 +15,8 @@ namespace {
 
 namespace fs = std::filesystem;
 
-const char* const kCMakeLists = R"(# @NAME@: a game on Poligon. Configured with CMAKE_PREFIX_PATH = a poligon-dev package, or a build
-# folder of Poligon's repository; see README.md.
+const char* const kCMakeLists = R"(# @NAME@: a game on Poligon. Configured with CMAKE_PREFIX_PATH = the folder of Poligon that @NAME@.poligon
+# names (its line "engine", or "engine_folder"), which CMakeUserPresets.json holds; see README.md.
 cmake_minimum_required(VERSION 3.28)
 project(@NAME@ LANGUAGES CXX)
 
@@ -25,7 +26,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 # Where @NAME@.poligon expects the programs.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-find_package(poligon 0.1 CONFIG REQUIRED)
+find_package(poligon CONFIG REQUIRED)
 add_compile_options(/utf-8 /W4 /permissive-)
 
 # Every script in src/scripts is built; src/scripts.cpp calls them.
@@ -36,8 +37,23 @@ poligon_add_game(@NAME@
   SOURCES src/game.cpp src/scripts.cpp ${scripts}
   INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
+# Every level played without a window, and every recording in tests/recordings replayed, each to the state
+# saved in tests/expected; "cmake --build build --target @NAME@_update_expected" saves what they come to now,
+# when a change of it is meant. "poligon upgrade" runs them.
 enable_testing()
-add_test(NAME @NAME@_runs COMMAND @NAME@ --headless --ticks 120)
+poligon_add_game_tests(@NAME@)
+)";
+
+// Input for a test: walks forward and jumps (docs/en/input.md of Poligon, Recording format).
+const char* const kRecording = R"(poligon-input 1
+ticks_per_second 60
+action forward
+action jump
+tick 10 forward=1
+tick 60 jump=1
+tick 62 jump=0
+tick 150 forward=0
+end 180
 )";
 
 const char* const kScriptsHeader = R"(#pragma once
@@ -229,6 +245,22 @@ build\bin\@NAME@.exe --headless --ticks 120 --dump-state state.json --dump-frame
 ```
 
 Two runs of the same build give the same `state_hash`. That is how a change is checked without looking at it.
+
+## Tests and the engine's version
+
+`ctest` plays every level without a window and replays every recording in `tests/recordings` (text, `docs/en/input.md`), each to
+the state hash saved in `tests/expected`. A test that fails with another hash: either the change broke the game, or it is meant,
+and then `cmake --build build --target @NAME@_update_expected` saves the new values (commit them).
+
+`@NAME@.poligon` names the engine's version (`engine 0.2.0`). To move the game to another version:
+
+```
+poligon upgrade 0.3.0 @NAME@.poligon --json
+```
+
+It builds the game and runs its tests there; the report has the compiler's errors with file and line, the tests that failed and
+the state hashes before and after. A game that fails stays on the new version: fix what the report lists (the engine's git log
+between the versions says what changed), or go back by the same command with the old version.
 )";
 
 const char* const kLevel = R"(poligon-level 1
@@ -326,9 +358,17 @@ Build, from a Visual Studio 2022 x64 command line (Poligon's `tools\dev_env.ps1`
     cmake --build build
     ctest --test-dir build --output-on-failure
 
-`CMakeUserPresets.json` says where Poligon is on this machine and is not for version control. Without it:
+`@NAME@.poligon` says which version of Poligon the game is on (`engine 0.2.0`: `C:\Poligon\0.2.0`, installed);
+`CMakeUserPresets.json` is made from it, says where that is on this machine and is not for version control. Without it:
 
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=<poligon-dev package or Poligon's build\dev>
+    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=<that folder of Poligon>
+
+To another version: `poligon upgrade 0.3.0 @NAME@.poligon --json` (the game built and tested on it; back by the same command).
+On a build of Poligon's repository for a while: `poligon engine-folder PATH`, and back: `poligon engine-folder off`.
+
+Tests (`ctest`): every level played without a window and every recording in `tests\recordings` replayed, each
+to the state saved in `tests\expected` (one file per test and build type, made at their first run; keep it in
+version control). When a change of the state is meant: `cmake --build build --target @NAME@_update_expected`.
 
 A release for players: `poligon release @NAME@.poligon --zip` makes `release\@NAME@-VERSION-windows-x64` and its archive.
 
@@ -357,7 +397,9 @@ std::string JsonPath(const std::string& path) {
     return out;
 }
 
-std::string MakePresets(const std::string& package) {
+} // namespace
+
+std::string MakeProjectPresets(const std::string& package) {
     const auto preset = [](const std::string& name, const std::string& type, const std::string& build, const std::string& prefix) {
         return "    {\n      \"name\": \"" + name + "\",\n      \"generator\": \"Ninja\",\n      \"binaryDir\": \"${sourceDir}/" + build +
                "\",\n      \"cacheVariables\": {\n        \"CMAKE_BUILD_TYPE\": \"" + type + "\",\n        \"CMAKE_PREFIX_PATH\": \"" +
@@ -379,8 +421,6 @@ std::string MakePresets(const std::string& package) {
     }
     return "{\n  \"version\": 6,\n  \"configurePresets\": [\n" + presets + "\n  ]\n}\n";
 }
-
-} // namespace
 
 std::string ProjectNameOfFolder(const std::string& folder) {
     fs::path path(folder);
@@ -421,6 +461,13 @@ bool CreateProject(const std::string& folder, const std::string& name, const std
     project.name = name;
     project.game = "build/bin/" + name + ".exe";
     project.module = "build/bin/" + name + "_module.dll";
+    EngineFolder engine;
+    if (!package.empty() && ReadEngineFolder(package, engine) && IsEngineVersion(engine.version)) {
+        project.engine = engine.version;
+        if (!IsSameFolder(engine.folder, (fs::path(GetEnginesFolder()) / engine.version).string())) {
+            project.engine_folder = engine.folder;
+        }
+    }
     std::vector<std::pair<std::string, std::string>> files = {
         {name + ".poligon", WriteProject(project)},
         {"CMakeLists.txt", kCMakeLists},
@@ -436,9 +483,10 @@ bool CreateProject(const std::string& folder, const std::string& name, const std
         {"assets/assets.txt", kAssetList},
         {".gitignore", kGitIgnore},
         {"README.md", kReadme},
+        {"tests/recordings/walk.txt", kRecording},
     };
     if (!package.empty()) {
-        files.emplace_back("CMakeUserPresets.json", MakePresets(package));
+        files.emplace_back("CMakeUserPresets.json", MakeProjectPresets(package));
     }
     std::error_code ec;
     for (const auto& [path, text] : files) {

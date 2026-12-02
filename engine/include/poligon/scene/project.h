@@ -9,6 +9,8 @@ namespace poligon {
 //
 //     poligon-project 1
 //     name hunt
+//     engine 0.2.0                      # the version of Poligon the game is on (docs/en/project.md, Engine versions)
+//     engine_folder ../poligon/build/dev  # a folder of Poligon used instead of that version, while it is there
 //     start_level levels/start.level
 //     levels levels
 //     prefabs prefabs
@@ -33,6 +35,12 @@ namespace poligon {
 // spaces; a line left out keeps its default (as above; game and editor: none). docs/en/project.md.
 struct Project {
     std::string name;
+    // The version of Poligon the game is built on, "X.Y.Z": the folder of that version among the installed
+    // ones (poligon/editor/engine_versions.h). Empty: not said, as in projects made before 2026-12-02.
+    std::string engine;
+    // A folder of Poligon (a build folder of its repository, or a package) used in place of the installed
+    // version while the line is there: for work on the engine and the game together.
+    std::string engine_folder;
     std::string start_level = "levels/start.level";
     std::string levels = "levels";
     std::string prefabs = "prefabs";
@@ -71,6 +79,8 @@ bool LoadProject(const std::string& path, Project& project, std::string& error);
 std::string WriteProject(const Project& project);
 // One to four numbers up to 65535 with dots between them: what Windows takes for a program's version.
 bool IsProjectVersion(const std::string& version);
+// Three numbers with dots between them: an engine's version ("0.2.0").
+bool IsEngineVersion(const std::string& version);
 
 // The project file `file_name` in `folder` or the nearest folder above it that has one (a program
 // in build/bin finds its project two folders up; a released game has it beside itself); empty when

@@ -15,6 +15,8 @@ namespace {
 // The file's words and where their values go, in the order they are written.
 std::vector<std::pair<const char*, std::string*>> ListWords(Project& project) {
     return {{"name", &project.name},
+            {"engine", &project.engine},
+            {"engine_folder", &project.engine_folder},
             {"start_level", &project.start_level},
             {"levels", &project.levels},
             {"prefabs", &project.prefabs},
@@ -60,6 +62,10 @@ bool IsProjectVersion(const std::string& version) {
         start = end + 1;
     }
     return numbers <= 4;
+}
+
+bool IsEngineVersion(const std::string& version) {
+    return IsProjectVersion(version) && std::count(version.begin(), version.end(), '.') == 2;
 }
 
 std::string Project::GetPath(const std::string& relative) const {
@@ -122,6 +128,10 @@ bool ParseProject(const std::string& text, Project& project, std::string& error)
     }
     if (!IsProjectVersion(parsed.version)) {
         error = "\"version\" takes one to four numbers up to 65535 with dots between them, not \"" + parsed.version + "\"";
+        return false;
+    }
+    if (!parsed.engine.empty() && !IsEngineVersion(parsed.engine)) {
+        error = "\"engine\" takes the engine's version, three numbers with dots between them, not \"" + parsed.engine + "\"";
         return false;
     }
     project = std::move(parsed);

@@ -6,15 +6,20 @@
 # (those whose license does not allow them to be given away), cooked fresh from
 # ..\poligon-assets\source together with the land of tools\forest_scene\forest.level, and
 # packed into one archive. Needs the release build (tools\package.ps1 makes it).
-# Usage:  powershell -ExecutionPolicy Bypass -File tools\package_assets.ps1 [-Version 0.1.0] [-Zip]
+# Usage:  powershell -ExecutionPolicy Bypass -File tools\package_assets.ps1 [-Version X.Y.Z] [-Zip]
+# (the version: project()'s in CMakeLists.txt when left out)
 param(
-    [string]$Version = '0.1.0',
+    [string]$Version = '',
     [string[]]$Exclude = @('animals/fox'),
     [switch]$Zip
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if (-not $Version) {
+    . (Join-Path $PSScriptRoot 'engine_version.ps1')
+    $Version = Get-EngineVersion
+}
 $sources = Join-Path (Split-Path -Parent $root) 'poligon-assets\source'
 $cooker = Join-Path $root 'build\release\bin\asset_cooker.exe'
 $out = Join-Path $root 'build\release_package'

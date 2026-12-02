@@ -1,0 +1,28 @@
+# One test of a game (poligon_add_game_tests in PoligonGame.cmake): plays it without a window and compares
+# the state hash it comes to with the one saved.
+#   cmake -DPROGRAM=<the game> -DARGUMENTS=<its arguments, | between them> -DEXPECTED=<saved hash>
+#         -DMEASURED=<what it came to, for poligon upgrade> [-DUPDATE=ON] [-DUPDATE_COMMAND=<text>] -P PoligonGameTest.cmake
+string(REPLACE "|" ";" arguments "${ARGUMENTS}")
+get_filename_component(folder "${PROGRAM}" DIRECTORY)
+execute_process(COMMAND "${PROGRAM}" ${arguments} WORKING_DIRECTORY "${folder}" RESULT_VARIABLE code OUTPUT_VARIABLE output ERROR_VARIABLE output)
+if(NOT code EQUAL 0)
+  message(FATAL_ERROR "${PROGRAM} ended with ${code}:\n${output}")
+endif()
+if(NOT output MATCHES "state_hash=([0-9a-f]+)")
+  message(FATAL_ERROR "${PROGRAM} printed no state_hash:\n${output}")
+endif()
+set(measured "${CMAKE_MATCH_1}")
+set(saved "")
+if(EXISTS "${EXPECTED}")
+  file(READ "${EXPECTED}" saved)
+  string(STRIP "${saved}" saved)
+endif()
+file(WRITE "${MEASURED}" "saved ${saved}\nmeasured ${measured}\n")
+if(UPDATE OR saved STREQUAL "")
+  file(WRITE "${EXPECTED}" "${measured}\n")
+  message(STATUS "saved ${measured} into ${EXPECTED}")
+elseif(NOT saved STREQUAL measured)
+  message(FATAL_ERROR "the state hash is ${measured}, ${EXPECTED} has ${saved}. If the change is meant: ${UPDATE_COMMAND}")
+else()
+  message(STATUS "state hash ${measured}, as saved")
+endif()

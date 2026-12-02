@@ -36,6 +36,8 @@ add_library(poligon_editor STATIC
   editor_camera.cpp
   editor_land.cpp
   project_template.cpp
+  engine_versions.cpp
+  upgrade.cpp
 )
 target_link_libraries(poligon_editor PUBLIC poligon_scene poligon_debug)
 # advapi32 (Windows): who may open the local connection.

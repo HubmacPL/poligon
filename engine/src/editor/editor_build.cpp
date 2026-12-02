@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "json_writer.h"
+#include "poligon/core/version.h"
 #include "poligon/editor/project_template.h"
 #include "script_template.h"
 
@@ -157,6 +158,11 @@ bool EditorApp::NeedsBuild() const {
 }
 
 bool EditorApp::StartBuild(std::string& error) {
+    if (!engine_moved_to_.empty()) {
+        error = "the project is on Poligon " + engine_moved_to_ + " now, and this editor is " + GetEngineVersionString() +
+                ": open the project again (its version's editor takes over)";
+        return false;
+    }
     if (project_.module.empty()) {
         error = project_.path.empty() ? "no project is open" : "the project has no module (a line \"module\" in " + project_.path + ")";
         return false;

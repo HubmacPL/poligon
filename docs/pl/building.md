@@ -161,7 +161,7 @@ add_test(NAME my_game_runs COMMAND my_game --headless --ticks 60)
 ```json
 {
   "name": "my-game",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "builtin-baseline": "e456309491fd875487bf02b8a0dca76c1b1b00cc",
   "dependencies": [
     {
@@ -203,16 +203,16 @@ Konfiguracja z toolchainem vcpkg, tak jak w konfiguracjach Poligonu (`CMAKE_TOOL
 
 ## Paczka deweloperska (poligon-dev)
 
-`tools\package_dev.ps1 [-Version 0.1.0]` tworzy `build\release_package\poligon-dev-WERSJA-windows-x64.zip` (180 MB, po rozpakowaniu 830 MB). Z nią gra buduje się bez źródeł Poligonu i bez vcpkg, na samym Visual Studio 2022:
+`tools\package_dev.ps1 [-Install]` tworzy `build\release_package\poligon-dev-WERSJA-windows-x64.zip` (180 MB, po rozpakowaniu 830 MB), gdzie WERSJA to ta z `project()` w `CMakeLists.txt`, jedynego miejsca, które trzyma wersję silnika (także w `poligon-version.txt` paczki i każdego folderu buildu). `-Install` kładzie ją potem do `C:\Poligon\WERSJA` (`poligon install`; nigdy na folder, który już jest): wersje obok siebie i przenoszenie gry między nimi są w [project.md](project.md), Wersje silnika. Z nią gra buduje się bez źródeł Poligonu i bez vcpkg, na samym Visual Studio 2022:
 
 ```cmake
-find_package(poligon 0.1 CONFIG REQUIRED)
+find_package(poligon CONFIG REQUIRED)
 add_executable(my_game main.cpp)
 target_link_libraries(my_game PRIVATE poligon_runtime)   # poligon_engine dla narzędzi, które gotują
 poligon_copy_runtime(my_game)                            # biblioteki DLL obok programu
 ```
 
-konfigurowana z `-DCMAKE_PREFIX_PATH=<rozpakowany folder>`, bez pliku toolchain. Cele mają te same nazwy co przy `add_subdirectory`, więc gra przechodzi na paczkę przez zamianę tej jednej linii i dopisanie `poligon_copy_runtime`. Kompletna gra tego rodzaju to `example_game\` w paczce (`tools\package_dev\example_game`).
+konfigurowana z `-DCMAKE_PREFIX_PATH=<rozpakowany folder>`, bez pliku toolchain. `find_package` bierze każdą wersję od żądanej w górę (`AnyNewerVersion`): na jakiej wersji stoi gra, mówi wiersz `engine` jej pliku projektu, nie to miejsce. Cele mają te same nazwy co przy `add_subdirectory`, więc gra przechodzi na paczkę przez zamianę tej jednej linii i dopisanie `poligon_copy_runtime`. Kompletna gra tego rodzaju to `example_game\` w paczce (`tools\package_dev\example_game`).
 
 | Budowa gry | Biblioteki |
 |---|---|
@@ -230,7 +230,7 @@ konfigurowana z `-DCMAKE_PREFIX_PATH=<rozpakowany folder>`, bez pliku toolchain.
 
 ## Paczki wydania
 
-`tools\package.ps1 [-Version 0.1.0]` buduje konfigurację `release` i pakuje
+`tools\package.ps1` buduje konfigurację `release` i pakuje
 `build\release_package\poligon-WERSJA-windows-x64.zip`: `forest_scene`, `toy`, `model_viewer`,
 `asset_cooker`, wszystkie przykłady, DLL z `build\release\bin`, `assets.txt` i `forest.level`
 sceny `forest_scene`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, teksty licencji bibliotek
@@ -247,7 +247,7 @@ funkcji).
   statycznym tripletem i zmiany naszych portów DLL (Jolt, ozz-animation), a każdy DLL niósłby
   własną kopię środowiska; pakiet redystrybucyjny jest już na większości komputerów z Windows.
 
-`tools\package_assets.ps1 [-Version 0.1.0] [-Exclude NAZWY] [-Zip]` robi archiwum zasobów
+`tools\package_assets.ps1 [-Version X.Y.Z] [-Exclude NAZWY] [-Zip]` (bez niej wersja silnika) robi archiwum zasobów
 (zob. [assets.md](assets.md)).
 
 ## Układ silnika

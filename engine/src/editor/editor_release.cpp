@@ -7,6 +7,8 @@
 #include <thread>
 
 #include "json_writer.h"
+#include "poligon/core/version.h"
+#include "poligon/editor/engine_versions.h"
 #include "poligon/editor/release.h"
 
 namespace poligon {
@@ -44,12 +46,25 @@ std::string FindLastLine(const std::string& text, const std::string& start) {
 } // namespace
 
 std::string EditorApp::GetReleaseStep() const {
-    return FindLastLine(releaser_.GetOutput(), "release: ");
+    return FindLastLine(releaser_.GetOutput(), tool_job_ + ": ");
 }
 
 void EditorApp::FinishRelease() {
     R result;
     FillReleaseResult(result);
+    if (tool_job_ == "upgrade") {
+        // The project file has another version (or not, when it was refused).
+        Project changed;
+        std::string error;
+        if (LoadProject(project_.path, changed, error)) {
+            if (changed.engine != project_.engine || changed.engine_folder != project_.engine_folder) {
+                engine_moved_to_ = changed.engine;
+            }
+            project_ = changed;
+        }
+        Say("upgrade: " + (result.ok ? result.message : result.error.reason), !result.ok);
+        return;
+    }
     if (releaser_.GetState() == BuildRunner::State::Failed) {
         build_messages_ = releaser_.GetMessages();
         closed_windows_.erase("Problems");
@@ -59,7 +74,40 @@ void EditorApp::FinishRelease() {
     Say("release: " + (stopped ? std::string("stopped") : result.ok ? result.message : result.error.reason), !result.ok && !stopped);
 }
 
+void EditorApp::FillUpgradeResult(CommandResult& result) const {
+    const std::string output = releaser_.GetOutput();
+    const std::string json = FindLastLine(output, "UPGRADE ");
+    const BuildRunner::State state = releaser_.GetState();
+    const std::string step = FindLastLine(output, "upgrade: ");
+    const char* name = state == BuildRunner::State::Running ? "running" : state == BuildRunner::State::Stopped ? "stopped" : json.empty() ? "failed" : "ended";
+    JsonWriter writer;
+    writer.BeginObject().Key("state").Text(name).Key("step").Text(step).Key("report").Raw(json.empty() ? "null" : json).EndObject();
+    result.data = writer.GetText();
+    if (state == BuildRunner::State::Running) {
+        result.message = step.empty() ? "starting" : step;
+    } else if (state == BuildRunner::State::Succeeded) {
+        result.message = step + "; this editor is Poligon " + GetEngineVersionString() + ": open the project again, and its version's editor takes over";
+    } else if (state == BuildRunner::State::Stopped) {
+        result.Fail("the upgrade was stopped");
+    } else {
+        const std::string refused = FindLastLine(output, "poligon: no upgrade: ");
+        const std::string first = FindLastLine(output, "to fix: ");
+        result.Fail(!refused.empty() ? refused : !step.empty() ? step + (first.empty() ? "" : "; last to fix: " + first) : output.substr(output.size() > 1500 ? output.size() - 1500 : 0));
+        for (const BuildMessage& message : releaser_.GetMessages()) {
+            if (message.is_error) {
+                result.error.file = message.file;
+                result.error.line = message.line;
+                break;
+            }
+        }
+    }
+}
+
 void EditorApp::FillReleaseResult(CommandResult& result) const {
+    if (tool_job_ == "upgrade") {
+        FillUpgradeResult(result);
+        return;
+    }
     const std::string output = releaser_.GetOutput();
     const std::string json = FindLastLine(output, "RELEASE ");
     const BuildRunner::State state = releaser_.GetState();
@@ -137,6 +185,7 @@ void EditorApp::AddReleaseCommands() {
                        }
                        line += call.GetBool("zip") ? " --zip" : "";
                        line += call.GetBool("test", true) ? "" : " --no-test";
+                       tool_job_ = "release";
                        releaser_.StartProgram(project_.folder, line);
                        const bool from_outside = answering_;
                        if (!call.GetBool("wait", from_outside || headless_ || call.author == "script")) {
@@ -160,6 +209,78 @@ void EditorApp::AddReleaseCommands() {
     commands_.Add({"release.status", "Release's state", "What the release is doing, or what came out of the last one.", CommandKind::Query, {}, "", [this](CommandCall&, R& result) {
                        R status;
                        FillReleaseResult(status);
+                       result.data = status.data;
+                       result.message = status.ok ? status.message : status.error.reason;
+                   }});
+
+    commands_.Add({"engine.version", "Engine's version", "This editor's version of Poligon, the one the project is on, and the installed ones.", CommandKind::Query, {}, "",
+                   [this](CommandCall&, R& result) {
+                       const std::string own = GetProgramEngineFolder(program_);
+                       JsonWriter json;
+                       json.BeginObject().Key("editor").Text(GetEngineVersionString()).Key("editor_folder").Text(own);
+                       json.Key("project").Raw(project_.path.empty() ? "null" : ProjectEngineToJson(project_));
+                       json.Key("installed").Raw(InstalledEnginesToJson()).EndObject();
+                       result.data = json.GetText();
+                       result.message = "this editor: Poligon " + std::string(GetEngineVersionString()) + (own.empty() ? "" : " in " + own);
+                       if (!project_.engine_folder.empty()) {
+                           result.message += "\nthe project: engine_folder " + project_.engine_folder + (project_.engine.empty() ? "" : " (its version " + project_.engine + ")");
+                       } else if (!project_.engine.empty()) {
+                           result.message += "\nthe project: Poligon " + project_.engine;
+                       }
+                       result.message += "\ninstalled: " + ListInstalledEngineNames();
+                   }});
+    commands_.Add({"engine.upgrade", "Move to a version", "Moves the game to another installed version of Poligon, as \"poligon upgrade\": builds it there and runs its tests. "
+                   "A game that fails stays on the new version, with what is to be fixed. Then the project is opened again, by that version's editor.",
+                   CommandKind::File,
+                   {Argument("version", "text", "the version, installed (engine.version lists them)", true), Argument("test", "bool", "0: without the game's tests", false, "1"),
+                    Argument("wait", "bool", "1: answers when it has ended", false, "1 from another program, 0 in the window")},
+                   "", [this, has_project](CommandCall& call, R& result) {
+                       if (!has_project(result)) {
+                           return;
+                       }
+                       if (document_.IsDirty()) {
+                           result.Fail("the level is not saved: the game's tests play the files (level.save)");
+                           return;
+                       }
+                       if (releaser_.IsRunning() || builder_.IsRunning()) {
+                           result.Fail(releaser_.IsRunning() ? "a release or an upgrade is being made" : "a build is running");
+                           return;
+                       }
+                       const std::string version = call.Get("version");
+                       if (!IsEngineVersion(version)) {
+                           result.Fail("\"" + version + "\" is no version (three numbers: 0.3.0); installed: " + ListInstalledEngineNames());
+                           result.error.argument = "version";
+                           return;
+                       }
+                       std::error_code ec;
+                       const fs::path tool = fs::path(program_).parent_path() / "poligon.exe";
+                       if (!fs::exists(tool, ec)) {
+                           result.Fail("there is no " + tool.string());
+                           return;
+                       }
+                       std::string line = "\"" + tool.string() + "\" upgrade " + version + " \"" + project_.path + "\" --json";
+                       line += call.GetBool("test", true) ? "" : " --no-test";
+                       tool_job_ = "upgrade";
+                       releaser_.StartProgram(project_.folder, line);
+                       const bool from_outside = answering_;
+                       if (!call.GetBool("wait", from_outside || headless_ || call.author == "script")) {
+                           result.message = "moving the game to Poligon " + version;
+                       } else if (from_outside) {
+                           answer_after_release_ = true;
+                       } else {
+                           while (releaser_.IsRunning()) {
+                               std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                           }
+                           FillUpgradeResult(result);
+                       }
+                   }});
+    commands_.Add({"engine.status", "Upgrade's state", "What the upgrade is doing, or what came out of the last one.", CommandKind::Query, {}, "", [this](CommandCall&, R& result) {
+                       R status;
+                       if (tool_job_ == "upgrade") {
+                           FillUpgradeResult(status);
+                       } else {
+                           status.message = "no upgrade was made";
+                       }
                        result.data = status.data;
                        result.message = status.ok ? status.message : status.error.reason;
                    }});

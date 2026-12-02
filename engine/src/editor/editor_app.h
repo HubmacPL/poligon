@@ -172,6 +172,7 @@ private:
     void FinishRelease();
     void FillReleaseResult(CommandResult& result) const;
     void AddReleaseCommands();
+    void FillUpgradeResult(CommandResult& result) const;
     void ReleaseWindow();
 
     void ProblemsWindow();
@@ -326,7 +327,10 @@ private:
     bool waiting_json_ = false;
     CommandCall waiting_call_;
     BuildRunner builder_;
-    BuildRunner releaser_;  // "poligon release"
+    BuildRunner releaser_;  // "poligon release", or "poligon upgrade" (tool_job_)
+    std::string tool_job_ = "release";
+    // The version the project was moved to by engine.upgrade: this editor builds its code no more.
+    std::string engine_moved_to_;
     bool answer_after_release_ = false;
     bool waiting_for_release_ = false;
     std::string release_edit_;  // the field being written in

@@ -39,9 +39,11 @@ if(poligon_kind STREQUAL "release")
   # includes, and the CMake functions.
   install(FILES $<TARGET_FILE_DIR:poligon_shader_tool>/dxcompiler.dll DESTINATION tools)
   install(DIRECTORY ${PROJECT_SOURCE_DIR}/engine/src/render/shaders/internal/ DESTINATION shaders/internal)
-  install(FILES ${PROJECT_SOURCE_DIR}/cmake/PoligonShaders.cmake ${PROJECT_SOURCE_DIR}/cmake/PoligonGame.cmake DESTINATION cmake)
+  install(FILES ${PROJECT_SOURCE_DIR}/cmake/PoligonShaders.cmake ${PROJECT_SOURCE_DIR}/cmake/PoligonGame.cmake ${PROJECT_SOURCE_DIR}/cmake/PoligonGameTest.cmake
+          DESTINATION cmake)
   install(EXPORT poligonTools DESTINATION cmake)
   write_basic_package_version_file(${CMAKE_BINARY_DIR}/poligonConfigVersion.cmake
-                                   VERSION ${PROJECT_VERSION} COMPATIBILITY SameMinorVersion)
+                                   VERSION ${PROJECT_VERSION} COMPATIBILITY AnyNewerVersion)
   install(FILES ${CMAKE_SOURCE_DIR}/cmake/poligonConfig.cmake ${CMAKE_BINARY_DIR}/poligonConfigVersion.cmake DESTINATION cmake)
+  install(FILES ${CMAKE_BINARY_DIR}/poligon-version.txt DESTINATION .)
 endif()

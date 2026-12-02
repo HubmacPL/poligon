@@ -161,7 +161,7 @@ add_test(NAME my_game_runs COMMAND my_game --headless --ticks 60)
 ```json
 {
   "name": "my-game",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "builtin-baseline": "e456309491fd875487bf02b8a0dca76c1b1b00cc",
   "dependencies": [
     {
@@ -203,16 +203,16 @@ Configure with vcpkg's toolchain, as Poligon's presets do (`CMAKE_TOOLCHAIN_FILE
 
 ## Development package (poligon-dev)
 
-`tools\package_dev.ps1 [-Version 0.1.0]` makes `build\release_package\poligon-dev-VERSION-windows-x64.zip` (180 MB, 830 MB unpacked). With it a game is built without Poligon's source and without vcpkg, on Visual Studio 2022 alone:
+`tools\package_dev.ps1 [-Install]` makes `build\release_package\poligon-dev-VERSION-windows-x64.zip` (180 MB, 830 MB unpacked), VERSION being `project()`'s in `CMakeLists.txt`, the one place that holds the engine's version (also in `poligon-version.txt` of the package and of every build folder). `-Install` then puts it into `C:\Poligon\VERSION` (`poligon install`; never over a folder that is there): versions side by side and a game moved between them are in [project.md](project.md), Engine versions. With it a game is built without Poligon's source and without vcpkg, on Visual Studio 2022 alone:
 
 ```cmake
-find_package(poligon 0.1 CONFIG REQUIRED)
+find_package(poligon CONFIG REQUIRED)
 add_executable(my_game main.cpp)
 target_link_libraries(my_game PRIVATE poligon_runtime)   # poligon_engine for tools that cook
 poligon_copy_runtime(my_game)                            # the DLLs, next to the program
 ```
 
-configured with `-DCMAKE_PREFIX_PATH=<the unpacked folder>`, and no toolchain file. The targets have the same names as with `add_subdirectory`, so a game switches by replacing that one line and adding `poligon_copy_runtime`. `example_game\` in the package is a complete one (`tools\package_dev\example_game`).
+configured with `-DCMAKE_PREFIX_PATH=<the unpacked folder>`, and no toolchain file. `find_package` takes any version from the one asked for up (`AnyNewerVersion`): which version a game is on is said by its project file's line `engine`, not here. The targets have the same names as with `add_subdirectory`, so a game switches by replacing that one line and adding `poligon_copy_runtime`. `example_game\` in the package is a complete one (`tools\package_dev\example_game`).
 
 | The game's build | Libraries |
 |---|---|
@@ -230,7 +230,7 @@ configured with `-DCMAKE_PREFIX_PATH=<the unpacked folder>`, and no toolchain fi
 
 ## Release packages
 
-`tools\package.ps1 [-Version 0.1.0]` builds the `release` preset and packs
+`tools\package.ps1` builds the `release` preset and packs
 `build\release_package\poligon-VERSION-windows-x64.zip`: `forest_scene`, `toy`, `model_viewer`,
 `asset_cooker`, every example, the DLLs from `build\release\bin`, `forest_scene`'s `assets.txt`
 and `forest.level`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, the license texts of the libraries
@@ -247,7 +247,7 @@ then show addresses without function names).
   (Jolt, ozz-animation) changed, and each DLL would carry its own copy of the runtime; the
   redistributable is on most Windows computers already.
 
-`tools\package_assets.ps1 [-Version 0.1.0] [-Exclude NAMES] [-Zip]` makes the asset archive
+`tools\package_assets.ps1 [-Version X.Y.Z] [-Exclude NAMES] [-Zip]` (the engine's version when left out) makes the asset archive
 (see [assets.md](assets.md)).
 
 ## Engine layout

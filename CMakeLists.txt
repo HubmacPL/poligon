@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.28)
 
-project(poligon VERSION 0.1.0 LANGUAGES CXX)
+# The engine's version: here and nowhere else (docs/en/project.md, Engine versions). The code
+# (poligon/core/version.h), the package's folder and poligon-version.txt take it from here.
+project(poligon VERSION 0.2.0 LANGUAGES CXX)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "Poligon supports only MSVC (Visual Studio 2022) targeting x64.")
@@ -87,7 +89,12 @@ if(PROJECT_IS_TOP_LEVEL AND POLIGON_BUILD_TOOLS AND NOT POLIGON_INSTALL AND NOT 
     file(TOUCH ${CMAKE_BINARY_DIR}/licenses)
   endif()
   include(CMakePackageConfigHelpers)
-  write_basic_package_version_file(${CMAKE_BINARY_DIR}/cmake/poligonConfigVersion.cmake COMPATIBILITY SameMinorVersion)
+  # Which version a game is on is said by its project file (the line "engine"), not by find_package.
+  write_basic_package_version_file(${CMAKE_BINARY_DIR}/cmake/poligonConfigVersion.cmake COMPATIBILITY AnyNewerVersion)
+endif()
+# What version a folder of Poligon is, for the tools that look at it (a build folder or a package).
+if(PROJECT_IS_TOP_LEVEL)
+  file(WRITE ${CMAKE_BINARY_DIR}/poligon-version.txt "${PROJECT_VERSION}\n")
 endif()
 if(POLIGON_INSTALL)
   include(cmake/PoligonInstall.cmake)

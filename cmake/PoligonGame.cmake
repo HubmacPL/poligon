@@ -10,6 +10,8 @@
 # the CMakeLists.txt when it is there).
 #
 # Used by games through find_package(poligon) and by Poligon's own examples.
+set(POLIGON_GAME_TEST_SCRIPT ${CMAKE_CURRENT_LIST_DIR}/PoligonGameTest.cmake)
+
 function(poligon_add_game name)
   cmake_parse_arguments(game "" "MAIN;INCLUDE;PROJECT" "SOURCES" ${ARGN})
   add_library(${name}_code OBJECT ${game_SOURCES})
@@ -43,6 +45,55 @@ function(poligon_add_game name)
     target_link_libraries(${name}_module PRIVATE poligon_dev flecs::flecs)
     # Only the .pdb's name in the DLL: a copy that is loaded takes the copy of the .pdb beside it.
     target_link_options(${name}_module PRIVATE /PDBALTPATH:%_PDB%)
+  endif()
+endfunction()
+
+# poligon_add_game_tests(NAME [TICKS n] [PROJECT file] [EXPECTED folder])
+#
+# The game's tests in CTest (docs/en/project.md, A game's tests), what "poligon upgrade" runs:
+#   NAME_level_LEVEL     every levels/*.level played without a window for TICKS ticks (120)
+#   NAME_replay_FILE     every tests/recordings/*.txt replayed on the start level, as long as it lasts
+# each to the state hash saved in EXPECTED (tests/expected) as TEST.BUILD_TYPE.hash: the debug and the
+# optimized builds of flecs make different entity numbers. A test without a saved value saves it and passes.
+# What each came to is written into BUILD/poligon_tests/TEST.txt. The target NAME_update_expected plays them
+# all and saves what they come to now, when a change of the state is meant.
+function(poligon_add_game_tests name)
+  cmake_parse_arguments(tests "" "TICKS;PROJECT;EXPECTED" "" ${ARGN})
+  if(NOT tests_TICKS)
+    set(tests_TICKS 120)
+  endif()
+  if(NOT tests_PROJECT)
+    set(tests_PROJECT ${CMAKE_CURRENT_SOURCE_DIR}/${name}.poligon)
+  endif()
+  if(NOT tests_EXPECTED)
+    set(tests_EXPECTED ${CMAKE_CURRENT_SOURCE_DIR}/tests/expected)
+  endif()
+  file(GLOB levels CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/levels/*.level)
+  list(FILTER levels EXCLUDE REGEX "\\.play\\.level$")
+  file(GLOB recordings CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/recordings/*.txt)
+  set(cases "")
+  foreach(level ${levels})
+    get_filename_component(stem ${level} NAME_WE)
+    list(APPEND cases "level_${stem}|--headless|--ticks|${tests_TICKS}|--project|${tests_PROJECT}|--level|${level}")
+  endforeach()
+  foreach(recording ${recordings})
+    get_filename_component(stem ${recording} NAME_WE)
+    list(APPEND cases "replay_${stem}|--headless|--replay|${recording}|--project|${tests_PROJECT}")
+  endforeach()
+  set(update "")
+  foreach(case ${cases})
+    string(FIND "${case}" "|" bar)
+    string(SUBSTRING "${case}" 0 ${bar} test)
+    math(EXPR bar "${bar} + 1")
+    string(SUBSTRING "${case}" ${bar} -1 arguments)
+    set(command ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:${name}> "-DARGUMENTS=${arguments}"
+        "-DEXPECTED=${tests_EXPECTED}/${test}.${CMAKE_BUILD_TYPE}.hash" "-DMEASURED=${CMAKE_BINARY_DIR}/poligon_tests/${name}_${test}.txt"
+        "-DUPDATE_COMMAND=cmake --build ${CMAKE_BINARY_DIR} --target ${name}_update_expected")
+    add_test(NAME ${name}_${test} COMMAND ${command} -P ${POLIGON_GAME_TEST_SCRIPT})
+    list(APPEND update COMMAND ${command} -DUPDATE=ON -P ${POLIGON_GAME_TEST_SCRIPT})
+  endforeach()
+  if(update)
+    add_custom_target(${name}_update_expected ${update} DEPENDS ${name} VERBATIM)
   endif()
 endfunction()
 
