@@ -51,6 +51,7 @@ LandFromMaps::LandFromMaps(const TerrainMaps& maps, double patch_size, const glm
     info.spacing = height.spacing;
     info.map_spacing = maps.map_spacing;
     info.lakes = maps.lakes;
+    info.rivers = maps.rivers;
     info.map_names = maps.ListMaps();
     info.background = MakeCoarseHeightMap(height, step);
     info.occlusion_floor = MakeOcclusionFloor(height, step);

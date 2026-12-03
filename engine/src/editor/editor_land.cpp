@@ -227,6 +227,12 @@ std::string MakePlantKey(const Level& level) {
     return key;
 }
 
+std::string FormatWidth(float value) {
+    char text[40];
+    std::snprintf(text, sizeof(text), "%.6g", static_cast<double>(value));
+    return text;
+}
+
 // A text field that gives its value when Enter is pressed or the field is left.
 bool TextField(const char* label, std::string& value) {
     char buffer[128];
@@ -984,21 +990,146 @@ void EditorLand::PlantsTab() {
     }
 }
 
+// The rivers in the Water tab: each with its settings, its points' widths and levels, and its profile as the land made it.
+void EditorLand::RiversInTab(const std::vector<WaterShape>& shapes, const std::vector<size_t>& rivers) {
+    const Level& level = document_.GetLevel();
+    ImGui::SeparatorText("Rivers");
+    ui_.Button("water.draw", {{"on", drawing_river_ ? "0" : "1"}, {"kind", "river"}}, drawing_river_ ? "stop drawing" : "draw a river");
+    ImGui::SameLine();
+    std::string width = FormatWidth(river_width_);
+    ImGui::SetNextItemWidth(70.0f);
+    if (TextField("width (m)", width)) {
+        ui_.Run("water.draw", {{"on", drawing_river_ ? "1" : "0"}, {"kind", "river"}, {"width", width}});
+    }
+    ImGui::TextDisabled(drawing_river_ ? "%d points from the source; Enter ends it" : "click its axis from the source; levels come from its banks", static_cast<int>(drawn_points_.size()));
+    const auto number = [](bool has, float value) {
+        char text[40];
+        std::snprintf(text, sizeof(text), "%.6g", static_cast<double>(value));
+        return has ? std::string(text) : std::string();
+    };
+    for (size_t i = 0; i < rivers.size(); ++i) {
+        const WaterShape& shape = shapes[rivers[i]];
+        const std::string index = std::to_string(i);
+        char label[96];
+        std::snprintf(label, sizeof(label), "river %d: %d points, %s bed", static_cast<int>(i), static_cast<int>(shape.points.size()), GetWaterBedName(shape.bed));
+        ImGui::PushID(static_cast<int>(2000 + i));
+        ui_.Selectable("water.select", {{"river", selected_river_ == static_cast<int>(i) ? "-1" : index}}, label, selected_river_ == static_cast<int>(i));
+        if (selected_river_ != static_cast<int>(i)) {
+            ImGui::PopID();
+            continue;
+        }
+        ImGui::Indent();
+        std::string text = number(shape.has_depth, shape.depth);
+        if (TextField(("depth (empty: " + number(true, level.land.water_depth) + ")").c_str(), text)) {
+            ui_.Run("water.set_river", {{"river", index}, {"depth", text}});
+        }
+        text = number(shape.has_shore, shape.shore);
+        if (TextField(("shore (empty: " + number(true, level.land.water_shore) + ")").c_str(), text)) {
+            ui_.Run("water.set_river", {{"river", index}, {"shore", text}});
+        }
+        if (ImGui::BeginCombo("bed", GetWaterBedName(shape.bed))) {
+            for (const char* bed : {"default", "dish", "natural"}) {
+                ui_.Selectable("water.set_river", {{"river", index}, {"bed", bed}}, bed, std::string(bed) == GetWaterBedName(shape.bed));
+            }
+            ImGui::EndCombo();
+        }
+        // Each point's width and level (empty: from its banks); the source and the mouth at least can be given.
+        for (size_t k = 0; k < shape.points.size(); ++k) {
+            ImGui::PushID(static_cast<int>(k));
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s %d", k == 0 ? "source" : k + 1 == shape.points.size() ? "mouth" : "point", static_cast<int>(k));
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(70.0f);
+            text = number(true, shape.widths[k]);
+            if (TextField("width", text)) {
+                ui_.Run("water.set_river_point", {{"river", index}, {"point", std::to_string(k)}, {"width", text}});
+            }
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(80.0f);
+            text = number(!std::isnan(shape.levels[k]), shape.levels[k]);
+            if (TextField("level", text)) {
+                ui_.Run("water.set_river_point", {{"river", index}, {"point", std::to_string(k)}, {"level", text}});
+            }
+            ImGui::PopID();
+        }
+        // Its profile as the land made it: the ground under its axis and its water, from the source.
+        if (land_ != nullptr && i < land_->GetInfo().rivers.size() && land_->GetInfo().rivers[i].stations.size() >= 2) {
+            const River& made = land_->GetInfo().rivers[i];
+            const glm::dvec3 origin = land_->GetInfo().world_origin;
+            std::vector<float> water;
+            std::vector<float> ground;
+            for (const RiverStation& station : made.stations) {
+                water.push_back(station.level);
+                ground.push_back(static_cast<float>(land_->GetHeight(origin.x + static_cast<double>(station.position.x), origin.z + static_cast<double>(station.position.y)) - origin.y));
+            }
+            float low = std::min(*std::min_element(water.begin(), water.end()), *std::min_element(ground.begin(), ground.end()));
+            float high = std::max(*std::max_element(water.begin(), water.end()), *std::max_element(ground.begin(), ground.end()));
+            high = std::max(high, low + 1.0f);
+            const ImVec2 room(300.0f, 90.0f);
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            ImDrawList* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(at, ImVec2(at.x + room.x, at.y + room.y), IM_COL32(20, 20, 24, 255));
+            const auto plot = [&](const std::vector<float>& values, ImU32 color) {
+                for (size_t k = 1; k < values.size(); ++k) {
+                    const auto point = [&](size_t n) {
+                        return ImVec2(at.x + room.x * static_cast<float>(n) / static_cast<float>(values.size() - 1),
+                                      at.y + room.y * (1.0f - (values[n] - low) / (high - low)));
+                    };
+                    draw->AddLine(point(k - 1), point(k), color, 1.5f);
+                }
+            };
+            plot(ground, IM_COL32(170, 130, 80, 255));
+            plot(water, IM_COL32(80, 170, 255, 255));
+            ImGui::Dummy(room);
+            const float fall = [&made]() {
+                float steepest = 0.0f;
+                for (size_t k = 1; k < made.stations.size(); ++k) {
+                    const float run = glm::length(made.stations[k].position - made.stations[k - 1].position);
+                    steepest = std::max(steepest, run > 0.0f ? (made.stations[k - 1].level - made.stations[k].level) / run : 0.0f);
+                }
+                return steepest;
+            }();
+            ImGui::TextDisabled("level %.2f to %.2f m over %.0f m, water %.2f ha", static_cast<double>(water.front()), static_cast<double>(water.back()),
+                                static_cast<double>(GetRiverLength(made)), static_cast<double>(made.area / 10000.0f));
+            if (fall > 0.05f) {
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "falls up to %.0f%%: more than 5%% (rapids and falls are not made)", static_cast<double>(fall * 100.0f));
+            }
+            if (made.area > 2.0f * GetWaterShapeArea(shape)) {
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "its water spread past its banks: a level above them fills the ground lower than it");
+            }
+        }
+        ui_.SmallButton("water.remove_river", {{"river", index}}, "remove the river");
+        ImGui::TextDisabled("in the scene: drag a point or a square (its width); a click on the axis adds a point, Ctrl and a click takes one away");
+        ImGui::Unindent();
+        ImGui::PopID();
+    }
+}
+
 void EditorLand::WaterTab() {
     const Level& level = document_.GetLevel();
     ImGui::PushItemWidth(180.0f);
     if (level.land_source == LevelLandSource::Heights && !level.world.empty()) {
         ImGui::SeparatorText("Lakes (docs: land_import.h)");
-        ui_.Button("water.draw", {{"on", drawing_water_ ? "0" : "1"}}, drawing_water_ ? "stop drawing" : "draw a lake");
+        ui_.Button("water.draw", {{"on", drawing_water_ && !drawing_river_ ? "0" : "1"}, {"kind", "lake"}}, drawing_water_ && !drawing_river_ ? "stop drawing" : "draw a lake");
         ImGui::SameLine();
-        ImGui::TextDisabled(drawing_water_ ? "%d points; the first again or Enter closes it" : "click points on the land", static_cast<int>(drawn_points_.size()));
+        ImGui::TextDisabled(drawing_water_ && !drawing_river_ ? "%d points; the first again or Enter closes it" : "click points on the land", static_cast<int>(drawn_points_.size()));
         std::vector<WaterShape> shapes;
         std::string error;
         if (!document_.GetWaterText().empty() && !ParseWaterShapes(document_.GetWaterText(), shapes, error)) {
             ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s: %s", level.land.water.c_str(), error.c_str());
         }
+        std::vector<size_t> lake_shapes;
+        std::vector<size_t> river_shapes;
         for (size_t i = 0; i < shapes.size(); ++i) {
-            const WaterShape& shape = shapes[i];
+            (shapes[i].kind == WaterKind::Lake ? lake_shapes : river_shapes).push_back(i);
+        }
+        const auto number = [](bool has, float value) {
+            char text[40];
+            std::snprintf(text, sizeof(text), "%.6g", static_cast<double>(value));
+            return has ? std::string(text) : std::string();
+        };
+        for (size_t i = 0; i < lake_shapes.size(); ++i) {
+            const WaterShape& shape = shapes[lake_shapes[i]];
             const std::string index = std::to_string(i);
             char label[96];
             std::snprintf(label, sizeof(label), "lake %d: %d points, %.2f ha, %s bed", static_cast<int>(i), static_cast<int>(shape.points.size()),
@@ -1007,11 +1138,6 @@ void EditorLand::WaterTab() {
             ui_.Selectable("water.select", {{"lake", selected_lake_ == static_cast<int>(i) ? "-1" : index}}, label, selected_lake_ == static_cast<int>(i));
             if (selected_lake_ == static_cast<int>(i)) {
                 ImGui::Indent();
-                const auto number = [](bool has, float value) {
-                    char text[40];
-                    std::snprintf(text, sizeof(text), "%.6g", static_cast<double>(value));
-                    return has ? std::string(text) : std::string();
-                };
                 std::string text = number(shape.has_level, shape.level);
                 if (TextField("level (empty: from its shore)", text)) {
                     ui_.Run("water.set_lake", {{"lake", index}, {"level", text}});
@@ -1044,6 +1170,7 @@ void EditorLand::WaterTab() {
             ImGui::TextDisabled("water now: %d lakes, %.2f ha (it fills the ground lower than its level joined to it)", static_cast<int>(land_->GetInfo().lakes.size()),
                                 static_cast<double>(water / 10000.0f));
         }
+        RiversInTab(shapes, river_shapes);
         ImGui::SeparatorText("Look");
     }
     for (const auto& [name, value] : GetWaterMaterialSettings(level.water)) {

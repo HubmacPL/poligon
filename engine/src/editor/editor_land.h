@@ -12,6 +12,7 @@
 #include "poligon/editor/editor.h"
 #include "poligon/render/graphics_quality.h"
 #include "poligon/world/level_land.h"
+#include "poligon/world/water_shapes.h"
 
 namespace poligon {
 
@@ -67,17 +68,31 @@ public:
     // What land.status says: "none", "shown", "not built", "changed", "generating" or "cooking".
     std::string GetStatus() const;
 
-    // Lakes drawn on the land (water.* commands): an outline being drawn point by point (map positions), and the
-    // lake whose points are shown to be moved.
+    // Lakes and rivers drawn on the land (water.* commands): an outline or axis being drawn point by point (map
+    // positions), and the lake or river whose points are shown to be moved.
     bool IsDrawingWater() const { return drawing_water_ && land_ != nullptr; }
-    void SetDrawingWater(bool on) {
+    bool IsDrawingRiver() const { return drawing_river_; }
+    void SetDrawingWater(bool on, bool river = false) {
         drawing_water_ = on;
+        drawing_river_ = on && river;
         drawn_points_.clear();
         selected_lake_ = on ? -1 : selected_lake_;
+        selected_river_ = on ? -1 : selected_river_;
     }
     std::vector<glm::vec2>& GetDrawnPoints() { return drawn_points_; }
     int GetSelectedLake() const { return selected_lake_; }
-    void SelectLake(int lake) { selected_lake_ = lake; }
+    void SelectLake(int lake) {
+        selected_lake_ = lake;
+        selected_river_ = lake >= 0 ? -1 : selected_river_;
+    }
+    int GetSelectedRiver() const { return selected_river_; }
+    void SelectRiver(int river) {
+        selected_river_ = river;
+        selected_lake_ = river >= 0 ? -1 : selected_lake_;
+    }
+    // A new river's width, meters.
+    float GetRiverWidth() const { return river_width_; }
+    void SetRiverWidth(float width) { river_width_ = width; }
     // While a person drags a point of a lake the land is not built again.
     void SetHeld(bool held) { held_ = held; }
 
@@ -102,6 +117,7 @@ private:
     void GroundTab();
     void PlantsTab();
     void WaterTab();
+    void RiversInTab(const std::vector<WaterShape>& shapes, const std::vector<size_t>& rivers);
     void BrushTab();
     void ShowStrokes();
 
@@ -137,6 +153,9 @@ private:
     bool adding_ = false;
     bool added_ = false;
     bool drawing_water_ = false;
+    bool drawing_river_ = false;
+    int selected_river_ = -1;
+    float river_width_ = 8.0f;
     std::vector<glm::vec2> drawn_points_;
     int selected_lake_ = -1;
     bool held_ = false;

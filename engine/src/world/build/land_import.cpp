@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <sstream>
 
@@ -132,6 +133,417 @@ void Blur(std::vector<float>& values, int width, int depth, int reach) {
                 }
             }
         }
+    }
+}
+
+// --- Rivers (AddWater) ---
+
+// A station of a river while it is laid: its place, the unit vector to its left bank, its width, meters from the
+// source, its level, and the level given there.
+struct LaidStation {
+    glm::vec2 position{0.0f};
+    glm::vec2 left{0.0f};
+    float width = 0.0f;
+    float along = 0.0f;
+    float level = 0.0f;
+    bool given = false;
+    float given_level = 0.0f;
+    bool from_banks = false;  // its level is the ground around its water
+    float cap = std::numeric_limits<float>::infinity();  // which its level never passes: the lowest ground beside it
+};
+
+struct LaidRiver {
+    std::vector<LaidStation> stations;
+    WaterSettings settings;
+    // What its mouth and its source lie in: -1 nothing, else a lake (piece) or a river (lakes' count + river).
+    int mouth_in = -1;
+    int source_in = -1;
+    float mouth_at = 0.0f;   // meters along the river it ends in
+    float source_at = 0.0f;  // meters along the river it leaves
+};
+
+// Stations along a river's axis, a few meters apart (at most half its width, 1 to 20 m), its points among them.
+std::vector<LaidStation> MakeStations(const RiverInput& river, float spacing) {
+    std::vector<LaidStation> stations;
+    float along = 0.0f;
+    for (size_t i = 0; i + 1 < river.points.size(); ++i) {
+        const glm::vec2 a = river.points[i];
+        const glm::vec2 b = river.points[i + 1];
+        const float length = glm::length(b - a);
+        const float step = std::clamp(0.5f * std::min(river.widths[i], river.widths[i + 1]), std::max(spacing, 1.0f), 20.0f);
+        const int count = std::max(1, static_cast<int>(std::ceil(length / step)));
+        for (int k = 0; k < count; ++k) {
+            const float t = static_cast<float>(k) / static_cast<float>(count);
+            LaidStation station;
+            station.position = glm::mix(a, b, t);
+            station.width = glm::mix(river.widths[i], river.widths[i + 1], t);
+            station.along = along + length * t;
+            if (k == 0 && i < river.levels.size() && !std::isnan(river.levels[i])) {
+                station.given = true;
+                station.given_level = river.levels[i];
+            }
+            stations.push_back(station);
+        }
+        along += length;
+    }
+    LaidStation last;
+    last.position = river.points.back();
+    last.width = river.widths.back();
+    last.along = along;
+    if (!river.levels.empty() && !std::isnan(river.levels.back())) {
+        last.given = true;
+        last.given_level = river.levels.back();
+    }
+    stations.push_back(last);
+    for (size_t i = 0; i < stations.size(); ++i) {
+        const glm::vec2 from = stations[i > 0 ? i - 1 : i].position;
+        const glm::vec2 to = stations[i + 1 < stations.size() ? i + 1 : i].position;
+        const glm::vec2 along_axis = glm::length(to - from) > 1e-6f ? glm::normalize(to - from) : glm::vec2(1.0f, 0.0f);
+        stations[i].left = glm::vec2(-along_axis.y, along_axis.x);
+    }
+    return stations;
+}
+
+// A river's level at meters from its source (between its stations).
+float LevelAlong(const std::vector<LaidStation>& stations, float along) {
+    if (along <= stations.front().along) {
+        return stations.front().level;
+    }
+    for (size_t i = 1; i < stations.size(); ++i) {
+        if (along <= stations[i].along) {
+            const float span = stations[i].along - stations[i - 1].along;
+            return glm::mix(stations[i - 1].level, stations[i].level, span > 0.0f ? (along - stations[i - 1].along) / span : 0.0f);
+        }
+    }
+    return stations.back().level;
+}
+
+// The nearest place on a river's axis: meters from its source, the distance and the half width there.
+void NearestOnRiver(const std::vector<LaidStation>& stations, glm::vec2 point, float& along, float& distance, float& half_width) {
+    distance = std::numeric_limits<float>::infinity();
+    along = 0.0f;
+    half_width = 0.0f;
+    for (size_t i = 0; i + 1 < stations.size(); ++i) {
+        const glm::vec2 a = stations[i].position;
+        const glm::vec2 d = stations[i + 1].position - a;
+        const float t = std::clamp(glm::dot(point - a, d) / std::max(glm::dot(d, d), 1e-12f), 0.0f, 1.0f);
+        const float away = glm::length(point - (a + d * t));
+        if (away < distance) {
+            distance = away;
+            along = glm::mix(stations[i].along, stations[i + 1].along, t);
+            half_width = 0.5f * glm::mix(stations[i].width, stations[i + 1].width, t);
+        }
+    }
+}
+
+// Levels never rising downstream, ending at `mouth` when the river ends in another water, smoothed.
+void SettleLevels(std::vector<LaidStation>& stations, const float* source, const float* mouth) {
+    const auto pin = [&]() {
+        for (LaidStation& station : stations) {
+            station.level = station.given ? station.given_level : std::min(station.level, station.cap);
+        }
+        if (source != nullptr) {
+            stations.front().level = *source;
+        }
+        for (size_t i = 1; i < stations.size(); ++i) {
+            stations[i].level = std::min(stations[i].level, stations[i - 1].level);
+        }
+        if (mouth != nullptr) {
+            stations.back().level = *mouth;
+            for (size_t i = stations.size() - 1; i-- > 0;) {
+                stations[i].level = std::max(stations[i].level, stations[i + 1].level);
+            }
+        }
+    };
+    pin();
+    // A moving average over seven stations keeps the levels falling and takes the steps out of them.
+    std::vector<float> smoothed(stations.size());
+    for (size_t i = 0; i < stations.size(); ++i) {
+        double sum = 0.0;
+        int count = 0;
+        for (size_t j = i >= 3 ? i - 3 : 0; j <= std::min(stations.size() - 1, i + 3); ++j) {
+            sum += static_cast<double>(stations[j].level);
+            ++count;
+        }
+        smoothed[i] = static_cast<float>(sum / count);
+    }
+    for (size_t i = 0; i < stations.size(); ++i) {
+        stations[i].level = smoothed[i];
+    }
+    pin();
+}
+
+// Lays the rivers into the land after the lakes were dug: their levels (given, else from their banks in `source`, the
+// heights before anything was dug; joined to the water they end in), their beds dug under their water and their banks
+// cut down to 1 in 2. Gives per height point the river whose water it is (-1) and its level there; near a river (its
+// water and banks) that river and its level at the nearest place of its axis; and the rivers.
+void LayRivers(HeightMap& height, const HeightMap& source, const std::vector<int>& piece, const std::vector<float>& piece_levels,
+               const std::vector<RiverInput>& inputs, std::vector<int>& river_of, std::vector<float>& river_level, std::vector<int>& near_river,
+               std::vector<float>& near_level, std::vector<River>& rivers) {
+    const int width = height.width;
+    const int depth = height.depth;
+    const float spacing = height.spacing;
+    const auto at = [width](int x, int z) { return static_cast<size_t>(z) * static_cast<size_t>(width) + static_cast<size_t>(x); };
+    const auto cell_of = [&](glm::vec2 point, int& x, int& z) {
+        x = static_cast<int>(std::lround(point.x / spacing));
+        z = static_cast<int>(std::lround(point.y / spacing));
+        return x >= 0 && z >= 0 && x < width && z < depth;
+    };
+    const int lake_count = static_cast<int>(piece_levels.size());
+    std::vector<LaidRiver> laid(inputs.size());
+    for (size_t r = 0; r < inputs.size(); ++r) {
+        laid[r].settings = inputs[r].settings;
+        laid[r].stations = MakeStations(inputs[r], spacing);
+        std::vector<LaidStation>& stations = laid[r].stations;
+        // Given levels rule between the first and the last given one, along the axis; elsewhere the lower bank, just
+        // past half the width (laser data shows a river as a flat strip: its banks, not its bed).
+        int first = -1;
+        int last = -1;
+        for (size_t i = 0; i < stations.size(); ++i) {
+            if (stations[i].given) {
+                first = first < 0 ? static_cast<int>(i) : first;
+                last = static_cast<int>(i);
+            }
+        }
+        int before = -1;
+        for (size_t i = 0; i < stations.size(); ++i) {
+            LaidStation& station = stations[i];
+            if (station.given) {
+                station.level = station.given_level;
+                before = static_cast<int>(i);
+            } else if (first >= 0 && static_cast<int>(i) > first && static_cast<int>(i) < last) {
+                size_t after = i + 1;
+                while (!stations[after].given) {
+                    ++after;
+                }
+                const LaidStation& a = stations[static_cast<size_t>(before)];
+                const LaidStation& b = stations[after];
+                station.level = glm::mix(a.given_level, b.given_level, (station.along - a.along) / std::max(b.along - a.along, 1e-6f));
+            } else {
+                station.from_banks = true;  // a first guess, for how far the banks reach; then the ring around its water
+                const float reach = 0.5f * station.width + std::max(spacing, 1.0f);
+                const glm::vec2 l = station.position + station.left * reach;
+                const glm::vec2 r2 = station.position - station.left * reach;
+                station.level = std::min(source.GetHeight(l.x, l.y), source.GetHeight(r2.x, r2.y));
+            }
+        }
+    }
+    // The nearest river's edge for every point near one: inside it (below zero) its water, outside its bank.
+    river_of.assign(height.heights.size(), -1);
+    river_level.assign(height.heights.size(), 0.0f);
+    std::vector<float> edge(height.heights.size(), std::numeric_limits<float>::infinity());
+    std::vector<float> along_of(height.heights.size(), 0.0f);
+    std::vector<int> nearest(height.heights.size(), -1);
+    std::vector<float> half_of(height.heights.size(), 0.0f);
+    for (size_t r = 0; r < laid.size(); ++r) {
+        const std::vector<LaidStation>& stations = laid[r].stations;
+        for (size_t i = 0; i + 1 < stations.size(); ++i) {
+            const LaidStation& a = stations[i];
+            const LaidStation& b = stations[i + 1];
+            // The bank is cut down only as far as the ground stands above the water: 1 in 2.
+            const float cut = std::max(0.0f, std::max(source.GetHeight(a.position.x, a.position.y) - a.level, source.GetHeight(b.position.x, b.position.y) - b.level));
+            const float reach = 0.5f * std::max(a.width, b.width) + std::min(kRiverBankReach, 2.0f * cut + 2.0f * spacing);
+            const glm::vec2 low = glm::min(a.position, b.position) - glm::vec2(reach);
+            const glm::vec2 high = glm::max(a.position, b.position) + glm::vec2(reach);
+            const int x0 = std::max(0, static_cast<int>(std::floor(low.x / spacing)));
+            const int z0 = std::max(0, static_cast<int>(std::floor(low.y / spacing)));
+            const int x1 = std::min(width - 1, static_cast<int>(std::ceil(high.x / spacing)));
+            const int z1 = std::min(depth - 1, static_cast<int>(std::ceil(high.y / spacing)));
+            const glm::vec2 d = b.position - a.position;
+            const float length2 = std::max(glm::dot(d, d), 1e-12f);
+            for (int z = z0; z <= z1; ++z) {
+                for (int x = x0; x <= x1; ++x) {
+                    const glm::vec2 point(static_cast<float>(x) * spacing, static_cast<float>(z) * spacing);
+                    const float t = std::clamp(glm::dot(point - a.position, d) / length2, 0.0f, 1.0f);
+                    const float away = glm::length(point - (a.position + d * t)) - 0.5f * glm::mix(a.width, b.width, t);
+                    if (away > reach - 0.5f * std::min(a.width, b.width)) {
+                        continue;
+                    }
+                    const size_t c = at(x, z);
+                    if (away < edge[c]) {
+                        edge[c] = away;
+                        nearest[c] = static_cast<int>(r);
+                        along_of[c] = glm::mix(a.along, b.along, t);
+                        half_of[c] = 0.5f * glm::mix(a.width, b.width, t);
+                    }
+                }
+            }
+        }
+    }
+    // Its level where it comes from its banks: the lowest ground just past its water near each station (the points
+    // beside its water, as a lake's shore), so that it does not spill over a bank lower than the two beside its axis.
+    std::vector<std::vector<float>> ring(laid.size());
+    for (size_t r = 0; r < laid.size(); ++r) {
+        ring[r].assign(laid[r].stations.size(), std::numeric_limits<float>::infinity());
+    }
+    for (size_t c = 0; c < edge.size(); ++c) {
+        if (nearest[c] < 0 || edge[c] >= 0.0f || piece[c] >= 0) {
+            continue;
+        }
+        const int r = nearest[c];
+        const int px = static_cast<int>(c % static_cast<size_t>(width));
+        const int pz = static_cast<int>(c / static_cast<size_t>(width));
+        const int around[4][2] = {{px - 1, pz}, {px + 1, pz}, {px, pz - 1}, {px, pz + 1}};
+        for (const auto& [nx, nz] : around) {
+            if (nx < 0 || nz < 0 || nx >= width || nz >= depth) {
+                continue;
+            }
+            const size_t n = at(nx, nz);
+            if ((nearest[n] == r && edge[n] < 0.0f) || piece[n] >= 0) {
+                continue;
+            }
+            // Both stations around its own place on the axis: its level is mixed from theirs.
+            const std::vector<LaidStation>& stations = laid[static_cast<size_t>(r)].stations;
+            const float along = nearest[n] == r ? along_of[n] : along_of[c];
+            const auto found = std::lower_bound(stations.begin(), stations.end(), along, [](const LaidStation& station, float at) { return station.along < at; });
+            const size_t k = static_cast<size_t>(std::min<std::ptrdiff_t>(found - stations.begin(), static_cast<std::ptrdiff_t>(stations.size()) - 1));
+            for (const size_t one : {k > 0 ? k - 1 : k, k}) {
+                ring[static_cast<size_t>(r)][one] = std::min(ring[static_cast<size_t>(r)][one], source.heights[n]);
+            }
+        }
+    }
+    for (size_t r = 0; r < laid.size(); ++r) {
+        for (size_t k = 0; k < laid[r].stations.size(); ++k) {
+            LaidStation& station = laid[r].stations[k];
+            if (station.from_banks && std::isfinite(ring[r][k])) {
+                station.level = ring[r][k];
+                station.cap = ring[r][k];  // smoothing never lifts it over the bank: it would spill
+            }
+        }
+    }
+    // What each river's mouth and source lie in: a lake, or another river's water.
+    for (size_t r = 0; r < laid.size(); ++r) {
+        for (int end = 0; end < 2; ++end) {
+            const glm::vec2 point = end == 0 ? laid[r].stations.back().position : laid[r].stations.front().position;
+            int in = -1;
+            float in_at = 0.0f;
+            int x = 0;
+            int z = 0;
+            if (cell_of(point, x, z) && piece[at(x, z)] >= 0) {
+                in = piece[at(x, z)];
+            }
+            for (size_t q = 0; q < laid.size() && in < 0; ++q) {
+                float along = 0.0f;
+                float distance = 0.0f;
+                float half = 0.0f;
+                if (q != r) {
+                    NearestOnRiver(laid[q].stations, point, along, distance, half);
+                    if (distance < half) {
+                        in = lake_count + static_cast<int>(q);
+                        in_at = along;
+                    }
+                }
+            }
+            (end == 0 ? laid[r].mouth_in : laid[r].source_in) = in;
+            (end == 0 ? laid[r].mouth_at : laid[r].source_at) = in_at;
+        }
+    }
+    // Receivers first: a river's levels are settled after those of the rivers it leaves or ends in (a ring is cut).
+    std::vector<int> order;
+    std::vector<int> state(laid.size(), 0);  // 0 not seen, 1 being settled, 2 settled
+    std::function<void(int)> visit = [&](int r) {
+        if (state[static_cast<size_t>(r)] != 0) {
+            return;
+        }
+        state[static_cast<size_t>(r)] = 1;
+        for (const int in : {laid[static_cast<size_t>(r)].mouth_in, laid[static_cast<size_t>(r)].source_in}) {
+            if (in >= lake_count && state[static_cast<size_t>(in - lake_count)] == 0) {
+                visit(in - lake_count);
+            }
+        }
+        state[static_cast<size_t>(r)] = 2;
+        order.push_back(r);
+    };
+    for (size_t r = 0; r < laid.size(); ++r) {
+        visit(static_cast<int>(r));
+    }
+    for (const int r : order) {
+        LaidRiver& river = laid[static_cast<size_t>(r)];
+        const auto level_in = [&](int in, float in_at, float& level) {
+            if (in < 0) {
+                return false;
+            }
+            level = in < lake_count ? piece_levels[static_cast<size_t>(in)] : LevelAlong(laid[static_cast<size_t>(in - lake_count)].stations, in_at);
+            return true;
+        };
+        float mouth = 0.0f;
+        float source_level = 0.0f;
+        const bool has_mouth = level_in(river.mouth_in, river.mouth_at, mouth);
+        const bool has_source = level_in(river.source_in, river.source_at, source_level);
+        SettleLevels(river.stations, has_source ? &source_level : nullptr, has_mouth ? &mouth : nullptr);
+    }
+    near_river = nearest;
+    near_level.assign(edge.size(), 0.0f);
+    for (size_t c = 0; c < edge.size(); ++c) {
+        if (nearest[c] >= 0) {
+            near_level[c] = LevelAlong(laid[static_cast<size_t>(nearest[c])].stations, along_of[c]);
+        }
+        if (nearest[c] < 0 || piece[c] >= 0) {
+            continue;  // a lake's water is the lake's
+        }
+        const LaidRiver& river = laid[static_cast<size_t>(nearest[c])];
+        const float level = near_level[c];
+        if (edge[c] < 0.0f) {
+            // Its bed, by the distance from its edge, as a lake's.
+            const float half = half_of[c];
+            const WaterSettings& own = river.settings;
+            const float away = -edge[c];
+            float dig = 0.0f;
+            if (own.bed == WaterBed::Natural) {
+                const float deepest = std::min(own.depth, half * 0.2f);
+                const float shelf = std::min(own.shore, half * 0.5f);
+                const float profile = shelf > 0.0f ? 0.2f * Smooth(away / shelf) + 0.8f * Smooth((away - shelf) / std::max(half - shelf, 1e-3f))
+                                                   : Smooth(away / std::max(half, 1e-3f));
+                dig = std::max(deepest * profile, 0.02f);
+            } else {
+                const float t = std::clamp(away / std::max(own.shore, 1e-3f), 0.0f, 1.0f);
+                dig = std::max(own.depth * t * t * (3.0f - 2.0f * t), 0.02f);
+            }
+            height.heights[c] = std::min(height.heights[c], level - dig);
+            river_of[c] = nearest[c];
+            river_level[c] = level;
+        } else {
+            height.heights[c] = std::min(height.heights[c], level + 0.5f * edge[c]);  // its bank, 1 in 2; never raised
+        }
+    }
+    // Where it leaves or ends in another water, its water is drawn up to that water's edge: along each of its edges,
+    // the last place out of the other water.
+    const auto inside = [&](int in, glm::vec2 point) {
+        int x = 0;
+        int z = 0;
+        if (!cell_of(point, x, z)) {
+            return false;
+        }
+        return in < lake_count ? piece[at(x, z)] == in : river_of[at(x, z)] == in - lake_count;
+    };
+    rivers.clear();
+    for (const LaidRiver& river : laid) {
+        River made;
+        for (const LaidStation& station : river.stations) {
+            made.stations.push_back({station.position, station.width, station.level});
+        }
+        const float length = river.stations.back().along;
+        made.start_left = made.start_right = 0.0f;
+        made.end_left = made.end_right = length;
+        for (int side = 0; side < 2; ++side) {
+            const float sign = side == 0 ? 1.0f : -1.0f;
+            const auto edge_point = [&](size_t i) { return river.stations[i].position + river.stations[i].left * (sign * 0.5f * river.stations[i].width); };
+            if (river.mouth_in >= 0) {
+                size_t i = river.stations.size() - 1;
+                while (i > 0 && inside(river.mouth_in, edge_point(i))) {
+                    --i;
+                }
+                (side == 0 ? made.end_left : made.end_right) = std::min(length, river.stations[std::min(i + 1, river.stations.size() - 1)].along);
+            }
+            if (river.source_in >= 0) {
+                size_t i = 0;
+                while (i + 1 < river.stations.size() && inside(river.source_in, edge_point(i))) {
+                    ++i;
+                }
+                (side == 0 ? made.start_left : made.start_right) = river.stations[i > 0 ? i - 1 : 0].along;
+            }
+        }
+        rivers.push_back(made);
     }
 }
 
@@ -317,9 +729,12 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
             pieces.push_back(made);
         }
     }
-    if (pieces.empty()) {
+    if (pieces.empty() && input.rivers.empty()) {
         return;
     }
+    // Rivers take their levels from their banks as they were before anything was dug.
+    const HeightMap source = input.rivers.empty() ? HeightMap() : height;
+    if (!pieces.empty()) {
     // The ground under the water dug down, deepening from the edge.
     const std::vector<float> to_shore = ChamferDistance(width, depth, [&]() {
         std::vector<std::uint8_t> land(water.size());
@@ -388,6 +803,20 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
             height.heights[i] = std::min(height.heights[i], one.level - dig);
         }
     }
+    }
+    // Rivers after the lakes: they end in them, and take their levels.
+    std::vector<int> river_of;
+    std::vector<float> river_level;
+    std::vector<int> near_river;
+    std::vector<float> near_level;
+    maps.rivers.clear();
+    if (!input.rivers.empty()) {
+        std::vector<float> piece_levels;
+        for (const Piece& one : pieces) {
+            piece_levels.push_back(one.level);
+        }
+        LayRivers(height, source, piece, piece_levels, input.rivers, river_of, river_level, near_river, near_level, maps.rivers);
+    }
     // The water lies on the ground as the strokes leave it: what is lower than a lake's level and joined to it
     // is its water (four neighbors), what rises above it is dry. Without strokes and with levels from the
     // shores that is the pieces themselves.
@@ -423,8 +852,42 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
                     continue;
                 }
                 const size_t n = at(nx, nz);
-                if (owner[n] < 0 && piece[n] < 0 && ground->heights[n] < level) {
+                if (owner[n] < 0 && piece[n] < 0 && (river_of.empty() || river_of[n] < 0) && ground->heights[n] < level) {
                     owner[n] = static_cast<int>(p);
+                    stack.push_back(n);
+                }
+            }
+        }
+    }
+    // A river's water the same way, each point at the river's level beside it (the nearest place of its axis: a river
+    // falls, and water reached from upstream must not carry its level down a slope), or, past its banks, at the level
+    // of where it was reached from.
+    const int lake_count = static_cast<int>(pieces.size());
+    std::vector<float> cell_level;
+    if (!river_of.empty()) {
+        cell_level = river_level;
+        stack.clear();
+        for (size_t i = 0; i < river_of.size(); ++i) {
+            if (river_of[i] >= 0 && owner[i] < 0 && ground->heights[i] < river_level[i]) {
+                owner[i] = lake_count + river_of[i];
+                stack.push_back(i);
+            }
+        }
+        while (!stack.empty()) {
+            const size_t i = stack.back();
+            stack.pop_back();
+            const int px = static_cast<int>(i % static_cast<size_t>(width));
+            const int pz = static_cast<int>(i / static_cast<size_t>(width));
+            const int around[4][2] = {{px - 1, pz}, {px + 1, pz}, {px, pz - 1}, {px, pz + 1}};
+            for (const auto& [nx, nz] : around) {
+                if (nx < 0 || nz < 0 || nx >= width || nz >= depth) {
+                    continue;
+                }
+                const size_t n = at(nx, nz);
+                const float there = near_river[n] == owner[i] - lake_count ? near_level[n] : cell_level[i];
+                if (owner[n] < 0 && piece[n] < 0 && river_of[n] < 0 && ground->heights[n] < there) {
+                    owner[n] = owner[i];
+                    cell_level[n] = there;
                     stack.push_back(n);
                 }
             }
@@ -441,6 +904,10 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
         for (int x = 0; x < width; ++x) {
             const size_t i = at(x, z);
             if (owner[i] < 0) {
+                continue;
+            }
+            if (owner[i] >= lake_count) {
+                maps.rivers[static_cast<size_t>(owner[i] - lake_count)].area += height.spacing * height.spacing;
                 continue;
             }
             Sum& sum = sums[static_cast<size_t>(owner[i])];
@@ -468,6 +935,11 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
     const size_t map_count = static_cast<size_t>(map_width) * static_cast<size_t>(map_depth);
     std::vector<float> level(map_count, TerrainMaps::kNoWater);
     std::vector<std::uint8_t> wet(map_count, 0);
+    TerrainNamedMap river_map;
+    river_map.name = "river";
+    if (!river_of.empty()) {
+        river_map.values.assign(map_count, 0.0f);
+    }
     for (int z = 0; z < map_depth; ++z) {
         for (int x = 0; x < map_width; ++x) {
             const int hx = std::clamp(static_cast<int>(std::lround(static_cast<float>(x) * maps.map_spacing / height.spacing)), 0, width - 1);
@@ -475,8 +947,11 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
             const int number = owner[at(hx, hz)];
             if (number >= 0) {
                 const size_t m = static_cast<size_t>(z) * static_cast<size_t>(map_width) + static_cast<size_t>(x);
-                level[m] = pieces[static_cast<size_t>(number)].level;
+                level[m] = number < lake_count ? pieces[static_cast<size_t>(number)].level : cell_level[at(hx, hz)];
                 wet[m] = 1;
+                if (number >= lake_count) {
+                    river_map.values[m] = 1.0f;
+                }
             }
         }
     }
@@ -504,6 +979,9 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
     maps.water_distance = ChamferDistance(map_width, map_depth, wet, TerrainMaps::kFarFromWater);
     for (float& meters : maps.water_distance) {
         meters = std::min(meters < TerrainMaps::kFarFromWater ? meters * maps.map_spacing : meters, TerrainMaps::kFarFromWater);
+    }
+    if (!river_of.empty()) {
+        maps.named_maps.push_back(std::move(river_map));  // rules may ask for it: "map river 0.5 1 0.1"
     }
 }
 
@@ -596,6 +1074,15 @@ bool LoadLevelLandHeights(const Level& level, TerrainMaps& maps, std::string& er
                 own.shore = shape.has_shore ? shape.shore : own.shore;
                 own.bed = shape.bed != WaterBed::Default ? shape.bed : own.bed;
                 input.shape_settings.push_back(own);
+                if (shape.kind == WaterKind::River) {
+                    RiverInput river;
+                    river.points = shape.points;
+                    river.widths = shape.widths;
+                    river.levels = shape.levels;
+                    river.settings = own;
+                    input.rivers.push_back(river);
+                    continue;
+                }
                 glm::vec2 low = shape.points[0];
                 glm::vec2 high = shape.points[0];
                 for (const glm::vec2& point : shape.points) {

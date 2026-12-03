@@ -211,10 +211,12 @@ private:
 
     // --- editor_water.cpp ---
     void AddWaterCommands();
+    void AddRiverCommands();
     // Lakes' outlines over the scene: one being drawn, the points of the one selected moved; true when it took the mouse.
     bool WaterInScene(const Camera& camera, const ImVec2& corner, const ImVec2& size, const EditorRay& ray);
     int water_drag_point_ = -1;  // of the selected lake, while it is dragged
-    glm::vec2 water_drag_place_{0.0f};
+    glm::vec2 water_drag_place_{0.0f};  // a river's width in x while its width is dragged
+    bool water_drag_width_ = false;
 
     // --- editor_assets.cpp ---
     bool WriteAssetList(const std::string& text, std::string& error);

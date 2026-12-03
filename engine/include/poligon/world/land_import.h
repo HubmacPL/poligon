@@ -51,6 +51,15 @@ struct WaterSettings {
     WaterBed bed = WaterBed::Dish;
 };
 
+// A river as AddWater takes it: its axis from the source, the width of its water and its level where given (NaN where
+// not), one per point; its bed.
+struct RiverInput {
+    std::vector<glm::vec2> points;
+    std::vector<float> widths;
+    std::vector<float> levels;
+    WaterSettings settings;
+};
+
 // Everything AddWater takes. Per height point: `water` (1: water), `levels` (empty, or a level given
 // there, NaN where none), `shapes` (empty, or the shape a point lies in, -1 for none: the piece of
 // water takes the settings of its first shape, `shape_settings`, else `settings`).
@@ -64,6 +73,8 @@ struct WaterInput {
     // fills what is lower than its level next to it (a bay dug beside a lake) and leaves what rises above
     // it (an island). The heights of `maps` stay without them (the land puts them on when it is read).
     LandStrokes strokes;
+    // Rivers, laid after the lakes (they may end in them).
+    std::vector<RiverInput> rivers;
 };
 
 // Puts water into `maps` (its height map and map grid set, as LoadLevelLandHeights makes them):

@@ -116,10 +116,53 @@ try {
     Expect ((Send 'history.undo', 'steps=2').ok) 'the two strokes taken back'
     if (-not $Window) { Expect (Send 'land.build').ok 'built again' }
     Expect (Wait-Land) 'and built'
+    # A river east of the lake: its axis by three clicks and Enter (with a window) or by a command, then its middle
+    # point's width dragged by its square to 10 m (or set), its levels at the source and the mouth given below the flat
+    # land, so its bed is dug under them.
+    $axis = @(@(100, -100), @(125, 0), @(150, 100))
+    if ($Window) {
+        Expect (Send 'water.draw', 'on=1', 'kind=river', 'width=6').ok 'drawing a river begins'
+        $steps = @()
+        foreach ($point in $axis) {
+            $pixel = Send 'view.window_point', "position=$($point[0]) $ground $($point[1])"
+            Expect $pixel.data.shown "the axis point $($point -join ' ') is in the scene"
+            $steps += "click $($pixel.data.x) $($pixel.data.y); wait 3"
+        }
+        $steps += 'key Enter; wait 5'
+        Expect (Send 'window.input', ('steps=' + ($steps -join '; '))).ok 'three clicks on the land and Enter'
+        Wait-Input
+        Expect (Wait-Land) 'a window builds the land with the new river by itself'
+        # Its middle point's square, on its left edge (half its width out), dragged out to 5 m.
+        $dx = $axis[2][0] - $axis[0][0]; $dz = $axis[2][1] - $axis[0][1]; $length = [math]::Sqrt($dx * $dx + $dz * $dz)
+        $left = @((-$dz / $length), ($dx / $length))
+        Expect (Send 'view.set', "position=125 +60 0", 'turn=0', 'tilt=-89.9').ok 'the view comes nearer to the river'
+        $from = Send 'view.window_point', "position=$($axis[1][0] + 3 * $left[0]) $ground $($axis[1][1] + 3 * $left[1])"
+        $to = Send 'view.window_point', "position=$($axis[1][0] + 5 * $left[0]) $ground $($axis[1][1] + 5 * $left[1])"
+        Expect (Send 'water.select', 'river=0').ok 'the river is selected'
+        Expect (Send 'window.input', "steps=wait 3; drag $($from.data.x) $($from.data.y) $($to.data.x) $($to.data.y); wait 5; real").ok 'its width is dragged'
+        Wait-Input
+    } else {
+        $points = ($axis | ForEach-Object { "$($_[0] + 512) $($_[1] + 512) 6" }) -join ' '
+        Expect (Send 'water.add_river', "points=$points").ok 'a river by its axis'
+        Expect (Send 'water.set_river_point', 'river=0', 'point=1', 'width=10').ok 'its middle point 10 m wide'
+    }
+    $river = (Send 'water.rivers').data.rivers[0]
+    $values = @($river.points -split ' ' | ForEach-Object { [double]$_ })
+    Expect ($values.Count -eq 9 -and [math]::Abs($values[0] - 612) -lt 3 -and [math]::Abs($values[6] - 662) -lt 3 -and [math]::Abs($values[7] - 612) -lt 3 -and [math]::Abs($values[5] - 10) -lt 1.5) "three points where they were put, the middle 10 m wide: $($river.points)"
+    Expect ((Send 'water.set_river_point', 'river=0', 'point=0', 'level=-1').ok -and (Send 'water.set_river_point', 'river=0', 'point=2', 'level=-3').ok) 'levels at the source and the mouth'
+    $wrong = Send 'water.remove_river_point', 'river=0', 'point=7'
+    Expect (-not $wrong.ok -and $wrong.error.argument -eq 'point') 'a point it does not have is refused'
+    if (-not $Window) { Expect (Send 'land.build').ok 'built' }
+    Expect (Wait-Land) 'the land is built with the river'
+    $made = (Send 'water.rivers').data.rivers[0]
+    Expect ([math]::Abs($made.source_level + 1) -lt 0.01 -and [math]::Abs($made.mouth_level + 3) -lt 0.01 -and $made.profile.Count -gt 10 -and $made.water -gt 1500) "its water falls from -1 to -3 m: $($made.source_level) to $($made.mouth_level), $($made.water) m2"
+    $middle = $made.profile[[int]($made.profile.Count / 2)]
+    Expect ($middle[2] -lt $middle[1] - 0.2) "its bed is under its water in the middle: $($middle -join ' ')"
+
     Expect (Send 'level.save').ok 'saved'
     $file = Join-Path $Folder 'levels\start.water'
-    Expect ((Test-Path $file) -and ((Get-Content $file -Raw) -match 'depth 5\s+shore 8\s+bed natural') -and ((Get-Content $level -Raw) -match 'land.water start.water')) 'the lakes are saved beside the level, which names them'
-    Expect ((Send 'history.undo', 'steps=1').ok -and (Send 'water.lakes').data.lakes[0].depth -eq '') 'one step back takes the depth and shore back'
+    Expect ((Test-Path $file) -and ((Get-Content $file -Raw) -match 'depth 5\s+shore 8\s+bed natural') -and ((Get-Content $level -Raw) -match 'land.water start.water') -and ((Get-Content $file -Raw) -match 'river\s+depth|river\s+bed')) 'the lakes and the river are saved beside the level, which names them'
+    Expect ((Send 'history.undo', 'steps=1').ok -and ((Send 'water.rivers').data.rivers[0].levels -split ' ')[2] -eq '-' -and (Send 'water.lakes').data.lakes[0].depth -eq '5') 'one step back takes the mouth''s level back, the lake stays'
     Expect ((Send 'editor.info').data.unsaved) 'which is unsaved again'
 } finally {
     $null = & $Tool editor-command --pid $process.Id editor.quit discard=1 2>&1

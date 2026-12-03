@@ -98,6 +98,28 @@ struct Lake {
     float max_depth = 0.0f;  // meters
 };
 
+// A point of a river's axis as the land holds it (AddWater, poligon/world/land_import.h): where (meters from the
+// land's first point), how wide its water is and the level of its water.
+struct RiverStation {
+    glm::vec2 position{0.0f};
+    float width = 0.0f;
+    float level = 0.0f;
+};
+
+// A river: its axis from the source to the mouth in stations a few meters apart, its level never rising downstream.
+// Where it leaves a lake or another river, and where it ends in one, its water is drawn from and to there: meters along
+// the axis from the source, for its left and right edge each (0 and its length where it does not).
+struct River {
+    std::vector<RiverStation> stations;
+    float start_left = 0.0f;
+    float start_right = 0.0f;
+    float end_left = 0.0f;
+    float end_right = 0.0f;
+    float area = 0.0f;  // square meters of its water
+};
+// Its length along the axis, meters.
+float GetRiverLength(const River& river);
+
 // A map of the land under a name of its own, on TerrainMaps' map grid: what an import gives
 // ("forest", "field", 0 to 1 from a mask), next to the generator's maps.
 struct TerrainNamedMap {
@@ -137,6 +159,8 @@ struct TerrainMaps {
     // Meters to the nearest lake water (0 in water, at most 1000).
     std::vector<float> water_distance;
     std::vector<Lake> lakes;
+    // Rivers (a land from heights with rivers in its shapes' file); where their water is, the named map "river" is 1.
+    std::vector<River> rivers;
     // Maps of other names, on the same grid, in the order the source gave them.
     std::vector<TerrainNamedMap> named_maps;
 

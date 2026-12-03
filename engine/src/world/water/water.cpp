@@ -1,5 +1,6 @@
 #include "poligon/world/water.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstdio>
 #include <cmath>
@@ -29,6 +30,8 @@ std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column,
     const float square_size = static_cast<float>(square_points) * maps.map_spacing;
     const int last_x = maps.map_first_x + maps.map_width - 1;
     const int last_z = maps.map_first_z + maps.map_depth - 1;
+    // A river's water is drawn by its ribbon (BuildRiverMesh), not by the lakes' squares.
+    const std::vector<float>* river = maps.FindMap("river");
     for (size_t lake_index = 0; lake_index < maps.lakes.size(); ++lake_index) {
         const Lake& lake = maps.lakes[lake_index];
         // Lakes at one level (two drawn on flat land) share the squares of that level: the first draws them.
@@ -52,7 +55,9 @@ std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column,
                         }
                         const float level = maps.water_level[static_cast<size_t>(z - maps.map_first_z) * static_cast<size_t>(maps.map_width) +
                                                              static_cast<size_t>(x - maps.map_first_x)];
-                        wet = level != TerrainMaps::kNoWater && std::fabs(level - lake.level) < 0.001f;
+                        wet = level != TerrainMaps::kNoWater && std::fabs(level - lake.level) < 0.001f &&
+                              (river == nullptr || (*river)[static_cast<size_t>(z - maps.map_first_z) * static_cast<size_t>(maps.map_width) +
+                                                            static_cast<size_t>(x - maps.map_first_x)] < 0.5f);
                     }
                 }
                 if (!wet) {
@@ -80,6 +85,137 @@ std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column,
         }
     }
     return meshes;
+}
+
+// A point of a river's ribbon while it is cut: map meters, the level, -1 (right edge) to 1 (left edge) across, the
+// way to its left bank and its half width.
+struct RibbonPoint {
+    glm::vec2 position{0.0f};
+    float level = 0.0f;
+    float across = 0.0f;
+    glm::vec2 left{0.0f};
+    float half = 0.0f;
+};
+
+RibbonPoint MixRibbon(const RibbonPoint& a, const RibbonPoint& b, float t) {
+    return {glm::mix(a.position, b.position, t), glm::mix(a.level, b.level, t), glm::mix(a.across, b.across, t), glm::mix(a.left, b.left, t),
+            glm::mix(a.half, b.half, t)};
+}
+
+// The part of a polygon on the inner side of one edge of a rectangle (Sutherland and Hodgman).
+std::vector<RibbonPoint> ClipRibbon(const std::vector<RibbonPoint>& polygon, int axis, float bound, bool keep_below) {
+    std::vector<RibbonPoint> kept;
+    for (size_t i = 0; i < polygon.size(); ++i) {
+        const RibbonPoint& a = polygon[i];
+        const RibbonPoint& b = polygon[(i + 1) % polygon.size()];
+        const float va = a.position[axis] - bound;
+        const float vb = b.position[axis] - bound;
+        const bool a_in = keep_below ? va <= 0.0f : va >= 0.0f;
+        const bool b_in = keep_below ? vb <= 0.0f : vb >= 0.0f;
+        if (a_in) {
+            kept.push_back(a);
+        }
+        if (a_in != b_in) {
+            kept.push_back(MixRibbon(a, b, va / (va - vb)));
+        }
+    }
+    return kept;
+}
+
+// The water of the rivers in the rectangle [low, high] of the map (where it leaves or ends in another water, up to that
+// water's edge), as triangles relative to map point `corner`. The ribbon reaches 1 m past each edge, under the bank;
+// each vertex keeps the way to its bank, -1 to 1 across, in its normal (y 0) and its half width in uv1.x, by which the
+// engine's water widens a far river to about a pixel and a half (water.material.hlsl).
+LakeMesh BuildRiverMesh(const std::vector<River>& rivers, glm::vec2 low, glm::vec2 high, glm::vec2 corner) {
+    LakeMesh mesh;
+    mesh.lake = -1;
+    // Rivers that end lower last: a river joining another lies higher where they meet.
+    std::vector<size_t> order(rivers.size());
+    for (size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    std::stable_sort(order.begin(), order.end(), [&rivers](size_t a, size_t b) {
+        return rivers[a].stations.back().level > rivers[b].stations.back().level;
+    });
+    for (const size_t index : order) {
+        const River& river = rivers[index];
+        const std::vector<RiverStation>& stations = river.stations;
+        if (stations.size() < 2) {
+            continue;
+        }
+        std::vector<float> along(stations.size(), 0.0f);
+        std::vector<glm::vec2> left(stations.size());
+        glm::vec2 box_low(1.0e30f);
+        glm::vec2 box_high(-1.0e30f);
+        for (size_t i = 0; i < stations.size(); ++i) {
+            along[i] = i > 0 ? along[i - 1] + glm::length(stations[i].position - stations[i - 1].position) : 0.0f;
+            const glm::vec2 from = stations[i > 0 ? i - 1 : i].position;
+            const glm::vec2 to = stations[i + 1 < stations.size() ? i + 1 : i].position;
+            const glm::vec2 axis = glm::length(to - from) > 1e-6f ? glm::normalize(to - from) : glm::vec2(1.0f, 0.0f);
+            left[i] = glm::vec2(-axis.y, axis.x);
+            box_low = glm::min(box_low, stations[i].position - glm::vec2(0.5f * stations[i].width + 2.0f));
+            box_high = glm::max(box_high, stations[i].position + glm::vec2(0.5f * stations[i].width + 2.0f));
+        }
+        if (box_high.x < low.x || box_high.y < low.y || box_low.x > high.x || box_low.y > high.y) {
+            continue;
+        }
+        for (size_t i = 0; i + 1 < stations.size(); ++i) {
+            const float a0 = along[i];
+            const float a1 = along[i + 1];
+            if (a1 <= a0) {
+                continue;
+            }
+            // An edge's point at meters along the axis.
+            const auto edge = [&](float at, float side) {
+                const float t = std::clamp((at - a0) / (a1 - a0), 0.0f, 1.0f);
+                RibbonPoint point;
+                point.half = 0.5f * glm::mix(stations[i].width, stations[i + 1].width, t);
+                point.left = glm::mix(left[i], left[i + 1], t);
+                point.position = glm::mix(stations[i].position, stations[i + 1].position, t) + point.left * (side * (point.half + 1.0f));
+                point.level = glm::mix(stations[i].level, stations[i + 1].level, t);
+                point.across = side;
+                return point;
+            };
+            float l0 = std::clamp(river.start_left, a0, a1);
+            float l1 = std::clamp(river.end_left, a0, a1);
+            float r0 = std::clamp(river.start_right, a0, a1);
+            float r1 = std::clamp(river.end_right, a0, a1);
+            l1 = std::max(l1, l0);
+            r1 = std::max(r1, r0);
+            if (l1 <= l0 && r1 <= r0) {
+                continue;
+            }
+            std::vector<RibbonPoint> polygon = {edge(l0, 1.0f), edge(l1, 1.0f), edge(r1, -1.0f), edge(r0, -1.0f)};
+            polygon = ClipRibbon(polygon, 0, low.x, false);
+            polygon = ClipRibbon(polygon, 0, high.x, true);
+            polygon = ClipRibbon(polygon, 1, low.y, false);
+            polygon = ClipRibbon(polygon, 1, high.y, true);
+            if (polygon.size() < 3) {
+                continue;
+            }
+            const std::uint32_t first = static_cast<std::uint32_t>(mesh.vertices.size());
+            for (const RibbonPoint& point : polygon) {
+                MeshVertex vertex;
+                vertex.position = {point.position.x - corner.x, point.level, point.position.y - corner.y};
+                vertex.normal = {point.left.x * point.across, 0.0f, point.left.y * point.across};
+                vertex.uv = {vertex.position.x, vertex.position.z};
+                vertex.uv1 = {point.half, 0.0f};
+                mesh.vertices.push_back(vertex);
+            }
+            // A fan, counter-clockwise seen from above (+Y), whichever way the river runs.
+            const glm::vec2 e1 = polygon[1].position - polygon[0].position;
+            const glm::vec2 e2 = polygon[2].position - polygon[0].position;
+            const bool clockwise = e1.x * e2.y - e1.y * e2.x > 0.0f;  // x right, z down the map: positive is clockwise from above
+            for (size_t k = 1; k + 1 < polygon.size(); ++k) {
+                const std::uint32_t b = first + static_cast<std::uint32_t>(k);
+                const std::uint32_t c = first + static_cast<std::uint32_t>(k + 1);
+                for (const std::uint32_t vertex : clockwise ? std::initializer_list<std::uint32_t>{first, c, b} : std::initializer_list<std::uint32_t>{first, b, c}) {
+                    mesh.indices.push_back(vertex);
+                }
+            }
+        }
+    }
+    return mesh;
 }
 
 WaterSurface UploadLakeMesh(Renderer& renderer, const LakeMesh& mesh, double level, const glm::dvec3& corner) {
@@ -114,6 +250,7 @@ std::vector<WaterSurface> CreateLakeSurfaces(Renderer& renderer, const TerrainMa
 namespace {
 
 struct WaterPatchData : PatchData {
+    LakeMesh rivers;  // drawn first
     std::vector<LakeMesh> meshes;
 };
 
@@ -157,6 +294,10 @@ std::unique_ptr<PatchData> WaterPatchSource::Load(PatchCoord patch) {
     const int land_rows = (static_cast<int>(std::lround(info.size_z / info.map_spacing)) + impl_->square_points - 1) / impl_->square_points;
     const int first_column = patch.x * squares;
     const int first_row = patch.z * squares;
+    if (!info.rivers.empty()) {
+        const glm::vec2 corner(static_cast<float>(static_cast<double>(patch.x) * info.grid.patch_size), static_cast<float>(static_cast<double>(patch.z) * info.grid.patch_size));
+        data->rivers = BuildRiverMesh(info.rivers, corner, corner + glm::vec2(static_cast<float>(info.grid.patch_size)), corner);
+    }
     data->meshes = BuildLakeMeshes(land->maps, first_column, first_row, std::min(first_column + squares, land_columns),
                                    std::min(first_row + squares, land_rows), impl_->square_points, first_column * impl_->square_points,
                                    first_row * impl_->square_points);
@@ -168,6 +309,11 @@ void WaterPatchSource::Attach(PatchCoord patch, std::unique_ptr<PatchData> data)
     const glm::dvec3 corner = info.world_origin + glm::dvec3(static_cast<double>(patch.x) * info.grid.patch_size, 0.0,
                                                              static_cast<double>(patch.z) * info.grid.patch_size);
     std::vector<WaterSurface>& surfaces = impl_->held[patch];
+    const LakeMesh& rivers = static_cast<WaterPatchData&>(*data).rivers;
+    if (!rivers.indices.empty()) {
+        WaterSurface surface = UploadLakeMesh(*impl_->renderer, rivers, info.world_origin.y, corner);
+        surfaces.push_back(surface);
+    }
     for (const LakeMesh& mesh : static_cast<WaterPatchData&>(*data).meshes) {
         const double level = static_cast<double>(info.lakes[static_cast<size_t>(mesh.lake)].level) + info.world_origin.y;
         surfaces.push_back(UploadLakeMesh(*impl_->renderer, mesh, level, corner));

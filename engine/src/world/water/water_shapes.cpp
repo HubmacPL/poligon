@@ -2,8 +2,10 @@
 // against them.
 #include "poligon/world/water_shapes.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <cstdlib>
 #include <sstream>
 
@@ -38,8 +40,11 @@ bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, 
         return false;
     };
     const auto finish = [&]() {
-        if (!parsed.empty() && parsed.back().points.size() < 3) {
+        if (!parsed.empty() && parsed.back().kind == WaterKind::Lake && parsed.back().points.size() < 3) {
             return fail("a body of water needs at least three points");
+        }
+        if (!parsed.empty() && parsed.back().kind == WaterKind::River && parsed.back().points.size() < 2) {
+            return fail("a river needs at least two points, its source first");
         }
         return true;
     };
@@ -81,6 +86,26 @@ bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, 
                 return fail("\"water\" takes nothing or its level in meters");
             }
             parsed.push_back(shape);
+        } else if (key == "river") {
+            if (!finish()) {
+                return false;
+            }
+            if (!values.empty()) {
+                return fail("\"river\" takes nothing: its points give widths and levels");
+            }
+            WaterShape shape;
+            shape.kind = WaterKind::River;
+            parsed.push_back(shape);
+        } else if (key == "level") {
+            if (parsed.empty() || parsed.back().kind != WaterKind::River || parsed.back().points.empty()) {
+                return fail("\"level\" follows a point of a river (a lake's level is \"water LEVEL\")");
+            }
+            const std::string& given = values.size() == 1 ? values[0] : key;
+            const float value = std::strtof(given.c_str(), &end);
+            if (values.size() != 1 || end == nullptr || *end != '\0' || !std::isfinite(value)) {
+                return fail("\"level\" takes meters");
+            }
+            parsed.back().levels.back() = value;
         } else if (key == "depth" || key == "shore") {
             if (parsed.empty()) {
                 return fail("\"" + key + "\" before any \"water\"");
@@ -103,12 +128,23 @@ bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, 
             if (parsed.empty()) {
                 return fail("\"point\" before any \"water\"");
             }
-            glm::vec2 point(0.0f);
-            if (values.size() != 2 || (point.x = std::strtof(values[0].c_str(), &end), *end != '\0') ||
-                (point.y = std::strtof(values[1].c_str(), &end), *end != '\0') || !std::isfinite(point.x + point.y)) {
-                return fail("\"point\" takes x and z in meters");
+            WaterShape& shape = parsed.back();
+            const bool river = shape.kind == WaterKind::River;
+            float numbers[3] = {0.0f, 0.0f, 0.0f};
+            bool good = values.size() == (river ? 3u : 2u);
+            for (size_t i = 0; good && i < values.size(); ++i) {
+                numbers[i] = std::strtof(values[i].c_str(), &end);
+                good = end != nullptr && *end == '\0' && std::isfinite(numbers[i]);
             }
-            parsed.back().points.push_back(point);
+            if (!good || (river && !(numbers[2] > 0.0f))) {
+                return fail(river ? "a river's \"point\" takes x and z in meters and the width of its water there, above zero"
+                                  : "\"point\" takes x and z in meters");
+            }
+            shape.points.emplace_back(numbers[0], numbers[1]);
+            if (river) {
+                shape.widths.push_back(numbers[2]);
+                shape.levels.push_back(std::numeric_limits<float>::quiet_NaN());
+            }
         } else {
             return fail("unknown word \"" + key + "\"");
         }
@@ -141,7 +177,8 @@ bool FindWaterBed(const std::string& name, WaterBed& bed) {
 std::string WriteWaterShapes(const std::vector<WaterShape>& shapes) {
     std::string text = "poligon-water 1\n";
     for (const WaterShape& shape : shapes) {
-        text += shape.has_level ? "water " + FormatNumber(shape.level) + "\n" : std::string("water\n");
+        const bool river = shape.kind == WaterKind::River;
+        text += river ? std::string("river\n") : shape.has_level ? "water " + FormatNumber(shape.level) + "\n" : std::string("water\n");
         if (shape.has_depth) {
             text += "depth " + FormatNumber(shape.depth) + "\n";
         }
@@ -151,14 +188,25 @@ std::string WriteWaterShapes(const std::vector<WaterShape>& shapes) {
         if (shape.bed != WaterBed::Default) {
             text += std::string("bed ") + GetWaterBedName(shape.bed) + "\n";
         }
-        for (const glm::vec2& point : shape.points) {
-            text += "point " + FormatNumber(point.x) + " " + FormatNumber(point.y) + "\n";
+        for (size_t i = 0; i < shape.points.size(); ++i) {
+            text += "point " + FormatNumber(shape.points[i].x) + " " + FormatNumber(shape.points[i].y);
+            text += river && i < shape.widths.size() ? " " + FormatNumber(shape.widths[i]) + "\n" : std::string("\n");
+            if (river && i < shape.levels.size() && !std::isnan(shape.levels[i])) {
+                text += "level " + FormatNumber(shape.levels[i]) + "\n";
+            }
         }
     }
     return text;
 }
 
 float GetWaterShapeArea(const WaterShape& shape) {
+    if (shape.kind == WaterKind::River) {
+        double area = 0.0;
+        for (size_t i = 1; i < shape.points.size() && i < shape.widths.size(); ++i) {
+            area += static_cast<double>(glm::length(shape.points[i] - shape.points[i - 1])) * 0.5 * static_cast<double>(shape.widths[i] + shape.widths[i - 1]);
+        }
+        return static_cast<float>(area);
+    }
     if (shape.points.size() < 3) {
         return 0.0f;
     }
@@ -189,11 +237,15 @@ LandStrokes FindWaterStrokes(const std::vector<WaterShape>& shapes, bool has_mas
     for (const WaterShape& shape : shapes) {
         glm::vec2 low(1.0e30f);
         glm::vec2 high(-1.0e30f);
-        for (const glm::vec2& point : shape.points) {
-            low = glm::min(low, point);
-            high = glm::max(high, point);
+        float widest = 0.0f;
+        for (size_t i = 0; i < shape.points.size(); ++i) {
+            low = glm::min(low, shape.points[i]);
+            high = glm::max(high, shape.points[i]);
+            widest = std::max(widest, i < shape.widths.size() ? shape.widths[i] : 0.0f);
         }
-        boxes.emplace_back(low - glm::vec2(margin), high + glm::vec2(margin));
+        // A river's water and its banks reach beyond its axis.
+        const float reach = margin + (shape.kind == WaterKind::River ? 0.5f * widest + kRiverBankReach : 0.0f);
+        boxes.emplace_back(low - glm::vec2(reach), high + glm::vec2(reach));
     }
     for (const std::shared_ptr<const LandStroke>& stroke : strokes) {
         if (!stroke->IsHeight()) {

@@ -75,6 +75,7 @@ struct LandInfo {
     float size_x = 0.0f;           // meters of land along x and z
     float size_z = 0.0f;
     std::vector<Lake> lakes;
+    std::vector<River> rivers;  // whole: their water is drawn patch by patch (WaterPatchSource)
     // The whole land's heights, a point every `background_spacing` meters, for drawing it far
     // away where no patch is loaded and for heights outside the loaded patches.
     HeightMap background;

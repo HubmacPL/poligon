@@ -155,7 +155,16 @@ TerrainMaps CutTerrainMaps(const TerrainMaps& maps, glm::vec2 low, glm::vec2 hig
         }
     }
     part.lakes = maps.lakes;
+    part.rivers = maps.rivers;
     return part;
+}
+
+float GetRiverLength(const River& river) {
+    float length = 0.0f;
+    for (size_t i = 1; i < river.stations.size(); ++i) {
+        length += glm::length(river.stations[i].position - river.stations[i - 1].position);
+    }
+    return length;
 }
 
 std::uint64_t HashTerrainMaps(const TerrainMaps& maps) {
@@ -173,7 +182,15 @@ std::uint64_t HashTerrainMaps(const TerrainMaps& maps) {
         const float values[5] = {lake.center.x, lake.center.y, lake.level, lake.area, lake.max_depth};
         HashBytes(hash, values, 5);
     }
-    // Named maps only when there are some: the generator's hash stays what it was.
+    // Rivers and named maps only when there are some: the generator's hash stays what it was.
+    for (const River& river : maps.rivers) {
+        for (const RiverStation& station : river.stations) {
+            const float values[4] = {station.position.x, station.position.y, station.width, station.level};
+            HashBytes(hash, values, 4);
+        }
+        const float cuts[5] = {river.start_left, river.start_right, river.end_left, river.end_right, river.area};
+        HashBytes(hash, cuts, 5);
+    }
     for (const TerrainNamedMap& map : maps.named_maps) {
         HashBytes(hash, map.name.data(), map.name.size());
         HashBytes(hash, map.values.data(), map.values.size());

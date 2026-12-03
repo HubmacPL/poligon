@@ -181,8 +181,9 @@ std::shared_ptr<const LandPatch> LandFromHeightMap::GetPatch(PatchCoord patch) {
 
 namespace {
 
-// 2: the occlusion floor; 3: the names of the land's maps.
-constexpr const char* kWorldFileHeader = "poligon-world 3\n";
+// 2: the occlusion floor; 3: the names of the land's maps; 4: rivers.
+constexpr const char* kWorldFileHeader = "poligon-world 4\n";
+constexpr const char* kWorldFileHeaderVersion3 = "poligon-world 3\n";
 constexpr const char* kWorldFileHeaderVersion2 = "poligon-world 2\n";
 // 2: a flag byte and the layer indices with their weights after the weights; 3: named maps after
 // the generator's maps.
@@ -346,6 +347,12 @@ std::vector<std::uint8_t> WriteInfo(const LandInfo& info, std::uint64_t settings
     for (const std::string& name : info.map_names) {
         writer.String(name);
     }
+    writer.Raw(static_cast<std::int32_t>(info.rivers.size()));
+    for (const River& river : info.rivers) {
+        writer.Array(river.stations);
+        const float cuts[5] = {river.start_left, river.start_right, river.end_left, river.end_right, river.area};
+        writer.Raw(cuts);
+    }
     return writer.data;
 }
 
@@ -354,7 +361,8 @@ bool ReadInfo(const std::vector<std::uint8_t>& bytes, LandInfo& info, std::uint6
     std::int32_t count_x = 0;
     std::int32_t count_z = 0;
     const bool version2 = StartsWith(bytes, kWorldFileHeaderVersion2);
-    if (!reader.Header(version2 ? kWorldFileHeaderVersion2 : kWorldFileHeader) || !reader.Raw(settings_hash) || !reader.Raw(info.grid.patch_size) || !reader.Raw(count_x) ||
+    const bool version3 = StartsWith(bytes, kWorldFileHeaderVersion3);
+    if (!reader.Header(version2 ? kWorldFileHeaderVersion2 : version3 ? kWorldFileHeaderVersion3 : kWorldFileHeader) || !reader.Raw(settings_hash) || !reader.Raw(info.grid.patch_size) || !reader.Raw(count_x) ||
         !reader.Raw(count_z) || !reader.Raw(info.spacing) || !reader.Raw(info.map_spacing) || !reader.Raw(info.size_x) ||
         !reader.Raw(info.size_z) || !reader.Array(info.lakes) || !ReadHeightMap(reader, info.background) ||
         !ReadHeightMap(reader, info.occlusion_floor) || !ReadImages(reader, info.background_weights)) {
@@ -374,6 +382,24 @@ bool ReadInfo(const std::vector<std::uint8_t>& bytes, LandInfo& info, std::uint6
             if (!reader.String(name)) {
                 return false;
             }
+        }
+    }
+    if (!version2 && !version3) {
+        std::int32_t count = 0;
+        if (!reader.Raw(count) || count < 0 || count > 100000) {
+            return false;
+        }
+        info.rivers.resize(static_cast<size_t>(count));
+        for (River& river : info.rivers) {
+            float cuts[5] = {};
+            if (!reader.Array(river.stations) || !reader.Raw(cuts)) {
+                return false;
+            }
+            river.start_left = cuts[0];
+            river.start_right = cuts[1];
+            river.end_left = cuts[2];
+            river.end_right = cuts[3];
+            river.area = cuts[4];
         }
     }
     info.has_lake_viewpoint = has_viewpoint != 0;

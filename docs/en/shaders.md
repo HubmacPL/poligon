@@ -153,7 +153,7 @@ float3 Water(MaterialSurface surface, WaterInput water) {
 }
 ```
 
-- `WaterMaterial::shader_material` likewise (`color` applies); without a shader the engine's water shader draws (`shaders/materials/water.material.hlsl`, no functions of its own).
+- `WaterMaterial::shader_material` likewise (`color` applies); without a shader the engine's water shader draws (`shaders/materials/water.material.hlsl`; its only function is a `Vertex` that widens a river's ribbon narrower than about a pixel and a half: a vertex whose normal has y 0 moves along its normal's x, z by as much, its half width in `uv1.x`; the water path's `draw_engine.x` is the meters a pixel spans per meter of distance).
 - The water pass draws each surface over the finished single-sample scene, testing and writing depth: the mesh path's vertex shader (`Vertex` may move the surface: waves of real geometry), then `Surface` (by default `WaterSurface`: the waves in `normal`, waves smaller than a pixel in `normal_variance`, WaterMaterial's `color` in `base_color` and `roughness`), then `float3 Water(MaterialSurface surface, WaterInput water)` (`MATERIAL_HAS_WATER`; by default `DefaultWater`: refraction and reflection mixed by Fresnel's law, the sun's highlight, emission), then distance fog and haze (unless `MATERIAL_OWN_FOG`) and the fade into the ground at the shore, times the surface's `alpha`. `Light` and `Ambient` are not called on the water path.
 - `WaterInput` (`MakeWaterInput`): `position`, `to_camera`, `uv`, `ground` (what the scene shows straight under the pixel), `depth` (meters of water), `distance`, `sun_visibility`. The steps are functions to call in parts: `WaterWaveSlope`, `WaterLightInWater`, `WaterRefraction`, `WaterReflection`, `WaterFresnel`, `WaterSunHighlight`, and `WaterSceneColor(uv)`, `WaterSceneDepth(uv)` for the scene under the water. `POLIGON_PATH_WATER` is defined in the water variant; elsewhere they give plain values.
 - Six textures of the material's own: the water's take slots 6, 7, 14 and 15 (Bindings).
@@ -340,7 +340,7 @@ material_texture crown_occlusion file veg/aspen_crown.png
 
 The standard material (PBR, cut-out, blended, `normal_up`, `occlusion_direct`, occlusion map on `uv1`, emission, thin leaves) is `engine/src/render/shaders/materials/standard.material.hlsl`, a package built by the tool and embedded; impostor drawing and baking run through the material's variants.
 
-The terrain (`terrain.material.hlsl`) and the water (`water.material.hlsl`) are packages on the same contract without functions of their own (the terrain path draws `TerrainSurface`, the water path `WaterSurface` and `DefaultWater`); their old shaders are gone. The water's distance fog takes the sky's color (`Environment::fog_sky_color`) as every other surface does (the author's decision of 2026-11-03).
+The terrain (`terrain.material.hlsl`) and the water (`water.material.hlsl`) are packages on the same contract without functions of their own but the water's `Vertex` for rivers (the terrain path draws `TerrainSurface`, the water path `WaterSurface` and `DefaultWater`); their old shaders are gone. The water's distance fog takes the sky's color (`Environment::fog_sky_color`) as every other surface does (the author's decision of 2026-11-03).
 
 ## What is not done
 

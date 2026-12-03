@@ -103,6 +103,10 @@ void Renderer::Impl::RenderWaterPass(FrameContext& frame) {
             SDL_PushGPUFragmentUniformData(commands, 1, uniforms, 16 + parameter_size);
             const std::uint32_t draw_size = shader.package.draw_data.size;
             DrawUniforms vertex_draw;
+            // Meters a pixel spans per meter of distance: a river's ribbon is widened to about a pixel and a half by it
+            // (water.material.hlsl). The projection's y row (with the view's rotation) is 1 / tan(half the field of view) long.
+            const float focal = glm::length(glm::vec3(view_projection[0][1], view_projection[1][1], view_projection[2][1]));
+            vertex_draw.engine.x = focal > 0.0f ? 2.0f / (focal * height) : 0.0f;
             WaterDrawUniforms fragment_draw;
             if (draw_size > 0 && own_values) {
                 std::memcpy(vertex_draw.data, shading.shader_values->draw_data.data(), draw_size);

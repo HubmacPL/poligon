@@ -24,8 +24,22 @@ namespace poligon {
 //     shore 20            #   meters in the middle, meters of shore
 //     bed natural         #   dish or natural (WaterBed)
 //     point ...
+//     river               # a river: its axis from the source to the mouth (at least two points)
+//     point 40 900 6      #   x, z and the width of its water there, in meters
+//     level 212           #   the level of its water at the point before, when it is given
+//     point 300 760 9
+//     ...                 #   depth, shore and bed as a lake's
 //
-// A shape has at least three points; points inside it (even-odd rule) are water.
+// A lake has at least three points; points inside it (even-odd rule) are water. A river's width goes
+// smoothly from point to point along its axis; its level, where not given, comes from its banks
+// (AddWater, poligon/world/land_import.h).
+
+// What a block of the file is.
+enum class WaterKind { Lake, River };
+
+// How far a river's banks may be lowered beside its water (meters past its half width), at most: a bank of 1 in 2
+// down to its level.
+constexpr float kRiverBankReach = 60.0f;
 
 // The shape of a lake's bed (AddWater).
 enum class WaterBed {
@@ -37,6 +51,7 @@ const char* GetWaterBedName(WaterBed bed);  // "default", "dish", "natural"
 bool FindWaterBed(const std::string& name, WaterBed& bed);
 
 struct WaterShape {
+    WaterKind kind = WaterKind::Lake;
     bool has_level = false;
     float level = 0.0f;
     bool has_depth = false;
@@ -45,12 +60,15 @@ struct WaterShape {
     float shore = 0.0f;
     WaterBed bed = WaterBed::Default;
     std::vector<glm::vec2> points;
+    // A river's, one per point: the width of its water, and its level when given (NaN where not).
+    std::vector<float> widths;
+    std::vector<float> levels;
 };
 bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, std::string& error);
 bool LoadWaterShapes(const std::string& path, std::vector<WaterShape>& shapes, std::string& error);
 // The file's text, as ParseWaterShapes reads it back to the bit (numbers as short as read back exactly).
 std::string WriteWaterShapes(const std::vector<WaterShape>& shapes);
-// The area inside a shape's outline, square meters.
+// The area inside a lake's outline, or along a river's axis times its width, square meters.
 float GetWaterShapeArea(const WaterShape& shape);
 
 // The strokes that change heights where they can change the water: those that reach within `margin` meters of a

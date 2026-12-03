@@ -153,7 +153,7 @@ float3 Water(MaterialSurface surface, WaterInput water) {
 }
 ```
 
-- `WaterMaterial::shader_material` tak samo (działa `color`); bez shadera rysuje shader wody silnika (`shaders/materials/water.material.hlsl`, bez własnych funkcji).
+- `WaterMaterial::shader_material` tak samo (działa `color`); bez shadera rysuje shader wody silnika (`shaders/materials/water.material.hlsl`; jego jedyna funkcja to `Vertex`, który poszerza wstęgę rzeki węższą niż około półtora piksela: wierzchołek, którego normalna ma y 0, przesuwa się wzdłuż x, z normalnej o tyle, a jego połowa szerokości jest w `uv1.x`; `draw_engine.x` ścieżki wody to metry, jakie piksel obejmuje na metr odległości).
 - Przebieg wody rysuje każdą powierzchnię na gotowej, jednopróbkowej scenie, testując i zapisując głębię: shader wierzchołków ścieżki mesh (`Vertex` może przesuwać powierzchnię: fale z prawdziwej geometrii), potem `Surface` (domyślnie `WaterSurface`: fale w `normal`, fale mniejsze od piksela w `normal_variance`, `color` z WaterMaterial w `base_color` i `roughness`), potem `float3 Water(MaterialSurface surface, WaterInput water)` (`MATERIAL_HAS_WATER`; domyślnie `DefaultWater`: załamanie i odbicie zmieszane prawem Fresnela, blik słońca, emisja), potem mgła odległości i zamglenie (chyba że `MATERIAL_OWN_FOG`) i przejście w grunt przy brzegu, razy `alpha` powierzchni. Na ścieżce wody `Light` i `Ambient` nie są wywoływane.
 - `WaterInput` (`MakeWaterInput`): `position`, `to_camera`, `uv`, `ground` (to, co scena pokazuje prosto pod pikselem), `depth` (metry wody), `distance`, `sun_visibility`. Kroki są funkcjami do wywołania w częściach: `WaterWaveSlope`, `WaterLightInWater`, `WaterRefraction`, `WaterReflection`, `WaterFresnel`, `WaterSunHighlight`, oraz `WaterSceneColor(uv)`, `WaterSceneDepth(uv)` dla sceny pod wodą. W wariancie wody zdefiniowane jest `POLIGON_PATH_WATER`; gdzie indziej dają zwykłe wartości.
 - Sześć własnych tekstur materiału: tekstury wody zajmują miejsca 6, 7, 14 i 15 (Wiązania).
@@ -340,7 +340,7 @@ material_texture crown_occlusion file veg/aspen_crown.png
 
 Materiał standardowy (PBR, wycinanie, mieszanie, `normal_up`, `occlusion_direct`, mapa zasłonięcia na `uv1`, emisja, cienkie liście) to `engine/src/render/shaders/materials/standard.material.hlsl`, paczka budowana narzędziem i wbudowana; rysowanie i wypiekanie impostorów idzie przez warianty materiału.
 
-Teren (`terrain.material.hlsl`) i woda (`water.material.hlsl`) to paczki na tym samym kontrakcie bez własnych funkcji (ścieżka terenu rysuje `TerrainSurface`, ścieżka wody `WaterSurface` i `DefaultWater`); ich stare shadery usunięto. Mgła odległości na wodzie bierze kolor nieba (`Environment::fog_sky_color`) jak każda inna powierzchnia (decyzja autora z 2026-11-03).
+Teren (`terrain.material.hlsl`) i woda (`water.material.hlsl`) to paczki na tym samym kontrakcie bez własnych funkcji poza `Vertex` wody dla rzek (ścieżka terenu rysuje `TerrainSurface`, ścieżka wody `WaterSurface` i `DefaultWater`); ich stare shadery usunięto. Mgła odległości na wodzie bierze kolor nieba (`Environment::fog_sky_color`) jak każda inna powierzchnia (decyzja autora z 2026-11-03).
 
 ## Czego nie zrobiono
 

@@ -8,6 +8,8 @@ find_package(Stb REQUIRED)
 target_include_directories(example_land_import SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 # Lakes drawn as outlines with their own depths and beds, and a bay dug by a stroke (docs/en/terrain.md).
 poligon_add_example(lake_bed ${CMAKE_BINARY_DIR}/test_output)
+# Rivers with a fall, a stream joining one and the river ending in a lake, drawn from above (docs/en/terrain.md).
+poligon_add_example(river ${CMAKE_BINARY_DIR}/test_output)
 poligon_add_example(water ${CMAKE_BINARY_DIR}/test_output/example_water.png)
 # A game's shaders on the terrain and the water (docs/en/shaders.md), built at build time like a game's.
 poligon_add_example(ground_shader ${CMAKE_BINARY_DIR}/test_output/example_ground_shader.png ${CMAKE_BINARY_DIR}/bin/shaders)
