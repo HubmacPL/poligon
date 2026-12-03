@@ -321,6 +321,8 @@ const char* const kGitIgnore = R"(/build/
 /land_cache/
 /release/
 *.play.level
+*.play.strokes
+*.play.water
 /.poligon_editor/
 CMakeUserPresets.json
 imgui.ini

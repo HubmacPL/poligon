@@ -411,7 +411,7 @@ private:
             return true;
         }
         for (const auto& file : fs::recursive_directory_iterator(from, ec)) {
-            if (file.is_regular_file() && !EndsWith(file.path().string(), ".play.level") && !CopyOne(file.path(), to / file.path().lexically_relative(from))) {
+            if (file.is_regular_file() && file.path().filename().string().find(".play.") == std::string::npos && !CopyOne(file.path(), to / file.path().lexically_relative(from))) {
                 return false;
             }
         }

@@ -14,6 +14,7 @@
 #include "poligon/core/binary_io.h"
 #include "poligon/core/fatal_error.h"
 #include "poligon/core/worker.h"
+#include "poligon/world/land_strokes.h"
 #include "land_internal.h"
 
 namespace poligon {
@@ -444,8 +445,9 @@ bool CookLand(const LandFromHeightMap& land, const std::string& name, std::uint6
 
 std::uint64_t HashLevelWorld(const Level& level, const std::vector<GroundLayer>& layers) {
     std::uint64_t hash = 1469598103934665603ull;
-    // 2: the lake viewpoint, 3: the occlusion floor, 4: named maps and the land's source.
-    const int format = 4;
+    // 2: the lake viewpoint, 3: the occlusion floor, 4: named maps and the land's source, 5: lakes of their
+    // own (the shapes' text, the bed) lying on the land with its height strokes.
+    const int format = 5;
     hash = HashBytes(hash, &format, sizeof(format));
     if (level.land_source == LevelLandSource::Generator) {
         const std::uint64_t generator = HashTerrainGeneratorSettings(level.terrain);
@@ -458,15 +460,37 @@ std::uint64_t HashLevelWorld(const Level& level, const std::vector<GroundLayer>&
         hash = HashBytes(hash, numbers, sizeof(numbers));
         const int raw[2] = {land.raw_width, land.raw_depth};
         hash = HashBytes(hash, raw, sizeof(raw));
-        std::vector<std::string> texts = {land.raw_format, land.heights, land.water_mask, land.water};
+        // The shapes' file by what it holds, not by its name (Play's copy of it says the same).
+        std::vector<std::string> texts = {land.raw_format, land.heights, land.water_mask, land.water.empty() ? "" : "shapes", land.water_bed};
         for (const LevelLandMask& mask : land.maps) {
             texts.push_back(mask.name);
             texts.push_back(mask.file);
         }
+        // The text files by what they say (an editor holds them before they are saved): the shapes, and the
+        // strokes that change heights when there is water to lie on them.
+        std::string shapes;
+        if (!land.water.empty() && level.ReadText(land.water, shapes)) {
+            texts.push_back(shapes);
+        }
+        std::string strokes;
+        if ((!land.water.empty() || !land.water_mask.empty()) && !level.strokes.empty() && level.ReadText(level.strokes, strokes)) {
+            LandStrokes all;
+            std::string error;
+            if (ParseLandStrokes(strokes, all, error)) {
+                LandStrokes heights;
+                for (const std::shared_ptr<const LandStroke>& stroke : all) {
+                    if (stroke->IsHeight()) {
+                        heights.push_back(stroke);
+                    }
+                }
+                strokes = WriteLandStrokes(heights);
+            }
+            texts.push_back(strokes);
+        }
         for (const std::string& text : texts) {
             hash = HashBytes(hash, text.data(), text.size() + 1);
         }
-        for (const std::string* file : {&land.heights, &land.water_mask, &land.water}) {
+        for (const std::string* file : {&land.heights, &land.water_mask}) {
             hash = HashFileStamp(hash, level.GetPath(*file));
         }
         for (const LevelLandMask& mask : land.maps) {

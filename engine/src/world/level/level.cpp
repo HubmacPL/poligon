@@ -67,6 +67,14 @@ bool SetLevelLandSetting(LevelLandHeights& land, const std::string& name, const 
         return one_number(name == "spacing" ? land.spacing : name == "map_spacing" ? land.map_spacing : name == "water_depth" ? land.water_depth : land.water_shore,
                           true);
     }
+    if (name == "water_bed") {
+        if (values.size() != 1 || (values[0] != "dish" && values[0] != "natural")) {
+            error = "\"land.water_bed\" is dish or natural";
+            return false;
+        }
+        land.water_bed = values[0];
+        return true;
+    }
     if (name == "heights" || name == "water_mask" || name == "water") {
         std::string& file = name == "heights" ? land.heights : name == "water_mask" ? land.water_mask : land.water;
         if (values.empty()) {
@@ -140,11 +148,21 @@ std::vector<std::pair<std::string, std::string>> GetLevelLandSettings(const Leve
         {"water_mask", land.water_mask},
         {"water", land.water},
         {"water_depth", number(land.water_depth)},
-        {"water_shore", number(land.water_shore)}};
+        {"water_shore", number(land.water_shore)},
+        {"water_bed", land.water_bed}};
     for (const LevelLandMask& mask : land.maps) {
         settings.push_back({"map " + mask.name, mask.file});
     }
     return settings;
+}
+
+bool Level::ReadText(const std::string& name, std::string& text) const {
+    const auto held = held_files.find(name);
+    if (held != held_files.end()) {
+        text = held->second;
+        return true;
+    }
+    return !name.empty() && ReadFileText(GetPath(name), text);
 }
 
 std::string Level::GetPath(const std::string& relative) const {
@@ -338,6 +356,9 @@ std::string WriteLevel(const Level& level) {
         }
         number("water_depth", land.water_depth, plain.water_depth);
         number("water_shore", land.water_shore, plain.water_shore);
+        if (land.water_bed != plain.water_bed) {
+            file << "land.water_bed " << land.water_bed << '\n';
+        }
     } else {
         for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
             file << "terrain." << name << ' ' << value << '\n';

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,8 @@ struct LevelLandMask {
 //     land.water lakes.txt          # water from shapes ("poligon-water 1", land_import.h)
 //     land.water_depth 2            # meters the ground is dug down under water
 //     land.water_shore 6            # meters from the shore over which it deepens
+//     land.water_bed natural        # the bed of lakes that say nothing of it: dish (the default, a flat
+//                                   #   bottom water_shore from the shore) or natural (deepest in the middle)
 //
 // A picture is stretched over the whole land, its first row along the land's first edge (the north,
 // z = 0).
@@ -107,6 +110,7 @@ struct LevelLandHeights {
     std::string water;
     float water_depth = 2.0f;
     float water_shore = 6.0f;
+    std::string water_bed = "dish";  // "dish" or "natural" (WaterBed, land_import.h)
 };
 
 struct LevelObject {
@@ -148,6 +152,11 @@ struct Level {
     std::string folder;
     // A file the level names, as a path to open.
     std::string GetPath(const std::string& relative) const;
+    // Text files the level names (its strokes, land.water) held here instead of on disk, by the name the
+    // level gives them: an editor's changes not saved yet, which its land is cooked with. Not written.
+    std::map<std::string, std::string> held_files;
+    // The text of a file the level names: held, else read from GetPath(name). False when there is none.
+    bool ReadText(const std::string& name, std::string& text) const;
 };
 
 // One "land.NAME" setting from its values, as a level file's line gives them ("size" {"2048", "1024"},

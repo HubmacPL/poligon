@@ -102,7 +102,7 @@ Nagłówek: `poligon/world/plant_rules.h`. Przykład: `examples/world/plant_rule
 Nagłówek: `poligon/world/procedural_plants.h`. Nie znaleziono darmowych (CC0) modeli trzciny, pałki ani grzybieni, więc robi je silnik: `MakeReedModel`, `MakeCattailModel`, `MakeWaterLilyModel` zwracają model z trzema różnymi kępami obok siebie i ich własnymi małymi teksturami (też robionymi kodem), które `MakePlantKind` z `split_variants` zamienia w trzy odmiany; `UploadLoadedModel` kładzie taki model na kartę graficzną tak, jak zrobiłaby to biblioteka assetów.
 
 - Trzcina: 18 do 31 łodyg w kępie, po 2 lub 3 taśmowate liście, 1,6 do 2,6 m, wygięte na zewnątrz, i pierzasta brązowa wiecha na mniej więcej połowie łodyg (skrzyżowane karty). Pałka: sztywniejsze, szersze liście i 3 do 6 łodyg z brązową kolbą. Grzybienie: 6 do 13 okrągłych liści z wcięciem, leżących na wodzie, i do 2 białych kwiatów.
-- Reguły stawiają je według głębokości wody i odległości od brzegu: trzcinę w wodzie do pół metra i na linii brzegu, pałkę między 8 a 40 cm, grzybienie pływające (`on_water 1`) od 0,7 do 2,5 m.
+- Reguły stawiają je według głębokości wody i odległości od brzegu: trzcinę w wodzie do pół metra i na linii brzegu, pałkę między 8 a 40 cm, grzybienie pływające (`on_water 1`) od 0,7 do 2,5 m. Na jeziorze lądu z wysokości głębokość to głębokość jego dna: na płyciźnie dna natural ([terrain.md](terrain.md), Dna) rośnie trzcina i pałka, misa zostawia im wąski pierścień.
 - Ograniczenia: liście to proste paski, a wiechy karty; bez prostszych poziomów (są małe i rysowane do 45 m); grzybień nie kołysze się na falach.
 
 ## Trawa i kwiaty robione kodem

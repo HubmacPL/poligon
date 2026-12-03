@@ -18,6 +18,7 @@ add_library(poligon_editor STATIC
   editor_materials.cpp
   editor_play.cpp
   editor_brush.cpp
+  editor_water.cpp
   editor_look.cpp
   editor_assets.cpp
   editor_files.cpp

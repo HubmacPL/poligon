@@ -368,10 +368,17 @@ void WriteEntity(JsonWriter& json, EditorDocument& document, flecs::entity entit
     json.EndObject();
 }
 
-// A text of lines joined by line breaks, numbered from 1.
+// A text of lines joined by line breaks, numbered from 1. A text with no line break but the two characters \n
+// (typed on a command line, where `poligon editor-command` passes a value as it is) is split there.
 std::vector<std::pair<int, std::string>> NumberLines(const std::string& text) {
     std::vector<std::pair<int, std::string>> lines;
-    std::istringstream stream(text);
+    std::string split = text;
+    if (split.find('\n') == std::string::npos) {
+        for (size_t at = split.find("\\n"); at != std::string::npos; at = split.find("\\n", at + 1)) {
+            split.replace(at, 2, "\n");
+        }
+    }
+    std::istringstream stream(split);
     int number = 0;
     for (std::string line; std::getline(stream, line);) {
         lines.emplace_back(++number, line);

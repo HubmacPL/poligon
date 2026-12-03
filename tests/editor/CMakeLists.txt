@@ -68,6 +68,11 @@ if(TARGET editor AND TARGET poligon_tool)
            -Editor $<TARGET_FILE:editor> -Tool $<TARGET_FILE:poligon_tool> -Folder ${CMAKE_BINARY_DIR}/test_output/editor_command_window -Window)
   # One asks for the editor by its project while the other's is running too.
   set_tests_properties(editor_command_headless editor_command_window PROPERTIES RESOURCE_LOCK editor_connection)
+  # Lakes drawn on a land: by commands without a window, by clicks on the land with one.
+  add_test(NAME editor_draws_lakes COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/lake_drawing_test.ps1
+           -Editor $<TARGET_FILE:editor> -Tool $<TARGET_FILE:poligon_tool> -Folder ${CMAKE_BINARY_DIR}/test_output/editor_lakes)
+  add_test(NAME editor_draws_lakes_window COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File ${CMAKE_CURRENT_SOURCE_DIR}/lake_drawing_test.ps1
+           -Editor $<TARGET_FILE:editor> -Tool $<TARGET_FILE:poligon_tool> -Folder ${CMAKE_BINARY_DIR}/test_output/editor_lakes_window -Window)
 endif()
 # A game's code made, built and exchanged from the editor. A game is built against this build folder, which
 # is a package in the plain presets only.

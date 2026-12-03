@@ -209,6 +209,13 @@ private:
     // --- editor_brush.cpp ---
     void AddBrushCommands();
 
+    // --- editor_water.cpp ---
+    void AddWaterCommands();
+    // Lakes' outlines over the scene: one being drawn, the points of the one selected moved; true when it took the mouse.
+    bool WaterInScene(const Camera& camera, const ImVec2& corner, const ImVec2& size, const EditorRay& ray);
+    int water_drag_point_ = -1;  // of the selected lake, while it is dragged
+    glm::vec2 water_drag_place_{0.0f};
+
     // --- editor_assets.cpp ---
     bool WriteAssetList(const std::string& text, std::string& error);
     void CookNow(CommandResult& result);
@@ -360,6 +367,7 @@ private:
     std::string clipboard_;
     RenderTargetHandle scene_target_;
     RenderTargetHandle picture_target_;
+    ImVec2 scene_corner_{0.0f, 0.0f};  // of the scene window's inside in the window, at the last frame
     ImVec2 scene_size_{640.0f, 360.0f};  // of the scene window's inside, at the last frame
     bool scene_hovered_ = false;
 

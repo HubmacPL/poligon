@@ -9,6 +9,8 @@
 #include <imgui.h>
 
 #include "poligon/render/renderer.h"
+#include "poligon/scene/scene.h"
+#include "poligon/world/land_import.h"
 #include "poligon/world/water.h"
 
 namespace poligon {
@@ -182,7 +184,8 @@ bool ListButtons(std::vector<T>& list, size_t i) {
     return changed;
 }
 
-// Everything the cooked land and what is opened with it depend on (not the plants, not the water).
+// Everything the cooked land and what is opened with it depend on (not the plants, not the water's look, not the
+// lakes of a land from heights: MakeWaterKey).
 std::string MakeLandKey(const Level& level) {
     std::vector<GroundLayer> layers;
     std::vector<PlantRule> rules;
@@ -192,7 +195,9 @@ std::string MakeLandKey(const Level& level) {
     if (level.land_source == LevelLandSource::Heights) {
         key += "heights\n";
         for (const auto& [name, value] : GetLevelLandSettings(level.land)) {
-            key += name + " " + value + "\n";
+            if (name.rfind("water", 0) != 0) {
+                key += name + " " + value + "\n";
+            }
         }
     } else {
         for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
@@ -204,6 +209,9 @@ std::string MakeLandKey(const Level& level) {
     }
     return key;
 }
+
+// The most height points of a land that is built again by itself when its lakes or strokes change (2 x 2 km at 1 m).
+constexpr double kQuickBuildPoints = 2049.0 * 2049.0;
 
 // What the plants depend on besides the land: the rules, and the start their areas lie around.
 std::string MakePlantKey(const Level& level) {
@@ -264,7 +272,32 @@ void EditorLand::Close() {
     document_.SetLand(nullptr);
     land_.reset();
     land_key_.clear();
+    water_key_.clear();
     plant_key_.clear();
+}
+
+// The water of a land from heights lies on its strokes: the lakes' text and the strokes that change heights (by
+// what they are: a stroke is never changed, only put in place of another).
+std::string EditorLand::MakeWaterKey() const {
+    const Level& level = document_.GetLevel();
+    if (level.land_source != LevelLandSource::Heights || (level.land.water.empty() && level.land.water_mask.empty())) {
+        return std::string();
+    }
+    std::string key;
+    for (const auto& [name, value] : GetLevelLandSettings(level.land)) {
+        if (name.rfind("water", 0) == 0) {
+            key += name + " " + value + "\n";
+        }
+    }
+    key += document_.GetWaterText() + "\n";
+    char text[32];
+    for (const std::shared_ptr<const LandStroke>& stroke : document_.GetStrokes()) {
+        if (stroke->IsHeight()) {
+            std::snprintf(text, sizeof(text), "%p ", static_cast<const void*>(stroke.get()));
+            key += text;
+        }
+    }
+    return key;
 }
 
 // Opens the land of `level`, which is the document's as it was when asked.
@@ -285,6 +318,7 @@ void EditorLand::Open(const Level& level, bool cook) {
     land_ = std::move(land);
     shown_level_ = level;
     land_key_ = MakeLandKey(level);
+    water_key_ = MakeWaterKey();
     plant_key_ = MakePlantKey(level);
     document_.SetLand(land_.get());
     shown_strokes_ = settings.strokes;
@@ -417,9 +451,25 @@ void EditorLand::AddLand(CommandResult& result, bool generated) {
         result.Fail(error);
         return;
     }
+    // The ground box of a new project's level (poligon new): the land takes its place, which it would flicker against.
+    std::string removed;
+    for (const flecs::entity root : document_.GetScene().GetRoots()) {
+        const ShapeRenderer* shape = root.try_get<ShapeRenderer>();
+        const Transform* place = root.try_get<Transform>();
+        bool has_children = false;
+        root.children([&has_children](flecs::entity) { has_children = true; });
+        if (std::string(root.name().c_str()) == "ground" && shape != nullptr && shape->shape == BasicShape::Cube && place != nullptr && place->scale.x >= 20.0f &&
+            place->scale.z >= 20.0f && place->scale.y <= 2.0f && root.has<RigidBody>() && root.has<Collider>() && !has_children) {
+            document_.Select(root);
+            document_.DeleteSelection();
+            removed = " (the ground box taken away: the land is the ground now)";
+            break;
+        }
+    }
     adding_ = true;
     StartBuild(result);
     adding_ = adding_ && result.ok;
+    result.message += removed;
 }
 
 void EditorLand::StartBuild(CommandResult& result) {
@@ -445,6 +495,7 @@ void EditorLand::StartBuild(CommandResult& result) {
         return;
     }
     build_level_ = document_.GetLevel();
+    build_water_key_ = MakeWaterKey();
     if (synchronous_) {
         Close();
         bool cooked = false;
@@ -474,7 +525,9 @@ void EditorLand::ShowOrigin() {
     level.start_at_lake = document_.GetLevel().start_at_lake;
     level.start_position = document_.GetLevel().start_position;
     level.start_turn_degrees = document_.GetLevel().start_turn_degrees;
+    const std::string water_key = water_key_;  // what it was built with
     Open(level, false);
+    water_key_ = water_key;
     if (land_) {
         message_.clear();
     }
@@ -515,7 +568,7 @@ std::string EditorLand::GetStatus() const {
     if (!land_) {
         return "not built";
     }
-    return MakeLandKey(level) == land_key_ ? "shown" : "changed";
+    return MakeLandKey(level) == land_key_ && MakeWaterKey() == water_key_ ? "shown" : "changed";
 }
 
 // The slow part first, with the old land still shown; then the land goes, its files are cooked again.
@@ -547,6 +600,7 @@ void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality
         } else {
             build_ = Build::None;
             Open(build_level_, false);  // the document may have gone on since
+            water_key_ = build_water_key_;
             added_ = adding_ && land_;
             adding_ = false;
         }
@@ -566,6 +620,22 @@ void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality
     }
     land_->SetWater(document_.GetLevel().water);
     ShowStrokes();
+    // A small land from heights whose lakes or strokes changed is built again at once (in a window): its water lies
+    // on them. Not while a stroke is painted or a lake's point is dragged.
+    if (!synchronous_ && build_ == Build::None && !painting_ && !held_ && !document_.IsChanging() && MakeWaterKey() != water_key_ &&
+        MakeLandKey(document_.GetLevel()) == land_key_) {
+        const LandInfo& info = land_->GetInfo();
+        const double points = (static_cast<double>(info.size_x / info.spacing) + 1.0) * (static_cast<double>(info.size_z / info.spacing) + 1.0);
+        if (points <= kQuickBuildPoints) {
+            CommandResult result;
+            StartBuild(result);
+            if (!result.ok) {
+                message_ = "land: " + result.error.reason;
+                water_key_ = MakeWaterKey();  // not again and again
+            }
+            return;
+        }
+    }
     if (!editing) {
         const std::string key = MakePlantKey(document_.GetLevel());
         if (key != plant_key_) {
@@ -613,7 +683,7 @@ void EditorLand::Window() {
             ImGui::NewLine();
         } else if (!land_) {
             ImGui::TextUnformatted("no land shown");
-        } else if (MakeLandKey(level) == land_key_) {
+        } else if (MakeLandKey(level) == land_key_ && MakeWaterKey() == water_key_) {
             ImGui::TextDisabled("up to date, %d plants around", land_->GetPlantCount());
         } else {
             ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "changed: Build shows it");
@@ -832,8 +902,68 @@ void EditorLand::PlantsTab() {
 }
 
 void EditorLand::WaterTab() {
+    const Level& level = document_.GetLevel();
     ImGui::PushItemWidth(180.0f);
-    for (const auto& [name, value] : GetWaterMaterialSettings(document_.GetLevel().water)) {
+    if (level.land_source == LevelLandSource::Heights && !level.world.empty()) {
+        ImGui::SeparatorText("Lakes (docs: land_import.h)");
+        ui_.Button("water.draw", {{"on", drawing_water_ ? "0" : "1"}}, drawing_water_ ? "stop drawing" : "draw a lake");
+        ImGui::SameLine();
+        ImGui::TextDisabled(drawing_water_ ? "%d points; the first again or Enter closes it" : "click points on the land", static_cast<int>(drawn_points_.size()));
+        std::vector<WaterShape> shapes;
+        std::string error;
+        if (!document_.GetWaterText().empty() && !ParseWaterShapes(document_.GetWaterText(), shapes, error)) {
+            ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s: %s", level.land.water.c_str(), error.c_str());
+        }
+        for (size_t i = 0; i < shapes.size(); ++i) {
+            const WaterShape& shape = shapes[i];
+            const std::string index = std::to_string(i);
+            char label[96];
+            std::snprintf(label, sizeof(label), "lake %d: %d points, %.2f ha, %s bed", static_cast<int>(i), static_cast<int>(shape.points.size()),
+                          static_cast<double>(GetWaterShapeArea(shape) / 10000.0f), GetWaterBedName(shape.bed));
+            ImGui::PushID(static_cast<int>(i));
+            ui_.Selectable("water.select", {{"lake", selected_lake_ == static_cast<int>(i) ? "-1" : index}}, label, selected_lake_ == static_cast<int>(i));
+            if (selected_lake_ == static_cast<int>(i)) {
+                ImGui::Indent();
+                const auto number = [](bool has, float value) {
+                    char text[40];
+                    std::snprintf(text, sizeof(text), "%.6g", static_cast<double>(value));
+                    return has ? std::string(text) : std::string();
+                };
+                std::string text = number(shape.has_level, shape.level);
+                if (TextField("level (empty: from its shore)", text)) {
+                    ui_.Run("water.set_lake", {{"lake", index}, {"level", text}});
+                }
+                text = number(shape.has_depth, shape.depth);
+                if (TextField(("depth (empty: " + number(true, level.land.water_depth) + ")").c_str(), text)) {
+                    ui_.Run("water.set_lake", {{"lake", index}, {"depth", text}});
+                }
+                text = number(shape.has_shore, shape.shore);
+                if (TextField(("shore (empty: " + number(true, level.land.water_shore) + ")").c_str(), text)) {
+                    ui_.Run("water.set_lake", {{"lake", index}, {"shore", text}});
+                }
+                if (ImGui::BeginCombo("bed", GetWaterBedName(shape.bed))) {
+                    for (const char* bed : {"default", "dish", "natural"}) {
+                        ui_.Selectable("water.set_lake", {{"lake", index}, {"bed", bed}}, bed, std::string(bed) == GetWaterBedName(shape.bed));
+                    }
+                    ImGui::EndCombo();
+                }
+                ui_.SmallButton("water.remove_lake", {{"lake", index}}, "remove the lake");
+                ImGui::TextDisabled("in the scene: drag a point; a click on the line adds one, Ctrl and a click takes one away");
+                ImGui::Unindent();
+            }
+            ImGui::PopID();
+        }
+        if (land_ != nullptr) {
+            float water = 0.0f;
+            for (const Lake& lake : land_->GetInfo().lakes) {
+                water += lake.area;
+            }
+            ImGui::TextDisabled("water now: %d lakes, %.2f ha (it fills the ground lower than its level joined to it)", static_cast<int>(land_->GetInfo().lakes.size()),
+                                static_cast<double>(water / 10000.0f));
+        }
+        ImGui::SeparatorText("Look");
+    }
+    for (const auto& [name, value] : GetWaterMaterialSettings(level.water)) {
         std::string text = value;
         if (TextField(name.c_str(), text)) {
             ui_.Run("water.set", {{"name", name}, {"value", text}});

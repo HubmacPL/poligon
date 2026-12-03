@@ -884,7 +884,8 @@ bool EditorApp::Autosave(std::string& error) {
     }
     const std::string text = document_.GetText();
     const std::string strokes = document_.GetStrokes().empty() ? std::string() : WriteLandStrokes(document_.GetStrokes());
-    if (text + strokes == autosaved_text_) {
+    const std::string& water = document_.GetWaterText();
+    if (text + strokes + water == autosaved_text_) {
         return true;
     }
     const fs::path path = AutosaveFile();
@@ -910,7 +911,12 @@ bool EditorApp::Autosave(std::string& error) {
     } else {
         fs::remove(path.string() + ".strokes", ec);
     }
-    autosaved_text_ = text + strokes;
+    if (!water.empty()) {
+        std::ofstream(path.string() + ".water", std::ios::binary) << water;
+    } else {
+        fs::remove(path.string() + ".water", ec);
+    }
+    autosaved_text_ = text + strokes + water;
     return true;
 }
 
@@ -919,6 +925,7 @@ void EditorApp::RemoveAutosave() {
     fs::remove(AutosaveFile(), ec);
     fs::remove(AutosaveFile() + ".path", ec);
     fs::remove(AutosaveFile() + ".strokes", ec);
+    fs::remove(AutosaveFile() + ".water", ec);
     autosaved_text_.clear();
 }
 
@@ -951,10 +958,12 @@ void EditorApp::FindRecovered() {
             continue;
         }
         const bool same_strokes = !fs::exists(file.string() + ".strokes", ec) || ReadText(file.string() + ".strokes") == WriteLandStrokes(document_.GetStrokes());
-        if (ReadText(file) == document_.GetText() && same_strokes) {
+        const bool same_water = !fs::exists(file.string() + ".water", ec) || ReadText(file.string() + ".water") == document_.GetWaterText();
+        if (ReadText(file) == document_.GetText() && same_strokes && same_water) {
             fs::remove(file, ec);  // the file holds all of it
             fs::remove(file.string() + ".path", ec);
             fs::remove(file.string() + ".strokes", ec);
+            fs::remove(file.string() + ".water", ec);
             continue;
         }
         const fs::file_time_type time = fs::last_write_time(file, ec);

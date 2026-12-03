@@ -422,6 +422,14 @@ void PutLandDab(const LandStroke& stroke, glm::vec2 point, float seconds, float 
     ApplyDab(stroke, point, seconds, spacing, PointRange{x0, z0, x1, z1}, get, set);
 }
 
+void PutLandStrokes(const LandStrokes& strokes, HeightMap& map) {
+    for (const std::shared_ptr<const LandStroke>& stroke : strokes) {
+        if (stroke->IsHeight()) {
+            PutHeights(*stroke, map);
+        }
+    }
+}
+
 struct LandWithStrokes::Impl {
     // What patches were before strokes that were only added since: by how many strokes.
     struct Start {

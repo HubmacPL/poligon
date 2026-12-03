@@ -364,6 +364,7 @@ void EditorApp::SceneWindow(const Camera& camera) {
     size.x = std::max(size.x, 16.0f);
     size.y = std::max(size.y, 16.0f);
     scene_size_ = size;
+    scene_corner_ = corner;
     ImGui::SetNextItemAllowOverlap();
     ImGui::Image(static_cast<ImTextureID>(renderer_.GetDebugUiTexture(renderer_.GetRenderTargetTexture(scene_target_))), size);
     scene_hovered_ = ImGui::IsItemHovered();
@@ -475,6 +476,10 @@ void EditorApp::SceneWindow(const Camera& camera) {
                 }
             }
         }
+        return;
+    }
+    // Lakes' outlines: one being drawn, or the points of the one selected.
+    if (WaterInScene(camera, corner, size, ray)) {
         return;
     }
     Handles(camera, corner, size);

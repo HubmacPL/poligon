@@ -102,7 +102,7 @@ Header: `poligon/world/plant_rules.h`. Example: `examples/world/plant_rules`. Te
 Header: `poligon/world/procedural_plants.h`. No free (CC0) models of reeds, cattails or water lilies were found, so the engine makes them: `MakeReedModel`, `MakeCattailModel`, `MakeWaterLilyModel` each return a model with three different clumps side by side and their own small textures (made in code too), which `MakePlantKind` with `split_variants` turns into three variants; `UploadLoadedModel` puts such a model on the graphics card as the asset library would.
 
 - Reeds: 18 to 31 stems a clump, 2 or 3 strap leaves each, 1.6 to 2.6 m, bending outwards, and a feathery brown plume on about half of the stems (crossed cards). Cattails: stiffer, wider leaves and 3 to 6 stems with a brown head. Water lilies: 6 to 13 round leaves with a notch, lying on the water, and up to 2 white flowers.
-- Rules put them by water depth and distance to the shore: reeds in water up to half a meter and on the shore line, cattails between 8 and 40 cm, lilies floating (`on_water 1`) from 0.7 to 2.5 m.
+- Rules put them by water depth and distance to the shore: reeds in water up to half a meter and on the shore line, cattails between 8 and 40 cm, lilies floating (`on_water 1`) from 0.7 to 2.5 m. On a lake of a land from heights the depth is its bed's: a natural bed's shallow shelf ([terrain.md](terrain.md), Beds) is where reeds and cattails grow, a dish leaves them a narrow ring.
 - Limits: the leaves are simple strips and the plumes cards; no simpler levels (they are small and drawn to 45 m); a lily does not rock on the waves.
 
 ## Grass and flowers made by code

@@ -96,6 +96,57 @@ bool IsWhole(double value) {
     return std::fabs(value - std::round(value)) < 1e-4;
 }
 
+// As short as reads back exactly.
+std::string FormatNumber(float value) {
+    char text[40] = {};
+    for (const int digits : {6, 7, 8, 9}) {
+        std::snprintf(text, sizeof(text), "%.*g", digits, static_cast<double>(value));
+        if (std::strtof(text, nullptr) == value) {
+            break;
+        }
+    }
+    return text;
+}
+
+// 0 at 0, 1 at 1, flat at both ends.
+float Smooth(float t) {
+    t = std::clamp(t, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// Three passes of a box `reach` points to each side over a grid of `width` x `depth` (outside it: 0): near a
+// Gaussian, so the distance to the shore loses the ridge it has along the middle of a lake.
+void Blur(std::vector<float>& values, int width, int depth, int reach) {
+    std::vector<float> line;
+    for (int pass = 0; pass < 3; ++pass) {
+        for (int direction = 0; direction < 2; ++direction) {
+            const int count = direction == 0 ? width : depth;
+            const int lines = direction == 0 ? depth : width;
+            line.resize(static_cast<size_t>(count));
+            for (int l = 0; l < lines; ++l) {
+                const auto at = [&](int i) -> float& {
+                    return direction == 0 ? values[static_cast<size_t>(l) * static_cast<size_t>(width) + static_cast<size_t>(i)]
+                                          : values[static_cast<size_t>(i) * static_cast<size_t>(width) + static_cast<size_t>(l)];
+                };
+                double sum = 0.0;
+                for (int i = 0; i < std::min(reach, count); ++i) {
+                    sum += static_cast<double>(at(i));
+                }
+                for (int i = 0; i < count; ++i) {
+                    if (i + reach < count) {
+                        sum += static_cast<double>(at(i + reach));
+                    }
+                    if (i - reach - 1 >= 0) {
+                        sum -= static_cast<double>(line[static_cast<size_t>(i - reach - 1)]);
+                    }
+                    line[static_cast<size_t>(i)] = at(i);
+                    at(i) = static_cast<float>(sum / static_cast<double>(2 * reach + 1));
+                }
+            }
+        }
+    }
+}
+
 } // namespace
 
 bool ImportHeightMap(const std::string& path, const HeightFileSettings& settings, HeightMap& map, std::string& error) {
@@ -250,6 +301,24 @@ bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, 
                 return fail("\"water\" takes nothing or its level in meters");
             }
             parsed.push_back(shape);
+        } else if (key == "depth" || key == "shore") {
+            if (parsed.empty()) {
+                return fail("\"" + key + "\" before any \"water\"");
+            }
+            const std::string& given = values.size() == 1 ? values[0] : key;  // a word that is no number
+            const float value = std::strtof(given.c_str(), &end);
+            if (values.size() != 1 || end == nullptr || *end != '\0' || !std::isfinite(value) || value < 0.0f || (key == "depth" && !(value > 0.0f))) {
+                return fail("\"" + key + "\" takes meters" + (key == "depth" ? std::string(" above zero") : std::string(", 0 or more")));
+            }
+            (key == "depth" ? parsed.back().has_depth : parsed.back().has_shore) = true;
+            (key == "depth" ? parsed.back().depth : parsed.back().shore) = value;
+        } else if (key == "bed") {
+            if (parsed.empty()) {
+                return fail("\"bed\" before any \"water\"");
+            }
+            if (values.size() != 1 || !FindWaterBed(values[0], parsed.back().bed) || parsed.back().bed == WaterBed::Default) {
+                return fail("\"bed\" is dish or natural");
+            }
         } else if (key == "point") {
             if (parsed.empty()) {
                 return fail("\"point\" before any \"water\"");
@@ -275,6 +344,52 @@ bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, 
     return true;
 }
 
+const char* GetWaterBedName(WaterBed bed) {
+    return bed == WaterBed::Dish ? "dish" : bed == WaterBed::Natural ? "natural" : "default";
+}
+
+bool FindWaterBed(const std::string& name, WaterBed& bed) {
+    for (const WaterBed each : {WaterBed::Default, WaterBed::Dish, WaterBed::Natural}) {
+        if (name == GetWaterBedName(each)) {
+            bed = each;
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string WriteWaterShapes(const std::vector<WaterShape>& shapes) {
+    std::string text = "poligon-water 1\n";
+    for (const WaterShape& shape : shapes) {
+        text += shape.has_level ? "water " + FormatNumber(shape.level) + "\n" : std::string("water\n");
+        if (shape.has_depth) {
+            text += "depth " + FormatNumber(shape.depth) + "\n";
+        }
+        if (shape.has_shore) {
+            text += "shore " + FormatNumber(shape.shore) + "\n";
+        }
+        if (shape.bed != WaterBed::Default) {
+            text += std::string("bed ") + GetWaterBedName(shape.bed) + "\n";
+        }
+        for (const glm::vec2& point : shape.points) {
+            text += "point " + FormatNumber(point.x) + " " + FormatNumber(point.y) + "\n";
+        }
+    }
+    return text;
+}
+
+float GetWaterShapeArea(const WaterShape& shape) {
+    if (shape.points.size() < 3) {
+        return 0.0f;
+    }
+    double twice = 0.0;
+    for (size_t a = 0, b = shape.points.size() - 1; a < shape.points.size(); b = a++) {
+        twice += static_cast<double>(shape.points[b].x) * static_cast<double>(shape.points[a].y) -
+                 static_cast<double>(shape.points[a].x) * static_cast<double>(shape.points[b].y);
+    }
+    return static_cast<float>(std::fabs(twice) * 0.5);
+}
+
 bool LoadWaterShapes(const std::string& path, std::vector<WaterShape>& shapes, std::string& error) {
     std::string text;
     if (!ReadFileText(path, text)) {
@@ -289,23 +404,45 @@ bool LoadWaterShapes(const std::string& path, std::vector<WaterShape>& shapes, s
 }
 
 void AddWater(TerrainMaps& maps, const std::vector<std::uint8_t>& water, const std::vector<float>& levels, const WaterSettings& settings) {
+    WaterInput input;
+    input.water = water;
+    input.levels = levels;
+    input.settings = settings;
+    AddWater(maps, input);
+}
+
+void AddWater(TerrainMaps& maps, const WaterInput& input) {
     HeightMap& height = maps.height;
     const int width = height.width;
     const int depth = height.depth;
+    const std::vector<std::uint8_t>& water = input.water;
+    const std::vector<float>& levels = input.levels;
     const auto at = [width](int x, int z) { return static_cast<size_t>(z) * static_cast<size_t>(width) + static_cast<size_t>(x); };
     // Joined pieces of water, numbered in the order they are met (row by row): the same input gives the same lakes.
+    struct Piece {
+        float level = 0.0f;
+        WaterSettings settings;
+        int x0 = 0;
+        int z0 = 0;
+        int x1 = 0;
+        int z1 = 0;
+    };
     std::vector<int> piece(water.size(), -1);
-    std::vector<float> piece_level;
+    std::vector<Piece> pieces;
     std::vector<size_t> stack;
     for (int z = 0; z < depth; ++z) {
         for (int x = 0; x < width; ++x) {
             if (water[at(x, z)] == 0 || piece[at(x, z)] >= 0) {
                 continue;
             }
-            const int number = static_cast<int>(piece_level.size());
+            const int number = static_cast<int>(pieces.size());
+            Piece made;
+            made.x0 = made.x1 = x;
+            made.z0 = made.z1 = z;
             float given = std::numeric_limits<float>::infinity();
             float shore = std::numeric_limits<float>::infinity();
             float lowest = std::numeric_limits<float>::infinity();
+            int shape = -1;
             piece[at(x, z)] = number;
             stack.assign(1, at(x, z));
             while (!stack.empty()) {
@@ -313,9 +450,16 @@ void AddWater(TerrainMaps& maps, const std::vector<std::uint8_t>& water, const s
                 stack.pop_back();
                 const int px = static_cast<int>(i % static_cast<size_t>(width));
                 const int pz = static_cast<int>(i / static_cast<size_t>(width));
+                made.x0 = std::min(made.x0, px);
+                made.x1 = std::max(made.x1, px);
+                made.z0 = std::min(made.z0, pz);
+                made.z1 = std::max(made.z1, pz);
                 lowest = std::min(lowest, height.heights[i]);
                 if (!levels.empty() && !std::isnan(levels[i])) {
                     given = std::min(given, levels[i]);
+                }
+                if (!input.shapes.empty() && input.shapes[i] >= 0 && (shape < 0 || input.shapes[i] < shape)) {
+                    shape = input.shapes[i];
                 }
                 for (int dz = -1; dz <= 1; ++dz) {
                     for (int dx = -1; dx <= 1; ++dx) {
@@ -336,10 +480,12 @@ void AddWater(TerrainMaps& maps, const std::vector<std::uint8_t>& water, const s
                     }
                 }
             }
-            piece_level.push_back(std::isfinite(given) ? given : std::isfinite(shore) ? shore : lowest);
+            made.level = std::isfinite(given) ? given : std::isfinite(shore) ? shore : lowest;
+            made.settings = shape >= 0 && static_cast<size_t>(shape) < input.shape_settings.size() ? input.shape_settings[static_cast<size_t>(shape)] : input.settings;
+            pieces.push_back(made);
         }
     }
-    if (piece_level.empty()) {
+    if (pieces.empty()) {
         return;
     }
     // The ground under the water dug down, deepening from the edge.
@@ -350,37 +496,138 @@ void AddWater(TerrainMaps& maps, const std::vector<std::uint8_t>& water, const s
         }
         return land;
     }(), 1.0e9f);
-    struct Sum {
-        double x = 0.0;
-        double z = 0.0;
-        double count = 0.0;
-        float bottom = std::numeric_limits<float>::infinity();
-    };
-    std::vector<Sum> sums(piece_level.size());
+    // A natural bed: by the distance to the shore in meters, smoothed over about 2 m (the chamfer distance has
+    // steps), and the farthest of it in its piece (its middle).
+    std::vector<float> share(water.size(), 0.0f);
+    std::vector<float> reach_of(pieces.size(), 0.0f);  // meters from the shore to the middle
+    for (size_t p = 0; p < pieces.size(); ++p) {
+        const Piece& one = pieces[p];
+        if (one.settings.bed != WaterBed::Natural) {
+            continue;
+        }
+        const int reach = std::clamp(static_cast<int>(std::lround(2.0f / height.spacing)), 1, 8);
+        const int pad = 3 * reach;
+        const int local_width = one.x1 - one.x0 + 1 + 2 * pad;
+        const int local_depth = one.z1 - one.z0 + 1 + 2 * pad;
+        std::vector<float> field(static_cast<size_t>(local_width) * static_cast<size_t>(local_depth), 0.0f);
+        const auto local = [&](int x, int z) { return static_cast<size_t>(z - one.z0 + pad) * static_cast<size_t>(local_width) + static_cast<size_t>(x - one.x0 + pad); };
+        for (int z = one.z0; z <= one.z1; ++z) {
+            for (int x = one.x0; x <= one.x1; ++x) {
+                if (piece[at(x, z)] == static_cast<int>(p)) {
+                    field[local(x, z)] = to_shore[at(x, z)] * height.spacing;
+                }
+            }
+        }
+        Blur(field, local_width, local_depth, reach);
+        float highest = 0.0f;
+        for (int z = one.z0; z <= one.z1; ++z) {
+            for (int x = one.x0; x <= one.x1; ++x) {
+                if (piece[at(x, z)] == static_cast<int>(p)) {
+                    share[at(x, z)] = field[local(x, z)];
+                    highest = std::max(highest, field[local(x, z)]);
+                }
+            }
+        }
+        reach_of[p] = highest;
+    }
     for (int z = 0; z < depth; ++z) {
         for (int x = 0; x < width; ++x) {
             const size_t i = at(x, z);
             if (piece[i] < 0) {
                 continue;
             }
-            const float level = piece_level[static_cast<size_t>(piece[i])];
-            const float t = std::clamp(to_shore[i] * height.spacing / std::max(settings.shore, 1e-3f), 0.0f, 1.0f);
-            const float dig = std::max(settings.depth * t * t * (3.0f - 2.0f * t), 0.02f);
-            height.heights[i] = std::min(height.heights[i], level - dig);
-            Sum& sum = sums[static_cast<size_t>(piece[i])];
+            const Piece& one = pieces[static_cast<size_t>(piece[i])];
+            const WaterSettings& own = one.settings;
+            float dig = 0.0f;
+            if (own.bed == WaterBed::Natural) {
+                // A shelf `shore` meters wide down to a fifth of the depth, then down to the depth in the middle;
+                // never deeper than a fifth of the way from the shore to the middle, so a small pond is shallow.
+                const float reach = reach_of[static_cast<size_t>(piece[i])];
+                const float deepest = std::min(own.depth, reach * 0.2f);
+                const float shelf = std::min(own.shore, reach * 0.5f);
+                const float away = share[i];
+                const float profile = shelf > 0.0f ? 0.2f * Smooth(away / shelf) + 0.8f * Smooth((away - shelf) / std::max(reach - shelf, 1e-3f))
+                                                   : Smooth(away / std::max(reach, 1e-3f));
+                dig = std::max(deepest * profile, 0.02f);
+            } else {
+                const float t = std::clamp(to_shore[i] * height.spacing / std::max(own.shore, 1e-3f), 0.0f, 1.0f);
+                dig = std::max(own.depth * t * t * (3.0f - 2.0f * t), 0.02f);
+            }
+            height.heights[i] = std::min(height.heights[i], one.level - dig);
+        }
+    }
+    // The water lies on the ground as the strokes leave it: what is lower than a lake's level and joined to it
+    // is its water (four neighbors), what rises above it is dry. Without strokes and with levels from the
+    // shores that is the pieces themselves.
+    HeightMap stroked;
+    const HeightMap* ground = &height;
+    if (std::any_of(input.strokes.begin(), input.strokes.end(), [](const std::shared_ptr<const LandStroke>& stroke) { return stroke->IsHeight(); })) {
+        stroked = height;
+        PutLandStrokes(input.strokes, stroked);
+        ground = &stroked;
+    }
+    std::vector<int> owner(water.size(), -1);
+    for (size_t p = 0; p < pieces.size(); ++p) {
+        const float level = pieces[p].level;
+        const Piece& one = pieces[p];
+        stack.clear();
+        for (int z = one.z0; z <= one.z1; ++z) {
+            for (int x = one.x0; x <= one.x1; ++x) {
+                const size_t i = at(x, z);
+                if (piece[i] == static_cast<int>(p) && ground->heights[i] < level) {
+                    owner[i] = static_cast<int>(p);
+                    stack.push_back(i);
+                }
+            }
+        }
+        while (!stack.empty()) {
+            const size_t i = stack.back();
+            stack.pop_back();
+            const int px = static_cast<int>(i % static_cast<size_t>(width));
+            const int pz = static_cast<int>(i / static_cast<size_t>(width));
+            const int around[4][2] = {{px - 1, pz}, {px + 1, pz}, {px, pz - 1}, {px, pz + 1}};
+            for (const auto& [nx, nz] : around) {
+                if (nx < 0 || nz < 0 || nx >= width || nz >= depth) {
+                    continue;
+                }
+                const size_t n = at(nx, nz);
+                if (owner[n] < 0 && piece[n] < 0 && ground->heights[n] < level) {
+                    owner[n] = static_cast<int>(p);
+                    stack.push_back(n);
+                }
+            }
+        }
+    }
+    struct Sum {
+        double x = 0.0;
+        double z = 0.0;
+        double count = 0.0;
+        float bottom = std::numeric_limits<float>::infinity();
+    };
+    std::vector<Sum> sums(pieces.size());
+    for (int z = 0; z < depth; ++z) {
+        for (int x = 0; x < width; ++x) {
+            const size_t i = at(x, z);
+            if (owner[i] < 0) {
+                continue;
+            }
+            Sum& sum = sums[static_cast<size_t>(owner[i])];
             sum.x += static_cast<double>(x) * static_cast<double>(height.spacing);
             sum.z += static_cast<double>(z) * static_cast<double>(height.spacing);
             sum.count += 1.0;
-            sum.bottom = std::min(sum.bottom, height.heights[i]);
+            sum.bottom = std::min(sum.bottom, ground->heights[i]);
         }
     }
     maps.lakes.clear();
     for (size_t p = 0; p < sums.size(); ++p) {
+        if (sums[p].count == 0.0) {
+            continue;  // raised above its level everywhere
+        }
         Lake lake;
         lake.center = glm::vec2(static_cast<float>(sums[p].x / sums[p].count), static_cast<float>(sums[p].z / sums[p].count));
-        lake.level = piece_level[p];
+        lake.level = pieces[p].level;
         lake.area = static_cast<float>(sums[p].count) * height.spacing * height.spacing;
-        lake.max_depth = piece_level[p] - sums[p].bottom;
+        lake.max_depth = pieces[p].level - sums[p].bottom;
         maps.lakes.push_back(lake);
     }
     // On the map grid: water where the nearest height point is water, then one point past the shore.
@@ -393,10 +640,10 @@ void AddWater(TerrainMaps& maps, const std::vector<std::uint8_t>& water, const s
         for (int x = 0; x < map_width; ++x) {
             const int hx = std::clamp(static_cast<int>(std::lround(static_cast<float>(x) * maps.map_spacing / height.spacing)), 0, width - 1);
             const int hz = std::clamp(static_cast<int>(std::lround(static_cast<float>(z) * maps.map_spacing / height.spacing)), 0, depth - 1);
-            const int number = piece[at(hx, hz)];
+            const int number = owner[at(hx, hz)];
             if (number >= 0) {
                 const size_t m = static_cast<size_t>(z) * static_cast<size_t>(map_width) + static_cast<size_t>(x);
-                level[m] = piece_level[static_cast<size_t>(number)];
+                level[m] = pieces[static_cast<size_t>(number)].level;
                 wet[m] = 1;
             }
         }
@@ -483,24 +730,40 @@ bool LoadLevelLandHeights(const Level& level, TerrainMaps& maps, std::string& er
     }
     if (!land.water_mask.empty() || !land.water.empty()) {
         const size_t count = height.heights.size();
-        std::vector<std::uint8_t> water(count, 0);
-        std::vector<float> levels;
+        WaterInput input;
+        input.water.assign(count, 0);
+        input.settings.depth = land.water_depth;
+        input.settings.shore = land.water_shore;
+        input.settings.bed = land.water_bed == "natural" ? WaterBed::Natural : WaterBed::Dish;
         if (!land.water_mask.empty()) {
             std::vector<float> mask;
             if (!ImportMaskPicture(level.GetPath(land.water_mask), height.width, height.depth, mask, error)) {
                 return false;
             }
             for (size_t i = 0; i < count; ++i) {
-                water[i] = mask[i] > 0.5f ? 1 : 0;
+                input.water[i] = mask[i] > 0.5f ? 1 : 0;
             }
         }
         if (!land.water.empty()) {
             std::vector<WaterShape> shapes;
-            if (!LoadWaterShapes(level.GetPath(land.water), shapes, error)) {
+            std::string text;
+            if (!level.ReadText(land.water, text)) {
+                error = "cannot open " + level.GetPath(land.water);
                 return false;
             }
-            levels.assign(count, std::numeric_limits<float>::quiet_NaN());
-            for (const WaterShape& shape : shapes) {
+            if (!ParseWaterShapes(text, shapes, error)) {
+                error = level.GetPath(land.water) + ": " + error;
+                return false;
+            }
+            input.levels.assign(count, std::numeric_limits<float>::quiet_NaN());
+            input.shapes.assign(count, -1);
+            for (size_t s = 0; s < shapes.size(); ++s) {
+                const WaterShape& shape = shapes[s];
+                WaterSettings own = input.settings;
+                own.depth = shape.has_depth ? shape.depth : own.depth;
+                own.shore = shape.has_shore ? shape.shore : own.shore;
+                own.bed = shape.bed != WaterBed::Default ? shape.bed : own.bed;
+                input.shape_settings.push_back(own);
                 glm::vec2 low = shape.points[0];
                 glm::vec2 high = shape.points[0];
                 for (const glm::vec2& point : shape.points) {
@@ -525,19 +788,25 @@ bool LoadLevelLandHeights(const Level& level, TerrainMaps& maps, std::string& er
                         }
                         if (inside) {
                             const size_t i = static_cast<size_t>(z) * static_cast<size_t>(height.width) + static_cast<size_t>(x);
-                            water[i] = 1;
+                            input.water[i] = 1;
+                            if (input.shapes[i] < 0) {
+                                input.shapes[i] = static_cast<int>(s);
+                            }
                             if (shape.has_level) {
-                                levels[i] = std::isnan(levels[i]) ? shape.level : std::min(levels[i], shape.level);
+                                input.levels[i] = std::isnan(input.levels[i]) ? shape.level : std::min(input.levels[i], shape.level);
                             }
                         }
                     }
                 }
             }
         }
-        WaterSettings settings;
-        settings.depth = land.water_depth;
-        settings.shore = land.water_shore;
-        AddWater(maps, water, levels, settings);
+        // The water lies on the land as its brushes left it.
+        std::string strokes;
+        if (!level.strokes.empty() && level.ReadText(level.strokes, strokes) && !ParseLandStrokes(strokes, input.strokes, error)) {
+            error = level.GetPath(level.strokes) + ": " + error;
+            return false;
+        }
+        AddWater(maps, input);
     }
     return true;
 }

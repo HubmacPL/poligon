@@ -199,6 +199,13 @@ public:
     bool RemoveStroke(int index);
     void ClearStrokes();
     bool SetStrokes(const std::string& text, std::string& error);
+    // Lakes drawn as shapes ("poligon-water 1", poligon/world/land_import.h) in the file land.water names, saved
+    // with the level (a level without one gets LEVEL.water beside it). As the file's text: what it holds, or
+    // will hold when the level is saved; empty: no file. Until then the land is cooked with it (Level::held_files,
+    // as the strokes). SetWaterText is one step to undo, refused when the text does not read or the land does
+    // not come from heights.
+    const std::string& GetWaterText() const;
+    bool SetWaterText(const std::string& text, std::string& error);
     // Changes that the editor's windows make while a slider or a handle is dragged: BeginChange
     // remembers the document once, the changes in between are made directly (SetTransform,
     // SetObject, SetMember), EndChange makes them one step to undo.

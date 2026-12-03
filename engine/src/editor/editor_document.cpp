@@ -12,6 +12,7 @@
 #include "poligon/editor/commands.h"
 #include "poligon/editor/editor.h"
 #include "poligon/scene/scene_level.h"
+#include "poligon/world/land_import.h"
 #include "poligon/world/level_land.h"
 #include "poligon/world/water.h"
 
@@ -23,6 +24,7 @@ namespace {
 struct Snapshot {
     std::string text;
     LandStrokes strokes;
+    std::string water;  // the text of the lakes' shapes
     std::vector<std::string> selected_entities;  // their paths; the last is the one shown
     int selected_object = -1;
     EditorStep step;  // what was done from here
@@ -90,6 +92,8 @@ struct EditorDocument::Impl {
     Level level;
     LandStrokes strokes;
     LandStrokes saved_strokes;
+    std::string water;        // the text of the file land.water names, as it is here
+    std::string saved_water;  // and as the file holds it
     bool is_prefab = false;     // what is edited is a prefab's file
     std::string prefab_folder;
     std::string path;
@@ -199,6 +203,7 @@ struct EditorDocument::Impl {
         Snapshot snapshot;
         snapshot.text = Text();
         snapshot.strokes = strokes;
+        snapshot.water = water;
         if (selection.entity) {
             std::vector<flecs::entity> selected = more;
             selected.push_back(selection.entity);
@@ -222,7 +227,7 @@ struct EditorDocument::Impl {
 
     // After a change that turned out to change nothing (or failed): forget the step.
     void ForgetIfSame() {
-        if (change_depth == 0 && !undo.empty() && undo.back().text == Text() && undo.back().strokes == strokes) {
+        if (change_depth == 0 && !undo.empty() && undo.back().text == Text() && undo.back().strokes == strokes && undo.back().water == water) {
             undo.pop_back();
             if (redo.empty()) {
                 redo.swap(kept_redo);
@@ -252,6 +257,29 @@ struct EditorDocument::Impl {
             root.destruct();
         }
         // Entities a game made by hand without the tag of a scene root are not ours to remove.
+    }
+
+    // The text files the land is cooked with, as they are here when the files do not hold them yet.
+    void Hold() {
+        level.held_files.clear();
+        if (!level.strokes.empty() && strokes != saved_strokes) {
+            level.held_files[level.strokes] = WriteLandStrokes(strokes);
+        }
+        if (!level.land.water.empty() && water != saved_water) {
+            level.held_files[level.land.water] = water;
+        }
+    }
+
+    // The shapes' file the level names, as it is on disk (empty: none, or not there).
+    std::string ReadWaterFile() const {
+        std::string text;
+        if (!is_prefab && !level.land.water.empty()) {
+            std::ifstream file(level.GetPath(level.land.water), std::ios::binary);
+            std::ostringstream stream;
+            stream << file.rdbuf();
+            text = stream.str();
+        }
+        return text;
     }
 
     // Files the level names (its land's) are relative to its file.
@@ -321,6 +349,7 @@ struct EditorDocument::Impl {
         Load(snapshot.text, error, named != nullptr ? named : &left_out);
         restoring = false;
         strokes = snapshot.strokes;
+        water = snapshot.water;
         for (const std::string& entity_path : snapshot.selected_entities) {
             const flecs::entity entity = Find(entity_path);
             if (entity) {
@@ -456,6 +485,8 @@ void EditorDocument::New() {
     impl.level = Level();
     impl.strokes.clear();
     impl.saved_strokes.clear();
+    impl.water.clear();
+    impl.saved_water.clear();
     impl.is_prefab = false;
     impl.path.clear();
     impl.selection = EditorSelection{};
@@ -476,6 +507,8 @@ bool EditorDocument::OpenText(const std::string& text, std::string& error) {
     impl.redo.clear();
     impl.strokes.clear();
     impl.saved_strokes.clear();
+    impl.water.clear();
+    impl.saved_water.clear();
     impl.saved_text = impl.Text();
     impl.source_text = text;
     return true;
@@ -503,6 +536,7 @@ bool EditorDocument::Open(const std::string& path, std::string& error) {
         }
         impl_->saved_strokes = impl_->strokes;
     }
+    impl_->water = impl_->saved_water = impl_->ReadWaterFile();
     return true;
 }
 
@@ -531,6 +565,20 @@ bool EditorDocument::SaveAs(const std::string& path, std::string& error) {
             return false;
         }
         impl.level.strokes = file.filename().string();
+    }
+    if (!impl.is_prefab && !impl.level.land.water.empty() && (impl.water != impl.saved_water || path != impl.path)) {
+        // The lakes' shapes too, relative to where the level goes.
+        std::filesystem::path file(impl.level.land.water);
+        if (file.is_relative()) {
+            file = std::filesystem::path(path).parent_path() / file;
+        }
+        std::ofstream stream(file, std::ios::binary);
+        stream << impl.water;
+        stream.flush();
+        if (!stream) {
+            error = "cannot write " + file.string();
+            return false;
+        }
     }
     const std::string text = GetText();
     if (impl.is_prefab) {
@@ -563,6 +611,7 @@ bool EditorDocument::SaveAs(const std::string& path, std::string& error) {
     impl.path = path;
     impl.SetLevelFolder();
     impl.saved_strokes = impl.strokes;
+    impl.saved_water = impl.water;
     impl.saved_text = impl.Text();
     impl.source_text = text;
     impl.file_text = text;
@@ -653,7 +702,7 @@ const std::string& EditorDocument::GetPath() const {
 }
 
 bool EditorDocument::IsDirty() const {
-    return impl_->Text() != impl_->saved_text || impl_->strokes != impl_->saved_strokes;
+    return impl_->Text() != impl_->saved_text || impl_->strokes != impl_->saved_strokes || impl_->water != impl_->saved_water;
 }
 
 Scene& EditorDocument::GetScene() {
@@ -665,6 +714,7 @@ flecs::world& EditorDocument::GetWorld() {
 }
 
 Level& EditorDocument::GetLevel() {
+    impl_->Hold();
     return impl_->level;
 }
 
@@ -1192,7 +1242,41 @@ bool EditorDocument::SetLandSetting(const std::string& name, const std::string& 
         return false;
     }
     impl.Remember();
+    const bool other_water = land.water != impl.level.land.water;
     impl.level.land = land;
+    if (other_water) {
+        // Another file of shapes: what it holds (a name of a file not there yet: no lakes).
+        impl.water = impl.saved_water = impl.ReadWaterFile();
+    }
+    impl.ForgetIfSame();
+    return true;
+}
+
+const std::string& EditorDocument::GetWaterText() const {
+    return impl_->water;
+}
+
+bool EditorDocument::SetWaterText(const std::string& text, std::string& error) {
+    Impl& impl = *impl_;
+    if (impl.is_prefab) {
+        error = "a prefab has no land";
+        return false;
+    }
+    if (impl.level.world.empty() || impl.level.land_source != LevelLandSource::Heights) {
+        error = "lakes are drawn on land from heights (land.add, or land.source kind=heights)";
+        return false;
+    }
+    std::vector<WaterShape> shapes;
+    if (!text.empty() && !ParseWaterShapes(text, shapes, error)) {
+        return false;
+    }
+    impl.Remember();
+    if (impl.level.land.water.empty()) {
+        // The level names its lakes' file as soon as it has lakes.
+        impl.level.land.water = impl.path.empty() ? "untitled.water" : std::filesystem::path(impl.path).filename().replace_extension(".water").string();
+        impl.saved_water = impl.ReadWaterFile();  // what is there, if anything: it is written over at the save
+    }
+    impl.water = text;
     impl.ForgetIfSame();
     return true;
 }
@@ -1307,7 +1391,7 @@ void EditorDocument::CancelChange() {
     impl.undo.pop_back();
     impl.redo.swap(impl.kept_redo);
     impl.kept_redo.clear();
-    if (impl.Text() != before.text || impl.strokes != before.strokes) {
+    if (impl.Text() != before.text || impl.strokes != before.strokes || impl.water != before.water) {
         impl.Restore(before);
     }
 }

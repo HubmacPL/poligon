@@ -31,6 +31,14 @@ std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column,
     const int last_z = maps.map_first_z + maps.map_depth - 1;
     for (size_t lake_index = 0; lake_index < maps.lakes.size(); ++lake_index) {
         const Lake& lake = maps.lakes[lake_index];
+        // Lakes at one level (two drawn on flat land) share the squares of that level: the first draws them.
+        bool drawn = false;
+        for (size_t before = 0; before < lake_index && !drawn; ++before) {
+            drawn = std::fabs(maps.lakes[before].level - lake.level) < 0.001f;
+        }
+        if (drawn) {
+            continue;
+        }
         LakeMesh mesh;
         mesh.lake = static_cast<int>(lake_index);
         for (int row = first_row; row < end_row; ++row) {

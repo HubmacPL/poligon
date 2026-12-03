@@ -296,6 +296,120 @@ int main(int argc, char** argv) {
                    std::fabs(maps.Sample(maps.water_distance, 80.0f, 300.0f) - 96.0f) < 8.0f,
                "dry land has no depth; the distance to water is 0 in it and about 96 m north of the lake");
     }
+    {
+        // Old water, to the bit: the hashes this land and a flat one with a lake of the land's depth and shore had
+        // before lakes had depths, shores and beds of their own (written down from the code of commit d52c3c9).
+        std::ofstream(folder / "old_lake.txt", std::ios::binary)
+            << "poligon-water 1\nwater\npoint 300 340\npoint 360 310\npoint 440 325\npoint 470 380\npoint 450 440\npoint 390 470\npoint 320 450\npoint 285 400\n";
+        poligon::Level old_flat;
+        Expect(poligon::ParseLevel("poligon-level 1\nland heights\nland.size 512 512\nland.height 10\nland.water old_lake.txt\nland.water_depth 3\nland.water_shore 8\n"
+                                   "world tests/old_flat\nworld.patch_size 128\nworld.background_spacing 32\nplayer_start 10 10 0\n",
+                                   old_flat, error, poligon::GetLevelLandWords()),
+               "a flat level with an old lake is read");
+        old_flat.folder = folder.string();
+        poligon::TerrainMaps old_maps;
+        Expect(poligon::LoadLevelLandHeights(old_flat, old_maps, error), "its land is read");
+        Expect(poligon::HashTerrainMaps(maps) == 0xcd0134846de30274ull && poligon::HashTerrainMaps(old_maps) == 0xc4129244944a4b3dull,
+               "old water files give the same land to the bit (a mask, a shape with its level, a shape on flat land)");
+    }
+
+    // --- Lakes of their own: the file, depth and shore per lake, the natural bed ---
+    {
+        const char* text = "poligon-water 1\nwater 12.5\ndepth 6\nshore 20\nbed natural\npoint 1 2\npoint 3.25 4\npoint 5 -6\nwater\npoint 0 0\npoint 1 0\npoint 0 1\n";
+        std::vector<poligon::WaterShape> shapes;
+        Expect(poligon::ParseWaterShapes(text, shapes, error) && shapes.size() == 2 && shapes[0].has_level && shapes[0].has_depth && shapes[0].depth == 6.0f &&
+                   shapes[0].has_shore && shapes[0].shore == 20.0f && shapes[0].bed == poligon::WaterBed::Natural && !shapes[1].has_depth &&
+                   shapes[1].bed == poligon::WaterBed::Default,
+               "a lake's depth, shore and bed are read; one without them takes the land's");
+        Expect(poligon::WriteWaterShapes(shapes) == text, "and written back as they were");
+        for (const char* wrong : {"poligon-water 1\ndepth 3\n", "poligon-water 1\nwater\nbed flat\n", "poligon-water 1\nwater\ndepth 0\n", "poligon-water 1\nwater\nshore -1\n"}) {
+            Expect(!poligon::ParseWaterShapes(wrong, shapes, error) && error.find("line ") == 0, (std::string("refused, naming the line: ") + error).c_str());
+        }
+    }
+    // Flat land at 10 m: a dish of its own depth, a lake of the land's, a natural lake and a small natural pond.
+    const auto circle = [](float x, float z, float radius) {
+        std::string points;
+        for (int i = 0; i < 48; ++i) {
+            const float angle = 6.2831853f * static_cast<float>(i) / 48.0f;
+            points += "point " + std::to_string(x + radius * std::cos(angle)) + " " + std::to_string(z + radius * std::sin(angle)) + "\n";
+        }
+        return points;
+    };
+    std::ofstream(folder / "own_lakes.txt", std::ios::binary) << "poligon-water 1\nwater\ndepth 3\nshore 4\npoint 80 80\npoint 140 80\npoint 140 140\npoint 80 140\n"
+                                                                 "water\npoint 80 300\npoint 140 300\npoint 140 360\npoint 80 360\n"
+                                                                 "water\ndepth 6\nshore 10\nbed natural\n"
+                                                              << circle(300.0f, 300.0f, 60.0f) << "water\ndepth 6\nbed natural\n" << circle(440.0f, 80.0f, 10.0f);
+    poligon::Level lakes_level;
+    Expect(poligon::ParseLevel("poligon-level 1\nland heights\nland.size 512 512\nland.height 10\nland.water own_lakes.txt\nland.water_depth 2\nland.water_shore 6\n"
+                               "world tests/own_lakes\nworld.patch_size 128\nworld.background_spacing 32\nplayer_start 10 10 0\nstrokes own_lakes.strokes\n",
+                               lakes_level, error, poligon::GetLevelLandWords()),
+           "a level with lakes of their own is read");
+    lakes_level.folder = folder.string();
+    poligon::TerrainMaps lakes_maps;
+    Expect(poligon::LoadLevelLandHeights(lakes_level, lakes_maps, error) && lakes_maps.lakes.size() == 4, "four lakes (no strokes file yet)");
+    const auto depth_at = [&lakes_maps](float x, float z) { return lakes_maps.GetWaterDepth(x, z); };
+    std::printf("  dish %.3f, land's %.3f, natural middle %.3f, 3 m in %.3f, 10 m in %.3f, pond %.3f\n", static_cast<double>(depth_at(110.0f, 110.0f)),
+                static_cast<double>(depth_at(110.0f, 330.0f)), static_cast<double>(depth_at(300.0f, 300.0f)), static_cast<double>(depth_at(357.0f, 300.0f)),
+                static_cast<double>(depth_at(350.0f, 300.0f)), static_cast<double>(depth_at(440.0f, 80.0f)));
+    Expect(std::fabs(depth_at(110.0f, 110.0f) - 3.0f) < 0.01f && std::fabs(depth_at(110.0f, 330.0f) - 2.0f) < 0.01f,
+           "a dish of its own depth (3 m), and one of the land's (2 m)");
+    Expect(std::fabs(depth_at(300.0f, 300.0f) - 6.0f) < 0.2f, "the natural lake is 6 m deep in its middle");
+    Expect(depth_at(357.0f, 300.0f) > 0.0f && depth_at(357.0f, 300.0f) < 0.6f && depth_at(350.0f, 300.0f) < 1.5f, "and shallow by the shore: its shelf");
+    bool smooth = true;
+    bool deepening = true;
+    for (int r = 1; r < 59; ++r) {
+        const float inner = depth_at(300.0f + static_cast<float>(r - 1), 300.0f);
+        const float outer = depth_at(300.0f + static_cast<float>(r), 300.0f);
+        smooth = smooth && std::fabs(inner - outer) < 0.3f;
+        deepening = deepening && outer <= inner + 0.02f;
+    }
+    Expect(smooth && deepening, "from the middle to the shore it gets shallower, never by more than 0.3 m a meter");
+    Expect(depth_at(440.0f, 80.0f) < 2.2f && depth_at(440.0f, 80.0f) > 1.0f, "a pond 20 m across is shallower than its 6 m: at most a fifth of the way to its middle");
+    // Reeds by the depth there is now: only on the natural lake's shelf.
+    poligon::PlantRule reeds;
+    reeds.density = 1.0f;
+    reeds.spacing = 1.0f;
+    reeds.conditions.water_depth = {0.05f, 0.5f, 0.02f};
+    const std::vector<poligon::PlantPlacement> placed = poligon::PlacePlantsInRectangle(lakes_maps, reeds, glm::vec2(300.0f), 1000.0f, glm::vec2(230.0f), glm::vec2(370.0f), 1);
+    bool by_depth = !placed.empty();
+    int in_middle = 0;
+    for (const poligon::PlantPlacement& plant : placed) {
+        const float there = lakes_maps.GetWaterDepth(plant.position.x, plant.position.y);
+        by_depth = by_depth && there >= 0.03f && there <= 0.52f;
+        in_middle += glm::length(plant.position - glm::vec2(300.0f)) < 40.0f ? 1 : 0;
+    }
+    std::printf("  reeds on the natural lake: %d, %d of them in its middle\n", static_cast<int>(placed.size()), in_middle);
+    Expect(by_depth && in_middle == 0, "reeds grow where the new bed is 5 to 50 cm under the water, none in the middle");
+
+    // --- The water lies on the land as its brushes left it ---
+    const auto lake_at = [](const poligon::TerrainMaps& maps, float x, float z) {
+        const int ix = static_cast<int>(std::lround(x / maps.map_spacing)) - maps.map_first_x;
+        const int iz = static_cast<int>(std::lround(z / maps.map_spacing)) - maps.map_first_z;
+        return maps.water_level[static_cast<size_t>(iz) * static_cast<size_t>(maps.map_width) + static_cast<size_t>(ix)] != poligon::TerrainMaps::kNoWater;
+    };
+    const float level_before = lakes_maps.lakes[2].level;
+    const std::uint64_t hash_before = poligon::HashLevelWorld(lakes_level, {});
+    // Held, not on disk: as an editor's strokes before they are saved.
+    lakes_level.held_files["own_lakes.strokes"] = "poligon-strokes 1\n"
+                                                  "stroke raise\nradius 8\nstrength 10\npoints 300 300\nend\n"         // an island in the middle
+                                                  "stroke raise\nradius 12\nstrength -3\npoints 366 300\nend\n"        // a bay dug through the shore
+                                                  "stroke raise\nradius 6\nstrength -3\npoints 450 450\nend\n"         // a hole far away
+                                                  "stroke smooth\nradius 10\nstrength 1\npoints 320 300 330 300\nend\n";  // the bed smoothed
+    const std::uint64_t hash_stroked = poligon::HashLevelWorld(lakes_level, {});
+    poligon::TerrainMaps stroked;
+    Expect(poligon::LoadLevelLandHeights(lakes_level, stroked, error), "the land with strokes is read");
+    Expect(stroked.lakes.size() == 4 && stroked.lakes[2].level == level_before, "the lake's level stays as it was");
+    Expect(lake_at(lakes_maps, 300.0f, 300.0f) && !lake_at(stroked, 300.0f, 300.0f), "raised above its level, the middle is an island");
+    Expect(!lake_at(lakes_maps, 374.0f, 300.0f) && lake_at(stroked, 374.0f, 300.0f), "a bay dug through its shore fills with its water");
+    Expect(!lake_at(stroked, 450.0f, 450.0f), "a hole dug far from it stays dry");
+    Expect(lake_at(stroked, 330.0f, 300.0f) && stroked.height.heights == lakes_maps.height.heights, "the smoothed bed stays under water; the land's heights stay without the strokes");
+    lakes_level.held_files["own_lakes.strokes"] += "stroke ground ground/sand\nradius 5\nstrength 1\npoints 100 100\nend\n";
+    Expect(hash_stroked != hash_before && poligon::HashLevelWorld(lakes_level, {}) == hash_stroked,
+           "strokes that change heights make the cooked land out of date, a ground stroke does not");
+    lakes_level.held_files["own_lakes.txt"] = "poligon-water 1\nwater\npoint 80 80\npoint 140 80\npoint 140 140\n";
+    poligon::TerrainMaps held_lakes;
+    Expect(poligon::HashLevelWorld(lakes_level, {}) != hash_stroked && poligon::LoadLevelLandHeights(lakes_level, held_lakes, error) && held_lakes.lakes.size() == 1,
+           "the lakes held in place of their file are what the land is made with");
 
     // --- Its patches equal the windows of the whole land, cut and cooked ---
     std::vector<poligon::GroundLayer> layers;

@@ -322,7 +322,20 @@ bool EditorApp::StartGame(std::string& error) {
     }
     const std::string base = document_.GetPath().empty() ? LevelPath("untitled") : document_.GetPath();
     const std::string play_path = base.substr(0, base.rfind('.')) + ".play.level";
-    std::ofstream(play_path, std::ios::binary) << document_.GetText();
+    std::string play_text = document_.GetText();
+    // What the level names that is not saved yet (its strokes, its lakes) goes beside the copy too, as NAME.play.EXT.
+    for (const auto& [name, held] : document_.GetLevel().held_files) {
+        const fs::path original(name);
+        const std::string copy = (original.parent_path() / (original.stem().string() + ".play" + original.extension().string())).generic_string();
+        std::ofstream(fs::path(play_path).parent_path() / copy, std::ios::binary) << held;
+        for (const std::string word : {"strokes ", "land.water "}) {
+            const size_t at = play_text.find("\n" + word + name + "\n");
+            if (at != std::string::npos) {
+                play_text.replace(at, word.size() + name.size() + 2, "\n" + word + copy + "\n");
+            }
+        }
+    }
+    std::ofstream(play_path, std::ios::binary) << play_text;
     std::vector<std::string> arguments;
     std::string program = config_.game_program;
     if (!project_.module.empty()) {

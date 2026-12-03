@@ -62,6 +62,7 @@ void EditorApp::AddCommands() {
     AddMaterialCommands();
     AddPlayCommands();
     AddBrushCommands();
+    AddWaterCommands();
     AddLookCommands();
     AddAssetCommands();
     AddGameToolCommands();
@@ -262,6 +263,16 @@ void EditorApp::AddFileCommands() {
                                return;
                            }
                        }
+                       std::ifstream water(recovered_file_ + ".water", std::ios::binary);
+                       if (water) {
+                           std::ostringstream water_text;
+                           water_text << water.rdbuf();
+                           water.close();
+                           if (!document_.SetWaterText(water_text.str(), error)) {
+                               FailWithFile(result, recovered_file_ + ".water", error);
+                               return;
+                           }
+                       }
                        // Recorded as what it does: the copy will be gone.
                        call.name = "level.set_text";
                        call.arguments = {{"text", stream.str()}};
@@ -269,6 +280,7 @@ void EditorApp::AddFileCommands() {
                        fs::remove(recovered_file_, ec);
                        fs::remove(recovered_file_ + ".path", ec);
                        fs::remove(recovered_file_ + ".strokes", ec);
+                       fs::remove(recovered_file_ + ".water", ec);
                        recovered_file_.clear();
                        land_.LevelReloaded();
                        result.message = "the copy is taken (Ctrl+Z goes back to the file)";
@@ -282,6 +294,7 @@ void EditorApp::AddFileCommands() {
                        fs::remove(recovered_file_, ec);
                        fs::remove(recovered_file_ + ".path", ec);
                        fs::remove(recovered_file_ + ".strokes", ec);
+                       fs::remove(recovered_file_ + ".water", ec);
                        recovered_file_.clear();
                    }});
     commands_.Add({"commands.run_script", "Run commands", "Runs the commands of a file until one fails.", CommandKind::File, {Argument("path", "path", "the script's file", true)}, "",
@@ -510,6 +523,28 @@ void EditorApp::AddViewCommands() {
                        char text[160];
                        std::snprintf(text, sizeof(text), "%s turn %.2f tilt %.2f", FormatVector(camera_.position).c_str(), static_cast<double>(camera_.yaw_degrees),
                                      static_cast<double>(camera_.pitch_degrees));
+                       result.message = text;
+                   }});
+    commands_.Add({"view.window_point", "Place in the window", "Where a place of the world is shown in the scene, in the window's pixels (those window.input and "
+                   "window.picture take).", CommandKind::Query, {Argument("position", "text", "x y z in meters, in the world", true)}, "", [this](CommandCall& call, R& result) {
+                       std::istringstream stream(call.Get("position"));
+                       glm::dvec3 at(0.0);
+                       if (!(stream >> at.x >> at.y >> at.z)) {
+                           result.Fail("\"" + call.Get("position") + "\" is not x y z");
+                           result.error.argument = "position";
+                           return;
+                       }
+                       const Camera camera = GetViewCamera();
+                       const glm::mat4 view = glm::lookAt(glm::vec3(0.0f), glm::vec3(glm::normalize(camera.target - camera.position)), camera.up);
+                       const glm::mat4 projection = glm::perspective(glm::radians(camera.vertical_fov_degrees), scene_size_.x / std::max(scene_size_.y, 1.0f), 0.1f, 20000.0f);
+                       const glm::vec4 clip = projection * view * glm::vec4(glm::vec3(at - camera.position), 1.0f);
+                       const bool in_front = clip.w > 0.1f;
+                       const double x = scene_corner_.x + (clip.x / clip.w * 0.5 + 0.5) * scene_size_.x;
+                       const double y = scene_corner_.y + (0.5 - clip.y / clip.w * 0.5) * scene_size_.y;
+                       const bool shown = in_front && x >= scene_corner_.x && y >= scene_corner_.y && x < scene_corner_.x + scene_size_.x && y < scene_corner_.y + scene_size_.y;
+                       result.data = JsonWriter().BeginObject().Key("x").Number(std::round(x)).Key("y").Number(std::round(y)).Key("shown").Bool(shown).EndObject().GetText();
+                       char text[80];
+                       std::snprintf(text, sizeof(text), "%.0f %.0f%s", x, y, shown ? "" : " (not in the scene window)");
                        result.message = text;
                    }});
     const std::vector<CommandParameter> place = {

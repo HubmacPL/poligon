@@ -52,6 +52,7 @@ public:
     void SetBrush(const LandStroke& brush, bool on) {
         brush_ = brush;
         brush_on_ = on;
+        drawing_water_ = drawing_water_ && !on;
     }
     // The mouse in the scene; false when the brush is off.
     bool Paint(const glm::dvec3* place, bool pressed, bool held, bool inverted, float seconds);
@@ -63,6 +64,20 @@ public:
     void SettleEntities();
     // What land.status says: "none", "shown", "not built", "changed", "generating" or "cooking".
     std::string GetStatus() const;
+
+    // Lakes drawn on the land (water.* commands): an outline being drawn point by point (map positions), and the
+    // lake whose points are shown to be moved.
+    bool IsDrawingWater() const { return drawing_water_ && land_ != nullptr; }
+    void SetDrawingWater(bool on) {
+        drawing_water_ = on;
+        drawn_points_.clear();
+        selected_lake_ = on ? -1 : selected_lake_;
+    }
+    std::vector<glm::vec2>& GetDrawnPoints() { return drawn_points_; }
+    int GetSelectedLake() const { return selected_lake_; }
+    void SelectLake(int lake) { selected_lake_ = lake; }
+    // While a person drags a point of a lake the land is not built again.
+    void SetHeld(bool held) { held_ = held; }
 
     // For tests: the window's tabs in turn, with everything in them unfolded, and a build at the start.
     void ShowAll() { show_all_ = true; }
@@ -119,6 +134,14 @@ private:
     float smooth_time_ = 0.0f;
     bool adding_ = false;
     bool added_ = false;
+    bool drawing_water_ = false;
+    std::vector<glm::vec2> drawn_points_;
+    int selected_lake_ = -1;
+    bool held_ = false;
+    // What the water of the shown land lay on: the lakes' text and the height strokes.
+    std::string water_key_;
+    std::string build_water_key_;  // of what is being built
+    std::string MakeWaterKey() const;
     std::thread worker_;
     std::atomic<bool> worker_done_{false};
     bool worker_ok_ = false;

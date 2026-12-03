@@ -661,10 +661,11 @@ bool LevelLand::Open(const LevelLandServices& services, const Level& level, cons
     }
     const AssetLibrary* files = services.assets;
     if (!settings.folder.empty()) {
-        std::error_code ec;
-        std::filesystem::create_directories(settings.folder, ec);
         bool cooked = false;
         if (settings.cook && settings.cooker != nullptr) {
+            // Only a program that cooks makes the folder: a game without its land leaves nothing behind.
+            std::error_code ec;
+            std::filesystem::create_directories(settings.folder, ec);
             if (!settings.cooker(level, settings.folder, cooked, error)) {
                 return false;
             }

@@ -71,6 +71,9 @@ bool FindLandStrokeKind(const std::string& name, LandStroke::Kind& kind);
 // they were and `set`. For tools that show a stroke while it is drawn; the land does the same with it later.
 void PutLandDab(const LandStroke& stroke, glm::vec2 point, float seconds, float spacing, int x0, int z0, int x1, int z1,
                 const std::function<float(int x, int z)>& get, const std::function<void(int x, int z, float height)>& set);
+// The strokes that change heights (raise, flatten, smooth), in order, over one height map: the whole land, or a
+// window of it (HeightMap::first_x, first_z). Used to lay water on the land as its brushes left it.
+void PutLandStrokes(const LandStrokes& strokes, HeightMap& map);
 // What is wrong with a stroke; empty: nothing.
 std::string CheckLandStroke(const LandStroke& stroke);
 // Errors name the line.
