@@ -24,6 +24,7 @@ add_library(poligon_world STATIC
   vegetation/trample.cpp
   vegetation/vegetation.cpp
   water/water.cpp
+  water/water_shapes.cpp
 )
 target_link_libraries(poligon_world PUBLIC poligon_assets poligon_physics poligon_render)
 target_link_libraries(poligon_world PRIVATE poligon_build_options)

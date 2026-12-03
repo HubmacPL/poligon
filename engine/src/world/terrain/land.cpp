@@ -15,6 +15,7 @@
 #include "poligon/core/fatal_error.h"
 #include "poligon/core/worker.h"
 #include "poligon/world/land_strokes.h"
+#include "poligon/world/water_shapes.h"
 #include "land_internal.h"
 
 namespace poligon {
@@ -475,15 +476,11 @@ std::uint64_t HashLevelWorld(const Level& level, const std::vector<GroundLayer>&
         std::string strokes;
         if ((!land.water.empty() || !land.water_mask.empty()) && !level.strokes.empty() && level.ReadText(level.strokes, strokes)) {
             LandStrokes all;
+            std::vector<WaterShape> lakes;
             std::string error;
-            if (ParseLandStrokes(strokes, all, error)) {
-                LandStrokes heights;
-                for (const std::shared_ptr<const LandStroke>& stroke : all) {
-                    if (stroke->IsHeight()) {
-                        heights.push_back(stroke);
-                    }
-                }
-                strokes = WriteLandStrokes(heights);
+            if (ParseLandStrokes(strokes, all, error) && (shapes.empty() || ParseWaterShapes(shapes, lakes, error))) {
+                // Only those that can reach the water: painting far from it leaves the land up to date.
+                strokes = WriteLandStrokes(FindWaterStrokes(lakes, !land.water_mask.empty(), all));
             }
             texts.push_back(strokes);
         }

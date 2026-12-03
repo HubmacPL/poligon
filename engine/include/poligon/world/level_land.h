@@ -153,6 +153,9 @@ public:
     void Update(const glm::dvec3& camera_position, const GraphicsQuality& quality);
     // Waits until everything around the last Update's camera is loaded.
     void FinishLoading();
+    // Whether patches around the last Update's camera are still being loaded (true before the first Update): a land
+    // opened beside another is shown in its place once this is false.
+    bool IsLoading() const;
     // Between BeginFrame and EndFrame, with that frame's camera.
     void Draw(const Camera& camera);
 

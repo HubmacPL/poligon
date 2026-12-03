@@ -948,6 +948,14 @@ void LevelLand::FinishLoading() {
     }
 }
 
+bool LevelLand::IsLoading() const {
+    const Impl& impl = *impl_;
+    if (!impl.updated || !impl.land_streamer) {
+        return true;
+    }
+    return impl.land_streamer->GetStats().pending > 0 || (impl.plant_streamer && impl.plant_streamer->GetStats().pending > 0);
+}
+
 void LevelLand::Draw(const Camera& camera) {
     Impl& impl = *impl_;
     if (!impl.terrain || !impl.updated) {

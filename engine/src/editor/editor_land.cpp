@@ -290,12 +290,16 @@ std::string EditorLand::MakeWaterKey() const {
         }
     }
     key += document_.GetWaterText() + "\n";
+    // Only strokes that can reach the water: painting far from it builds nothing again.
+    std::vector<WaterShape> shapes;
+    std::string error;
+    if (!document_.GetWaterText().empty()) {
+        ParseWaterShapes(document_.GetWaterText(), shapes, error);
+    }
     char text[32];
-    for (const std::shared_ptr<const LandStroke>& stroke : document_.GetStrokes()) {
-        if (stroke->IsHeight()) {
-            std::snprintf(text, sizeof(text), "%p ", static_cast<const void*>(stroke.get()));
-            key += text;
-        }
+    for (const std::shared_ptr<const LandStroke>& stroke : FindWaterStrokes(shapes, !level.land.water_mask.empty(), document_.GetStrokes())) {
+        std::snprintf(text, sizeof(text), "%p ", static_cast<const void*>(stroke.get()));
+        key += text;
     }
     return key;
 }
@@ -316,6 +320,7 @@ void EditorLand::Open(const Level& level, bool cook) {
         return;
     }
     land_ = std::move(land);
+    shown_folder_ = folder_;
     shown_level_ = level;
     land_key_ = MakeLandKey(level);
     water_key_ = MakeWaterKey();
@@ -472,7 +477,7 @@ void EditorLand::AddLand(CommandResult& result, bool generated) {
     result.message += removed;
 }
 
-void EditorLand::StartBuild(CommandResult& result) {
+void EditorLand::StartBuild(CommandResult& result, bool quick) {
     if (suspended_) {
         result.Fail("a game runs in the editor: stop it first", {"play.stop"});
         return;
@@ -509,6 +514,23 @@ void EditorLand::StartBuild(CommandResult& result) {
         }
         adding_ = false;
         result.message = "built";
+        return;
+    }
+    if (quick && land_) {
+        // The land shown stays until the new one is loaded beside it.
+        const std::string a = (std::filesystem::path(folder_) / ".quick_a").string();
+        quick_folder_ = shown_folder_ == a ? (std::filesystem::path(folder_) / ".quick_b").string() : a;
+        std::error_code ec;
+        std::filesystem::create_directories(quick_folder_, ec);
+        build_ = Build::Quick;
+        worker_done_ = false;
+        stop_ = false;
+        worker_ = std::thread([this] {
+            bool cooked = false;
+            worker_ok_ = CookLevelLand(build_level_, quick_folder_, cooked, worker_error_);
+            worker_done_ = true;
+        });
+        result.message = "building (land.status says when it is done)";
         return;
     }
     build_ = Build::Generating;
@@ -583,8 +605,65 @@ void EditorLand::RunBuildStep() {
     });
 }
 
+// A quick build cooked: the new land opened beside the shown one, made ready while the old is drawn, then put in its
+// place in one frame; its files are then copied to the land's folder, where the game and the next opening read them.
+void EditorLand::FinishQuickBuild(const glm::dvec3& camera_position, const GraphicsQuality& quality) {
+    if (worker_done_) {
+        worker_.join();
+        worker_done_ = false;
+        if (!worker_ok_) {
+            message_ = "land: " + worker_error_;
+            build_ = Build::None;
+            water_key_ = build_water_key_;  // not again and again
+            return;
+        }
+        LevelLandSettings settings;
+        settings.folder = quick_folder_;
+        settings.cook = false;
+        settings.strokes = document_.GetStrokes();
+        next_strokes_ = settings.strokes;
+        next_ = std::make_unique<LevelLand>();
+        std::string error;
+        if (!next_->Open({&renderer_, assets_, nullptr}, build_level_, settings, error)) {
+            message_ = "land: " + error;
+            next_.reset();
+            build_ = Build::None;
+            water_key_ = build_water_key_;
+            return;
+        }
+    }
+    if (!next_) {
+        return;
+    }
+    next_->SetWater(document_.GetLevel().water);
+    next_->Update(camera_position, quality);
+    if (next_->IsLoading()) {
+        return;
+    }
+    Close();
+    land_ = std::move(next_);
+    shown_folder_ = quick_folder_;
+    land_key_ = MakeLandKey(build_level_);
+    water_key_ = build_water_key_;
+    plant_key_ = MakePlantKey(build_level_);
+    shown_level_.held_files = build_level_.held_files;
+    document_.SetLand(land_.get());
+    shown_strokes_ = next_strokes_;
+    shown_live_ = false;
+    build_ = Build::None;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(quick_folder_, ec)) {
+        if (entry.is_regular_file(ec)) {
+            std::filesystem::copy_file(entry.path(), std::filesystem::path(folder_) / entry.path().filename(), std::filesystem::copy_options::overwrite_existing, ec);
+        }
+    }
+}
+
 void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality& quality, bool editing) {
-    if (build_ != Build::None && worker_done_) {
+    if (build_ == Build::Quick) {
+        FinishQuickBuild(camera_position, quality);
+    }
+    if (build_ != Build::None && build_ != Build::Quick && worker_done_) {
         worker_.join();
         if (!worker_ok_) {
             message_ = stop_ ? std::string("land: stopped") : "land: " + worker_error_;
@@ -628,7 +707,7 @@ void EditorLand::Update(const glm::dvec3& camera_position, const GraphicsQuality
         const double points = (static_cast<double>(info.size_x / info.spacing) + 1.0) * (static_cast<double>(info.size_z / info.spacing) + 1.0);
         if (points <= kQuickBuildPoints) {
             CommandResult result;
-            StartBuild(result);
+            StartBuild(result, true);
             if (!result.ok) {
                 message_ = "land: " + result.error.reason;
                 water_key_ = MakeWaterKey();  // not again and again
@@ -663,7 +742,11 @@ void EditorLand::Draw(const Camera& camera) {
 void EditorLand::Window() {
     const Level& level = document_.GetLevel();
     if (build_ != Build::None) {
-        ImGui::Text("%s... (minutes for a large land)", build_ == Build::Generating ? "generating" : "cooking into patches");
+        if (build_ == Build::Quick) {
+            ImGui::TextDisabled("building the water again");
+        } else {
+            ImGui::Text("%s... (minutes for a large land)", build_ == Build::Generating ? "generating" : "cooking into patches");
+        }
         if (build_ == Build::Generating) {
             ImGui::SameLine();
             ui_.SmallButton("land.stop_build", {}, stop_ ? "stopping..." : "stop");

@@ -403,9 +403,21 @@ int main(int argc, char** argv) {
     Expect(!lake_at(lakes_maps, 374.0f, 300.0f) && lake_at(stroked, 374.0f, 300.0f), "a bay dug through its shore fills with its water");
     Expect(!lake_at(stroked, 450.0f, 450.0f), "a hole dug far from it stays dry");
     Expect(lake_at(stroked, 330.0f, 300.0f) && stroked.height.heights == lakes_maps.height.heights, "the smoothed bed stays under water; the land's heights stay without the strokes");
-    lakes_level.held_files["own_lakes.strokes"] += "stroke ground ground/sand\nradius 5\nstrength 1\npoints 100 100\nend\n";
+    lakes_level.held_files["own_lakes.strokes"] += "stroke ground ground/sand\nradius 5\nstrength 1\npoints 100 100\nend\n"
+                                                   "stroke raise\nradius 10\nstrength 3\npoints 30 480\nend\n";  // far from every lake
     Expect(hash_stroked != hash_before && poligon::HashLevelWorld(lakes_level, {}) == hash_stroked,
-           "strokes that change heights make the cooked land out of date, a ground stroke does not");
+           "strokes that change heights near the water make the cooked land out of date; a ground stroke, and one far from the water, do not");
+    {
+        poligon::LandStrokes all;
+        std::vector<poligon::WaterShape> shapes;
+        std::string shapes_text;
+        poligon::ParseLandStrokes(lakes_level.held_files["own_lakes.strokes"], all, error);
+        poligon::ReadFileText(folder / "own_lakes.txt", shapes_text);
+        poligon::ParseWaterShapes(shapes_text, shapes, error);
+        // The island, the bay, the smoothing; not the far hole (450 450), not the far hill, not the ground.
+        Expect(all.size() == 6 && poligon::FindWaterStrokes(shapes, false, all).size() == 3 && poligon::FindWaterStrokes(shapes, true, all).size() == 5,
+               "the strokes that can reach the water: near its shapes; with a water mask every one that changes heights");
+    }
     lakes_level.held_files["own_lakes.txt"] = "poligon-water 1\nwater\npoint 80 80\npoint 140 80\npoint 140 140\n";
     poligon::TerrainMaps held_lakes;
     Expect(poligon::HashLevelWorld(lakes_level, {}) != hash_stroked && poligon::LoadLevelLandHeights(lakes_level, held_lakes, error) && held_lakes.lakes.size() == 1,

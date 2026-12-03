@@ -9,6 +9,7 @@
 #include "poligon/world/land_strokes.h"
 #include "poligon/world/level.h"
 #include "poligon/world/terrain_generator.h"
+#include "poligon/world/water_shapes.h"
 
 namespace poligon {
 
@@ -41,46 +42,7 @@ bool ImportHeightMap(const std::string& path, const HeightFileSettings& settings
 // reads) stretched over a grid of `width` x `depth` points: corner on corner, blended between pixels.
 bool ImportMaskPicture(const std::string& path, int width, int depth, std::vector<float>& values, std::string& error);
 
-// Water as shapes, in a text file of its own:
-//
-//     poligon-water 1
-//     water               # a body of water: its level is the lowest ground on its shore
-//     point 120 340       # its outline, meters on the map (x, z from the land's first point)
-//     point 180 330
-//     point 160 400
-//     water 212.5         # one with its level given, in meters
-//     depth 6             # its own bed (each line may be left out: the land's, land.water_*):
-//     shore 20            #   meters in the middle, meters of shore
-//     bed natural         #   dish or natural (WaterBed)
-//     point ...
-//
-// A shape has at least three points; points inside it (even-odd rule) are water.
-
-// The shape of a lake's bed (AddWater).
-enum class WaterBed {
-    Default,  // the land's (land.water_bed)
-    Dish,     // dug `depth` down, deepening over `shore` from the edge: a flat bottom (as before 2026-12-03)
-    Natural,  // deepest in the middle, gentle and smooth: a shallow shelf `shore` wide, then down to the middle
-};
-const char* GetWaterBedName(WaterBed bed);  // "default", "dish", "natural"
-bool FindWaterBed(const std::string& name, WaterBed& bed);
-
-struct WaterShape {
-    bool has_level = false;
-    float level = 0.0f;
-    bool has_depth = false;
-    float depth = 0.0f;
-    bool has_shore = false;
-    float shore = 0.0f;
-    WaterBed bed = WaterBed::Default;
-    std::vector<glm::vec2> points;
-};
-bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, std::string& error);
-bool LoadWaterShapes(const std::string& path, std::vector<WaterShape>& shapes, std::string& error);
-// The file's text, as ParseWaterShapes reads it back to the bit (numbers as short as read back exactly).
-std::string WriteWaterShapes(const std::vector<WaterShape>& shapes);
-// The area inside a shape's outline, square meters.
-float GetWaterShapeArea(const WaterShape& shape);
+// Water as shapes, in a text file of its own: WaterShape and its file, poligon/world/water_shapes.h.
 
 // How water is laid into the land (AddWater).
 struct WaterSettings {

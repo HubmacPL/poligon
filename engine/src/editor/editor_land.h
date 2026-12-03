@@ -45,7 +45,9 @@ public:
     // The commands land.add and land.build.
     // A flat land (the simplest), or a generated one.
     void AddLand(CommandResult& result, bool generated = false);
-    void StartBuild(CommandResult& result);
+    // `quick`: a small land whose lakes or strokes changed, cooked beside and shown in place of the old one once it is
+    // loaded, without a frame between them.
+    void StartBuild(CommandResult& result, bool quick = false);
     // Brushes: what the left mouse button paints with in the scene, when it is on and a land is shown.
     bool IsBrushOn() const { return brush_on_ && land_ != nullptr; }
     const LandStroke& GetBrush() const { return brush_; }
@@ -91,7 +93,7 @@ public:
     std::string TakeMessage();
 
 private:
-    enum class Build { None, Generating, Cooking };
+    enum class Build { None, Generating, Cooking, Quick };
 
     void Open(const Level& level, bool cook);
     void Close();
@@ -141,6 +143,13 @@ private:
     // What the water of the shown land lay on: the lakes' text and the height strokes.
     std::string water_key_;
     std::string build_water_key_;  // of what is being built
+    // A quick build: cooked into a folder beside (the one the shown land is not read from), opened there and shown when
+    // loaded; then copied to the land's folder for the game.
+    std::unique_ptr<LevelLand> next_;
+    LandStrokes next_strokes_;  // it was opened with
+    std::string shown_folder_;  // where the shown land is read from
+    std::string quick_folder_;
+    void FinishQuickBuild(const glm::dvec3& camera_position, const GraphicsQuality& quality);
     std::string MakeWaterKey() const;
     std::thread worker_;
     std::atomic<bool> worker_done_{false};

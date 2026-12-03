@@ -106,6 +106,16 @@ try {
     $water = (Send 'water.lakes').data.water
     Expect ($water.Count -eq 1 -and $water[0].area -gt 5000 -and $water[0].depth -gt 4 -and $water[0].depth -lt 5.2) "the land has its water, 5 m deep: $($water | ConvertTo-Json -Compress)"
 
+    # Painting far from the water builds nothing again; a bay dug through the shore is built with the water in it.
+    Expect ((Send 'land.stroke', 'kind=raise', 'points=100 100', 'radius=10', 'strength=2').ok -and (Send 'land.status').message -eq 'shown') 'a hill far from the lake leaves the land up to date'
+    Expect ((Send 'land.stroke', 'kind=raise', 'points=556 512 566 512', 'radius=10', 'strength=-2').ok -and (Send 'land.status').message -ne 'shown') 'a bay dug through its shore does not'
+    if (-not $Window) { Expect (Send 'land.build').ok 'built again' }
+    Expect (Wait-Land) 'the land is built with the bay'
+    $bay = (Send 'water.lakes').data.water
+    Expect ($bay.Count -eq 1 -and $bay[0].area -gt $water[0].area + 100) "the water fills the bay: $($water[0].area) -> $($bay[0].area) m2"
+    Expect ((Send 'history.undo', 'steps=2').ok) 'the two strokes taken back'
+    if (-not $Window) { Expect (Send 'land.build').ok 'built again' }
+    Expect (Wait-Land) 'and built'
     Expect (Send 'level.save').ok 'saved'
     $file = Join-Path $Folder 'levels\start.water'
     Expect ((Test-Path $file) -and ((Get-Content $file -Raw) -match 'depth 5\s+shore 8\s+bed natural') -and ((Get-Content $level -Raw) -match 'land.water start.water')) 'the lakes are saved beside the level, which names them'
