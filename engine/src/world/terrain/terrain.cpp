@@ -684,7 +684,7 @@ void MakeTerrainLayerWeights(const TerrainMaps& maps, const TerrainLayerRule* ru
 
 const std::vector<std::string>& GetGroundLayerWords() {
     static const std::vector<std::string> words = {"ground", "tile", "strength", "patch", "slope", "height", "moisture", "sediment",
-                                                   "rock", "flow", "water_distance", "water_depth"};
+                                                   "rock", "flow", "water_distance", "water_depth", "map"};
     return words;
 }
 
@@ -733,14 +733,20 @@ bool ParseGroundLayers(const std::vector<std::pair<int, std::string>>& lines, st
             out = std::strtof(values[index].c_str(), &end);
             return *end == '\0';
         };
+        std::string map_error;
         if (TerrainRange* range = FindMapCondition(layer.rule.conditions, key)) {
             if (!ReadTerrainRange(values, *range)) {
                 return fail("\"" + key + "\" takes low, high and fade (low not above high)");
             }
+        } else if (key == "map") {
+            if (!ReadNamedMapCondition(layer.rule.conditions, values, map_error)) {
+                return fail(map_error);
+            }
         } else if (key == "tile" || key == "strength") {
+            // A strength of 0: the layer lies only where it is painted (brushes).
             float value = 0.0f;
-            if (values.size() != 1 || !number(0, value) || value <= 0.0f) {
-                return fail("\"" + key + "\" takes one number above zero");
+            if (values.size() != 1 || !number(0, value) || value < 0.0f || (key == "tile" && value == 0.0f)) {
+                return fail(key == "tile" ? "\"tile\" takes one number above zero" : "\"strength\" takes one number, 0 or more (0: only where painted)");
             }
             (key == "tile" ? layer.tile_size : layer.rule.strength) = value;
         } else if (key == "patch") {

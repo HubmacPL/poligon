@@ -3,7 +3,7 @@
 // layer indices are cooked into files, read back equal to the bit, and streamed around the
 // camera. The streamed land has the map's heights, each patch shows its own layer, physics,
 // sky occlusion and the far background work from the heights alone, and plant rules on maps
-// the land does not have (moisture, water) plant nothing.
+// the land does not have (moisture, rock) plant nothing; conditions on water hold as on land without any.
 // Usage: height_map_land_test d3d12|vulkan OUTPUT_DIRECTORY
 #include <cmath>
 #include <cstdio>
@@ -100,7 +100,7 @@ int main(int argc, char** argv) {
     }
     Expect(all_same, "every patch read back equals the cut patch, its layer indices too");
 
-    // --- Plant rules on maps this land does not have plant nothing; on slope and height they do ---
+    // --- Plant rules on maps this land does not have plant nothing; on slope, height and water they do ---
     {
         const poligon::LandPatch& patch = *from_files.GetPatch({0, 0});
         poligon::PlantRule rule;
@@ -122,8 +122,9 @@ int main(int argc, char** argv) {
         std::printf("  plants: on slope %zu, moisture %zu, near water %zu, on dry land %zu, by rock %zu\n", count(on_slope), count(wet),
                     count(shore), count(dry_land), count(rocky));
         Expect(count(on_slope) > 20, "a rule on slope alone plants on land from a height map");
-        Expect(count(wet) == 0 && count(shore) == 0 && count(dry_land) == 0 && count(rocky) == 0,
-               "rules on maps the land does not have plant nothing");
+        Expect(count(wet) == 0 && count(rocky) == 0, "rules on maps the land does not have plant nothing");
+        // Distance to water and water depth come from the water: land without any is far from it and dry.
+        Expect(count(shore) == 0 && count(dry_land) == count(on_slope), "without water nothing is near it and all the land is dry");
     }
 
     // --- Streamed around the camera ---

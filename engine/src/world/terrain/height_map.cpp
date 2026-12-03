@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <utility>
 
 #include "poligon/core/binary_io.h"
 #include "poligon/core/fatal_error.h"
@@ -122,9 +123,8 @@ HeightMap MakeNoiseHeightMap(int width, int depth, float spacing, std::uint32_t 
     return map;
 }
 
-bool LoadHeightMapFromTiff(const char* path, float spacing, HeightMap& map, int& missing_count, std::string& error) {
-    map = HeightMap{};
-    missing_count = 0;
+bool LoadTiffSamples(const char* path, TiffSamples& samples, std::string& error) {
+    samples = TiffSamples{};
     std::vector<std::uint8_t> bytes;
     if (!ReadFileBytes(path, bytes)) {
         error = std::string("cannot open ") + path;
@@ -186,8 +186,12 @@ bool LoadHeightMapFromTiff(const char* path, float spacing, HeightMap& map, int&
     if (width < 2 || depth < 2 || width > 100000 || depth > 100000) {
         return fail("the image size is missing or unreasonable");
     }
-    if (single(258, 0) != 32 || single(339, 0) != 3 || single(277, 1) != 1) {
-        return fail("expected one 32-bit floating-point value per pixel");
+    const std::uint32_t bits = single(258, 1);
+    const std::uint32_t format = single(339, 1);  // 1 unsigned whole numbers, 3 floating point
+    const bool is_float = format == 3 && bits == 32;
+    const bool is_whole = format == 1 && (bits == 8 || bits == 16);
+    if (single(277, 1) != 1 || (!is_float && !is_whole)) {
+        return fail("expected one value per pixel: an 8- or 16-bit unsigned number or a 32-bit floating-point one");
     }
     if (single(259, 1) != 1) {
         return fail("the file is compressed; only uncompressed files are supported");
@@ -198,28 +202,56 @@ bool LoadHeightMapFromTiff(const char* path, float spacing, HeightMap& map, int&
         return fail("the file is not stored in strips");
     }
 
-    map.width = static_cast<int>(width);
-    map.depth = static_cast<int>(depth);
-    map.spacing = spacing;
-    map.heights.resize(static_cast<size_t>(width) * static_cast<size_t>(depth));
+    samples.width = static_cast<int>(width);
+    samples.depth = static_cast<int>(depth);
+    samples.bits = static_cast<int>(bits);
+    samples.is_float = is_float;
+    samples.values.resize(static_cast<size_t>(width) * static_cast<size_t>(depth));
+    const size_t value_size = bits / 8u;
     size_t filled = 0;
     for (size_t strip = 0; strip < strip_offsets.size(); ++strip) {
-        const size_t value_count = strip_sizes[strip] / 4u;
-        if (static_cast<size_t>(strip_offsets[strip]) + strip_sizes[strip] > bytes.size() || filled + value_count > map.heights.size()) {
+        const size_t value_count = strip_sizes[strip] / value_size;
+        if (static_cast<size_t>(strip_offsets[strip]) + strip_sizes[strip] > bytes.size() || filled + value_count > samples.values.size()) {
             return fail("the file is cut short or its strips do not add up to the image");
         }
-        std::memcpy(&map.heights[filled], &bytes[strip_offsets[strip]], value_count * 4u);
+        const std::uint8_t* from = &bytes[strip_offsets[strip]];
+        if (is_float) {
+            std::memcpy(&samples.values[filled], from, value_count * 4u);
+        } else {
+            for (size_t i = 0; i < value_count; ++i) {
+                samples.values[filled + i] =
+                    bits == 8 ? static_cast<float>(from[i]) : static_cast<float>(static_cast<std::uint16_t>(from[2 * i] | (from[2 * i + 1] << 8)));
+            }
+        }
         filled += value_count;
     }
-    if (filled != map.heights.size()) {
+    if (filled != samples.values.size()) {
         return fail("the strips hold fewer pixels than the image has");
     }
+    error.clear();
+    return true;
+}
+
+bool LoadHeightMapFromTiff(const char* path, float spacing, HeightMap& map, int& missing_count, std::string& error) {
+    map = HeightMap{};
+    missing_count = 0;
+    TiffSamples samples;
+    if (!LoadTiffSamples(path, samples, error)) {
+        return false;
+    }
+    if (!samples.is_float) {
+        error = std::string(path) + ": expected one 32-bit floating-point value per pixel";
+        return false;
+    }
+    map.width = samples.width;
+    map.depth = samples.depth;
+    map.spacing = spacing;
+    map.heights = std::move(samples.values);
     for (const float height : map.heights) {
         if (height == 0.0f || height < -1000.0f || std::isnan(height)) {
             ++missing_count;
         }
     }
-    error.clear();
     return true;
 }
 

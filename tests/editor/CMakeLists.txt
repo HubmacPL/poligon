@@ -45,6 +45,15 @@ if(TARGET editor)
   set_tests_properties(editor_paints_land PROPERTIES PASS_REGULAR_EXPRESSION "smooth at 520 480[ \r\n]*flatten at 500 520[ \r\n]*editor: land: shown" RESOURCE_LOCK editor_added_land)
   set_tests_properties(editor_adds_land PROPERTIES RESOURCE_LOCK editor_added_land)
 endif()
+# A land from imported heights, a named map and water, by the editor's commands, on the files land_import_test makes.
+if(TARGET editor)
+  add_test(NAME editor_imports_land COMMAND editor --headless --ticks 1 --level ${CMAKE_CURRENT_SOURCE_DIR}/test.level
+           --prefabs ${PROJECT_SOURCE_DIR}/examples/scene/scene/prefabs --land ${CMAKE_BINARY_DIR}/test_output/editor_imported_land
+           --data ${CMAKE_BINARY_DIR}/test_output/editor_data_imported --commands ${CMAKE_CURRENT_SOURCE_DIR}/import_land.txt
+           WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/test_output)
+  set_tests_properties(editor_imports_land PROPERTIES PASS_REGULAR_EXPRESSION "\"source\":\"heights\".*\"map forest\".*editor: land: shown"
+                       FIXTURES_REQUIRED land_import)
+endif()
 # What a build wrote, read as data.
 poligon_add_test(build_output_test)
 target_include_directories(build_output_test PRIVATE ${PROJECT_SOURCE_DIR}/engine/src/editor)

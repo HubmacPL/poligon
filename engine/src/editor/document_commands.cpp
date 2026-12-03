@@ -1403,6 +1403,102 @@ void AddLandCommands(EditorCommands& commands) {
                           result.error.argument = "value";
                       }
                   }});
+    commands.Add({"land.source", "Land's source", "Where the land comes from: a height map (flat, from a file, with masks and water) or the terrain generator.",
+                  CommandKind::Change, {Argument("kind", "text", "heights or generator", true)}, "", [&document](CommandCall& call, R& result) {
+                      const std::string kind = call.Get("kind");
+                      if (kind != "heights" && kind != "generator") {
+                          result.Fail("a land comes from \"heights\" or \"generator\"", {"heights", "generator"});
+                          result.error.argument = "kind";
+                          return;
+                      }
+                      document.SetLandSource(kind == "heights" ? LevelLandSource::Heights : LevelLandSource::Generator);
+                  }});
+    commands.Add({"land.set", "Land setting", "Sets one setting of a land from heights (land.NAME of the level file: size, height, spacing, map_spacing, heights, scale, "
+                  "offset, raw, map, water_mask, water, water_depth, water_shore); built by land.build.",
+                  CommandKind::Change, {Argument("name", "text", "the setting", true), Argument("value", "text", "its values, as in the file; empty takes a file away")}, "",
+                  [&document](CommandCall& call, R& result) {
+                      std::string error;
+                      if (!document.SetLandSetting(call.Get("name"), call.Get("value"), error)) {
+                          result.Fail(error);
+                          result.error.argument = "value";
+                      }
+                  }});
+    // A file given to an import: relative to the level's folder when it lies under it, so that the level moves with its files.
+    const auto level_file = [&document](const std::string& given) {
+        const std::filesystem::path level_folder = std::filesystem::path(document.GetPath()).parent_path();
+        std::error_code ec;
+        const std::filesystem::path absolute = std::filesystem::absolute(given, ec).lexically_normal();
+        const std::filesystem::path relative = level_folder.empty() ? std::filesystem::path() : absolute.lexically_relative(level_folder);
+        return relative.empty() || relative.native().rfind(L"..", 0) == 0 ? absolute.generic_string() : relative.generic_string();
+    };
+    const auto exists = [](const std::string& path, R& result, const char* argument) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(path, ec)) {
+            result.Fail("there is no file " + path);
+            result.error.argument = argument;
+            return false;
+        }
+        return true;
+    };
+    commands.Add({"land.import_heights", "Import heights", "The land's heights from a file: 16- or 8-bit PNG, TIFF (one channel, uncompressed) or raw; the land then comes from heights. "
+                  "Built by land.build.",
+                  CommandKind::Change,
+                  {Argument("file", "path", "the file", true), Argument("spacing", "number", "meters between its points", false, "1"),
+                   Argument("scale", "number", "meters per unit of the file", false, "1"), Argument("offset", "number", "meters added", false, "0"),
+                   Argument("raw", "text", "a raw file's points along x and z and its format (u16 or f32)", false, "a square of u16")},
+                  "", [&document, level_file, exists](CommandCall& call, R& result) {
+                      if (!exists(call.Get("file"), result, "file")) {
+                          return;
+                      }
+                      std::string error;
+                      const bool good = document.SetLandSetting("heights", level_file(call.Get("file")), error) &&
+                                        document.SetLandSetting("spacing", call.Get("spacing", "1"), error) &&
+                                        document.SetLandSetting("scale", call.Get("scale", "1"), error) &&
+                                        document.SetLandSetting("offset", call.Get("offset", "0"), error) &&
+                                        (!call.Has("raw") || document.SetLandSetting("raw", call.Get("raw"), error));
+                      if (!good) {
+                          result.Fail(error);
+                          return;
+                      }
+                      document.SetLandSource(LevelLandSource::Heights);
+                  }});
+    commands.Add({"land.import_map", "Import a map", "A named map of the land from a picture's brightness (0 to 1 over the whole land): rules ask for it by \"map NAME low high fade\". "
+                  "Built by land.build.",
+                  CommandKind::Change, {Argument("name", "text", "the map's name, as rules ask for it", true), Argument("file", "path", "the picture", true)}, "",
+                  [&document, level_file, exists](CommandCall& call, R& result) {
+                      if (!exists(call.Get("file"), result, "file")) {
+                          return;
+                      }
+                      std::string error;
+                      if (!document.SetLandSetting("map", call.Get("name") + " " + level_file(call.Get("file")), error)) {
+                          result.Fail(error);
+                          result.error.argument = "name";
+                      }
+                  }});
+    commands.Add({"land.import_water", "Import water", "Water from a mask (brighter than half) or from shapes (\"poligon-water 1\", docs: land_import.h): its level from its shore, "
+                  "the ground under it dug down. Built by land.build.",
+                  CommandKind::Change,
+                  {Argument("mask", "path", "a picture"), Argument("shapes", "path", "a file of shapes"), Argument("depth", "number", "meters dug in the middle", false, "2"),
+                   Argument("shore", "number", "meters over which it deepens", false, "6")},
+                  "", [&document, level_file, exists](CommandCall& call, R& result) {
+                      if (!call.Has("mask") && !call.Has("shapes")) {
+                          result.Fail("give a mask or shapes");
+                          return;
+                      }
+                      for (const char* argument : {"mask", "shapes"}) {
+                          if (call.Has(argument) && !exists(call.Get(argument), result, argument)) {
+                              return;
+                          }
+                      }
+                      std::string error;
+                      const bool good = (!call.Has("mask") || document.SetLandSetting("water_mask", level_file(call.Get("mask")), error)) &&
+                                        (!call.Has("shapes") || document.SetLandSetting("water", level_file(call.Get("shapes")), error)) &&
+                                        document.SetLandSetting("water_depth", call.Get("depth", "2"), error) &&
+                                        document.SetLandSetting("water_shore", call.Get("shore", "6"), error);
+                      if (!good) {
+                          result.Fail(error);
+                      }
+                  }});
     commands.Add({"water.set", "Water setting", "Sets one setting of the lakes' look.", CommandKind::Change,
                   {Argument("name", "text", "the setting", true), Argument("value", "text", "its value or values", true)}, "", [&document](CommandCall& call, R& result) {
                       const std::vector<std::string> names = Names(GetWaterMaterialSettings(document.GetLevel().water));
@@ -1463,6 +1559,12 @@ void AddLandCommands(EditorCommands& commands) {
                       const Level& level = document.GetLevel();
                       JsonWriter json;
                       json.BeginObject().Key("world").Text(level.world).Key("patch_size").Number(level.world_patch_size);
+                      json.Key("source").Text(level.land_source == LevelLandSource::Heights ? "heights" : "generator");
+                      json.Key("land").BeginObject();
+                      for (const auto& [name, value] : GetLevelLandSettings(level.land)) {
+                          json.Key(name).Text(value);
+                      }
+                      json.EndObject();
                       json.Key("background_spacing").Number(static_cast<double>(level.world_background_spacing));
                       json.Key("origin").BeginArray().Number(level.world_origin.x).Number(level.world_origin.y).Number(level.world_origin.z).EndArray();
                       json.Key("start").BeginObject().Key("at_lake").Bool(level.start_at_lake).Key("x").Number(level.start_position.x);

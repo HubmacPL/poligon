@@ -254,6 +254,12 @@ struct EditorDocument::Impl {
         // Entities a game made by hand without the tag of a scene root are not ours to remove.
     }
 
+    // Files the level names (its land's) are relative to its file.
+    void SetLevelFolder() {
+        std::error_code ec;
+        level.folder = path.empty() ? std::string() : std::filesystem::absolute(path, ec).lexically_normal().parent_path().string();
+    }
+
     bool Load(const std::string& text, std::string& error, std::vector<std::string>* left_out = nullptr) {
         RemoveEntities();
         selection = EditorSelection{};
@@ -261,7 +267,11 @@ struct EditorDocument::Impl {
         level = Level();
         is_prefab = IsPrefabText(text);
         if (!is_prefab) {
-            return ParseSceneLevel(text, *scene, level, error, level_words, left_out);
+            if (!ParseSceneLevel(text, *scene, level, error, level_words, left_out)) {
+                return false;
+            }
+            SetLevelFolder();
+            return true;
         }
         // A prefab's file: its first line, and one entity.
         std::vector<std::pair<int, std::string>> lines;
@@ -484,6 +494,7 @@ bool EditorDocument::Open(const std::string& path, std::string& error) {
         return false;
     }
     impl_->path = path;
+    impl_->SetLevelFolder();
     impl_->file_text = impl_->source_text;
     if (!impl_->level.strokes.empty()) {
         const std::string file_name = (std::filesystem::path(path).parent_path() / impl_->level.strokes).lexically_normal().string();
@@ -550,6 +561,7 @@ bool EditorDocument::SaveAs(const std::string& path, std::string& error) {
         return false;
     }
     impl.path = path;
+    impl.SetLevelFolder();
     impl.saved_strokes = impl.strokes;
     impl.saved_text = impl.Text();
     impl.source_text = text;
@@ -1157,6 +1169,30 @@ bool EditorDocument::SetTerrainSetting(const std::string& name, const std::strin
     }
     impl.Remember();
     impl.level.terrain = settings;
+    impl.ForgetIfSame();
+    return true;
+}
+
+void EditorDocument::SetLandSource(LevelLandSource source) {
+    Impl& impl = *impl_;
+    impl.Remember();
+    impl.level.land_source = source;
+    impl.ForgetIfSame();
+}
+
+bool EditorDocument::SetLandSetting(const std::string& name, const std::string& values, std::string& error) {
+    Impl& impl = *impl_;
+    std::istringstream stream(values);
+    std::vector<std::string> words;
+    for (std::string word; stream >> word;) {
+        words.push_back(word);
+    }
+    LevelLandHeights land = impl.level.land;
+    if (!SetLevelLandSetting(land, name, words, error)) {
+        return false;
+    }
+    impl.Remember();
+    impl.level.land = land;
     impl.ForgetIfSame();
     return true;
 }

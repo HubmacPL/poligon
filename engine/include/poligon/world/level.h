@@ -15,7 +15,16 @@ namespace poligon {
 //
 //     poligon-level 1
 //
-//     # The land: TerrainGeneratorSettings by name.
+//     # Where the land comes from: "land heights" (a height map: flat, or from a file, with masks
+//     # and water; LevelLandHeights) or "land generator" (the terrain generator, its settings by
+//     # name as "terrain.NAME"). A level without the line, as every level before 2026-12-03, has
+//     # the generator's land.
+//     land heights
+//     land.size 1024                    # flat land: meters along x and z (one number: a square)
+//     land.heights terrain/heights.png  # or heights from a file, relative to this one
+//     land.map forest masks/forest.png  # a named map from a mask
+//
+//     # The generator's settings, when the land is generated.
 //     terrain.seed 1
 //     terrain.size 6000
 //
@@ -46,6 +55,60 @@ namespace poligon {
 //
 // Unknown words, wrong numbers of values and bad numbers are errors that name the line.
 
+// Where a level's land comes from (Level::land_source).
+enum class LevelLandSource {
+    Generator,  // the terrain generator with Level::terrain
+    Heights,    // a height map with masks and water: Level::land
+};
+
+// A named map of the land from a picture (LevelLandHeights::maps).
+struct LevelLandMask {
+    std::string name;  // what rules ask for ("map forest 0.5 1 0.1")
+    std::string file;  // relative to the level file
+};
+
+// Land from a height map, the simplest kind ("land heights"): flat, or read from a file, with named
+// maps from pictures and water from a mask or from shapes. Everything is read and made by the tool
+// side when the world is cooked (poligon/world/land_import.h); the game reads only the cooked patches.
+//
+//     land heights
+//     land.size 2048 1024           # flat land: meters along x and z (one number: a square)
+//     land.height 0                 # flat land's height
+//     land.spacing 1                # meters between height points
+//     land.map_spacing 2            # meters between map points (named maps, water)
+//     land.heights h.png            # heights from a file instead: 16- or 8-bit PNG, TIFF (one channel,
+//                                   #   uncompressed, 8- or 16-bit or 32-bit float), or raw
+//     land.scale 0.01               # meters per unit of the file (PNG and 16-bit raw: their whole numbers)
+//     land.offset 200               # meters added to every height
+//     land.raw 4097 4097 u16        # a raw file: points along x and z and the format (u16 or f32,
+//                                   #   lowest byte first)
+//     land.map forest forest.png    # a named map: the picture's brightness, 0 to 1, over the whole land
+//     land.water_mask water.png     # water where the picture is brighter than half
+//     land.water lakes.txt          # water from shapes ("poligon-water 1", land_import.h)
+//     land.water_depth 2            # meters the ground is dug down under water
+//     land.water_shore 6            # meters from the shore over which it deepens
+//
+// A picture is stretched over the whole land, its first row along the land's first edge (the north,
+// z = 0).
+struct LevelLandHeights {
+    float size_x = 1024.0f;
+    float size_z = 1024.0f;
+    float height = 0.0f;
+    float spacing = 1.0f;
+    float map_spacing = 2.0f;
+    std::string heights;
+    float scale = 1.0f;
+    float offset = 0.0f;
+    int raw_width = 0;
+    int raw_depth = 0;
+    std::string raw_format = "u16";
+    std::vector<LevelLandMask> maps;
+    std::string water_mask;
+    std::string water;
+    float water_depth = 2.0f;
+    float water_shore = 6.0f;
+};
+
 struct LevelObject {
     std::string asset;
     glm::dvec2 position{0.0};  // x and z in the world
@@ -54,6 +117,9 @@ struct LevelObject {
 };
 
 struct Level {
+    // Where the land comes from; the generator for a level without the line "land".
+    LevelLandSource land_source = LevelLandSource::Generator;
+    LevelLandHeights land;
     TerrainGeneratorSettings terrain;
     // Relative to the level file; empty = the game's own look.
     std::string render_settings;
@@ -77,7 +143,20 @@ struct Level {
     // Lines this file did not understand by itself, for parts of the engine that read the
     // same file (plant rules): each with its line number.
     std::vector<std::pair<int, std::string>> other_lines;
+    // The folder of the file it was read from (LoadLevel sets it; not written): files the land names are
+    // relative to it. Empty: relative to the current folder.
+    std::string folder;
+    // A file the level names, as a path to open.
+    std::string GetPath(const std::string& relative) const;
 };
+
+// One "land.NAME" setting from its values, as a level file's line gives them ("size" {"2048", "1024"},
+// "map" {"forest", "forest.png"}); for windows and commands also "map NAME" alone (takes that map away)
+// and a file setting with no value (takes the file away). False and `error` for a wrong value.
+bool SetLevelLandSetting(LevelLandHeights& land, const std::string& name, const std::vector<std::string>& values, std::string& error);
+// Every setting as name and text in a fixed order, a map as "map NAME" and its picture; files and the raw
+// size empty when not given.
+std::vector<std::pair<std::string, std::string>> GetLevelLandSettings(const LevelLandHeights& land);
 
 // other_line_prefixes: first words of lines that other readers take (kept in other_lines
 // instead of being errors), for example {"plant", "rule"}.

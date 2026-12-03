@@ -53,6 +53,8 @@ std::string JoinLines(const std::vector<std::string>& lines) {
 // Widgets that begin a step to undo when they are taken hold of, and say whether the value changed.
 struct Widgets {
     EditorCommands& commands;
+    // The named maps of the land shown, which rules can ask for.
+    std::vector<std::string> map_names;
 
     bool Done(bool changed) const {
         if (ImGui::IsItemActivated() || changed) {
@@ -101,6 +103,39 @@ struct Widgets {
                 ImGui::TextDisabled("%s: any", word.c_str());
             }
             ImGui::PopID();
+        }
+        // Conditions on named maps (an import's): each with its range, away, or a new one.
+        for (size_t i = 0; i < conditions.named.size(); ++i) {
+            NamedMapCondition& condition = conditions.named[i];
+            ImGui::PushID(static_cast<int>(1000 + i));
+            if (Done(ImGui::DragFloat3(("map " + condition.map).c_str(), &condition.range.low, 0.01f, 0.0f, 0.0f, "%.4g"))) {
+                condition.range.high = std::max(condition.range.high, condition.range.low);
+                condition.range.fade = std::max(condition.range.fade, 0.0f);
+                changed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("away")) {  // command: ground.set_layers, plants.set_rules
+                conditions.named.erase(conditions.named.begin() + static_cast<std::ptrdiff_t>(i));
+                changed = true;
+                ImGui::PopID();
+                break;
+            }
+            ImGui::PopID();
+        }
+        for (const std::string& name : map_names) {
+            const bool there = std::any_of(conditions.named.begin(), conditions.named.end(), [&](const NamedMapCondition& c) { return c.map == name; });
+            if (!there && FindMapCondition(conditions, name) == nullptr) {
+                ImGui::PushID(name.c_str());
+                if (ImGui::SmallButton(("+ map " + name).c_str())) {  // command: ground.set_layers, plants.set_rules
+                    conditions.named.push_back({name, {0.5f, 1.0f, 0.1f}});
+                    changed = true;
+                }
+                ImGui::SameLine();
+                ImGui::PopID();
+            }
+        }
+        if (!map_names.empty()) {
+            ImGui::NewLine();
         }
         return changed;
     }
@@ -154,8 +189,15 @@ std::string MakeLandKey(const Level& level) {
     std::string error;
     ReadLevelLand(level, layers, rules, error);
     std::string key = level.world + " " + std::to_string(level.world_patch_size) + " " + std::to_string(level.world_background_spacing) + "\n";
-    for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
-        key += name + " " + value + "\n";
+    if (level.land_source == LevelLandSource::Heights) {
+        key += "heights\n";
+        for (const auto& [name, value] : GetLevelLandSettings(level.land)) {
+            key += name + " " + value + "\n";
+        }
+    } else {
+        for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
+            key += name + " " + value + "\n";
+        }
     }
     for (const std::string& line : WriteGroundLayers(layers)) {
         key += line + "\n";
@@ -231,6 +273,7 @@ void EditorLand::Open(const Level& level, bool cook) {
     LevelLandSettings settings;
     settings.folder = folder_;
     settings.cook = cook;
+    settings.cooker = &CookLevelLand;
     settings.synchronous = synchronous_;
     settings.strokes = document_.GetStrokes();
     auto land = std::make_unique<LevelLand>();
@@ -311,7 +354,7 @@ bool EditorLand::TakeAdded() {
 
 // A first land for a level without one: 1 x 1 km of hills with a hollow, grass and flowers, built at
 // once. One step to undo; everything can be changed afterwards.
-void EditorLand::AddLand(CommandResult& result) {
+void EditorLand::AddLand(CommandResult& result, bool generated) {
     if (suspended_) {
         result.Fail("a game runs in the editor: stop it first", {"play.stop"});
         return;
@@ -339,11 +382,18 @@ void EditorLand::AddLand(CommandResult& result) {
     }
     std::string error;
     bool good = document_.SetWorldSettings(name, 256.0, 32.0f, error);
-    const std::pair<const char*, const char*> settings[] = {
-        {"size", "1024"},         {"relief", "40"},          {"initial_relief", "25"}, {"initial_hill_size", "400"},
-        {"basin_count", "1"},     {"basin_radius", "150"},   {"basin_sinking", "0.8"}, {"erosion_steps", "60"}};
-    for (const auto& [setting, value] : settings) {
-        good = good && document_.SetTerrainSetting(setting, value, error);
+    if (generated) {
+        const std::pair<const char*, const char*> settings[] = {
+            {"size", "1024"},         {"relief", "40"},          {"initial_relief", "25"}, {"initial_hill_size", "400"},
+            {"basin_count", "1"},     {"basin_radius", "150"},   {"basin_sinking", "0.8"}, {"erosion_steps", "60"}};
+        for (const auto& [setting, value] : settings) {
+            good = good && document_.SetTerrainSetting(setting, value, error);
+        }
+        document_.SetLandSource(LevelLandSource::Generator);
+    } else {
+        // The simplest land: flat, for brushes or an imported height map.
+        good = good && document_.SetLandSetting("size", "1024", error);
+        document_.SetLandSource(LevelLandSource::Heights);
     }
     // Its middle at 0 0, under what is there already; land.settle finds the height once it is built.
     document_.SetWorldOrigin(glm::dvec3(-512.0, 0.0, -512.0));
@@ -646,18 +696,50 @@ void EditorLand::TerrainTab() {
     if (!folder_.empty()) {
         ui_.SmallButton("land.clear_cache");
     }
-    ImGui::SeparatorText("Generator (docs: terrain_generator.h)");
-    for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
-        std::string text = value;
-        if (TextField(name.c_str(), text)) {
-            ui_.Run("terrain.set", {{"name", name}, {"value", text}});
+    int source = level.land_source == LevelLandSource::Heights ? 0 : 1;
+    if (ImGui::Combo("comes from", &source, "heights (flat, file, masks, water)\0the terrain generator\0")) {  // command: land.source
+        ui_.Run("land.source", {{"kind", source == 0 ? "heights" : "generator"}});
+    }
+    if (level.land_source == LevelLandSource::Heights) {
+        ImGui::SeparatorText("Heights (docs: land_import.h)");
+        for (const auto& [name, value] : GetLevelLandSettings(level.land)) {
+            std::string text = value;
+            if (name.rfind("map ", 0) == 0) {
+                // A named map: its picture, or away.
+                if (TextField(name.c_str(), text)) {
+                    ui_.Run("land.set", {{"name", "map"}, {"value", name.substr(4) + " " + text}});
+                }
+                ImGui::SameLine();
+                ImGui::PushID(name.c_str());
+                if (ImGui::SmallButton("remove")) {  // command: land.set
+                    ui_.Run("land.set", {{"name", "map"}, {"value", name.substr(4)}});
+                }
+                ImGui::PopID();
+            } else if (TextField(name.c_str(), text)) {
+                ui_.Run("land.set", {{"name", name}, {"value", text}});
+            }
+        }
+        static char map_name[64] = "";
+        static char map_file[260] = "";
+        ImGui::InputText("new map's name", map_name, sizeof(map_name));
+        ImGui::InputText("its picture", map_file, sizeof(map_file));
+        if (ImGui::SmallButton("import the map") && map_name[0] != '\0') {  // command: land.import_map
+            ui_.Run("land.import_map", {{"name", map_name}, {"file", map_file}});
+        }
+    } else {
+        ImGui::SeparatorText("Generator (docs: terrain_generator.h)");
+        for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
+            std::string text = value;
+            if (TextField(name.c_str(), text)) {
+                ui_.Run("terrain.set", {{"name", name}, {"value", text}});
+            }
         }
     }
     ImGui::PopItemWidth();
 }
 
 void EditorLand::GroundTab() {
-    const Widgets widgets{ui_.GetCommands()};
+    const Widgets widgets{ui_.GetCommands(), land_ != nullptr ? land_->GetInfo().map_names : std::vector<std::string>()};
     std::vector<GroundLayer> layers = document_.GetGroundLayers();
     bool changed = false;
     for (size_t i = 0; i < layers.size() && !changed; ++i) {
@@ -689,7 +771,7 @@ void EditorLand::GroundTab() {
 }
 
 void EditorLand::PlantsTab() {
-    const Widgets widgets{ui_.GetCommands()};
+    const Widgets widgets{ui_.GetCommands(), land_ != nullptr ? land_->GetInfo().map_names : std::vector<std::string>()};
     std::vector<PlantRule> rules = document_.GetPlantRules();
     bool changed = false;
     for (size_t i = 0; i < rules.size() && !changed; ++i) {

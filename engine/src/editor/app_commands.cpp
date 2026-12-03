@@ -393,9 +393,17 @@ void EditorApp::AddFileCommands() {
                        }
                        result.data = json.EndObject().GetText();
                    }});
-    commands_.Add({"land.add", "Add land", "Gives the level a land of 1 x 1 km (hills with a hollow, grass, flowers) with its middle at 0 0 and builds it; the entities stay where they are.", CommandKind::Change, {}, "",
+    commands_.Add({"land.add", "Add land", "Gives the level a land of 1 x 1 km with grass and flowers, its middle at 0 0, and builds it; the entities stay where they are. "
+                   "Flat, to be shaped by brushes or by land.import_heights; or generated hills with a hollow (kind=generator).",
+                   CommandKind::Change, {Argument("kind", "text", "flat or generator", false, "flat")}, "",
                    [this](CommandCall& call, R& result) {
-                       land_.AddLand(result);
+                       const std::string kind = call.Get("kind", "flat");
+                       if (kind != "flat" && kind != "generator") {
+                           result.Fail("a new land is \"flat\" or \"generator\"", {"flat", "generator"});
+                           result.error.argument = "kind";
+                           return;
+                       }
+                       land_.AddLand(result, kind == "generator");
                        // One undo with the step that puts the entities on it when it is built.
                        call.series = "land.add " + std::to_string(++land_number_);
                    }});
@@ -426,7 +434,16 @@ void EditorApp::AddFileCommands() {
                            }
                        }
                        if (call.GetBool("center", false)) {
-                           origin.x = origin.z = -0.5 * static_cast<double>(level.terrain.size);
+                           // The cooked land knows its size, whatever its source.
+                           const LevelLand* shown = land_.GetLand();
+                           const double size_x = shown != nullptr ? static_cast<double>(shown->GetInfo().size_x)
+                                                 : level.land_source == LevelLandSource::Heights ? static_cast<double>(level.land.size_x)
+                                                                                                  : static_cast<double>(level.terrain.size);
+                           const double size_z = shown != nullptr ? static_cast<double>(shown->GetInfo().size_z)
+                                                 : level.land_source == LevelLandSource::Heights ? static_cast<double>(level.land.size_z)
+                                                                                                  : static_cast<double>(level.terrain.size);
+                           origin.x = -0.5 * size_x;
+                           origin.z = -0.5 * size_z;
                        }
                        document_.SetWorldOrigin(origin);
                        land_.ShowOrigin();

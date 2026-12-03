@@ -62,7 +62,7 @@ float GetPatchFactor(float patch_size, float patch_cover, std::uint32_t seed, gl
 const std::vector<std::string>& GetPlantRuleWords() {
     static const std::vector<std::string> words = {"plant", "cover", "density", "spacing", "scale", "slope", "height", "moisture",
                                                    "sediment", "rock", "flow", "water_distance", "water_depth", "patch", "area",
-                                                   "sink", "align", "on_water", "seed", "every_nth", "group"};
+                                                   "sink", "align", "on_water", "seed", "every_nth", "group", "map"};
     return words;
 }
 
@@ -113,9 +113,14 @@ bool ParsePlantRules(const std::vector<std::pair<int, std::string>>& lines, std:
             out = std::strtof(values[index].c_str(), &end);
             return *end == '\0';
         };
+        std::string map_error;
         if (range != nullptr) {
             if (!ReadTerrainRange(values, *range)) {
                 return fail("\"" + key + "\" takes low, high and fade (low not above high)");
+            }
+        } else if (key == "map") {
+            if (!ReadNamedMapCondition(rule.conditions, values, map_error)) {
+                return fail(map_error);
             }
         } else if (key == "density" || key == "spacing" || key == "area" || key == "sink") {
             float value = 0.0f;

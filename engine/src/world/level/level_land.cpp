@@ -37,14 +37,6 @@ bool IsLandLine(const std::string& line) {
     return std::find(words.begin(), words.end(), FirstWord(line)) != words.end();
 }
 
-std::string CacheFolder(const std::string& folder) {
-    std::filesystem::path path(folder);
-    if (!path.has_filename()) {
-        path = path.parent_path();  // "land/" is "land"
-    }
-    return path.string() + "_cache";
-}
-
 // Kinds made by the engine, with how they are drawn (small, one level, short shadows).
 bool MakeProceduralModel(const std::string& name, Model& model, PlantSettings& settings) {
     settings = PlantSettings();
@@ -153,6 +145,30 @@ bool CheckLevelLand(const Level& level, std::string& error) {
         const double ratio = value / step;
         return ratio >= 1.0 - 1e-4 && std::fabs(ratio - std::round(ratio)) < 1e-4;
     };
+    if (level.land_source == LevelLandSource::Heights) {
+        // A file's size is known when it is read (LoadLevelLandHeights checks it then).
+        const LevelLandHeights& land = level.land;
+        const double spacing = static_cast<double>(land.spacing);
+        const double points = level.world_patch_size / spacing;
+        bool power = false;
+        for (double size = 64.0; size <= 4096.0; size *= 2.0) {
+            power = power || std::fabs(points - size) < 1e-6;
+        }
+        if (!(spacing > 0.0) || !is_multiple(static_cast<double>(land.map_spacing), spacing)) {
+            error = "land.map_spacing must be a whole multiple of land.spacing";
+        } else if (land.heights.empty() && (!is_multiple(static_cast<double>(land.size_x), static_cast<double>(land.map_spacing)) ||
+                                            !is_multiple(static_cast<double>(land.size_z), static_cast<double>(land.map_spacing)) ||
+                                            static_cast<double>(std::max(land.size_x, land.size_z)) / spacing > 16384.0)) {
+            error = "land.size must be a whole number of land.map_spacing, at most 16384 height points";
+        } else if (!power || !is_multiple(level.world_patch_size, 32.0) || !is_multiple(level.world_patch_size, static_cast<double>(land.map_spacing))) {
+            error = "world.patch_size must be 64, 128, 256... height points, a whole number of 32 m and of map points";
+        } else if (!is_multiple(static_cast<double>(level.world_background_spacing), spacing)) {
+            error = "world.background_spacing must be a whole multiple of land.spacing";
+        } else {
+            return true;
+        }
+        return false;
+    }
     const double spacing = static_cast<double>(terrain.spacing);
     if (!(spacing > 0.0)) {
         error = "terrain.spacing must be above zero";
@@ -193,48 +209,6 @@ bool IsLevelLandCooked(const Level& level, const std::string& folder) {
     std::vector<PlantRule> rules;
     std::string error;
     return !level.world.empty() && ReadLevelLand(level, layers, rules, error) && IsLevelWorldCooked(level, layers, folder.c_str());
-}
-
-bool GenerateLevelTerrain(const Level& level, const std::string& folder, std::string& error, const std::atomic<bool>* stop) {
-    TerrainMaps maps;
-    bool generated = false;
-    return CheckLevelLand(level, error) && LoadOrGenerateTerrain(level.terrain, CacheFolder(folder).c_str(), maps, generated, error, stop);
-}
-
-std::uint64_t GetLevelLandCacheSize(const std::string& folder) {
-    std::uint64_t bytes = 0;
-    std::error_code ec;
-    for (const auto& file : std::filesystem::directory_iterator(CacheFolder(folder), ec)) {
-        bytes += file.is_regular_file(ec) ? static_cast<std::uint64_t>(file.file_size(ec)) : 0;
-    }
-    return bytes;
-}
-
-std::uint64_t ClearLevelLandCache(const Level& level, const std::string& folder) {
-    std::uint64_t bytes = 0;
-    std::error_code ec;
-    const std::filesystem::path own = std::filesystem::path(GetTerrainCacheFile(level.terrain, CacheFolder(folder).c_str())).filename();
-    std::vector<std::filesystem::path> others;
-    for (const auto& file : std::filesystem::directory_iterator(CacheFolder(folder), ec)) {
-        if (file.is_regular_file(ec) && file.path().filename() != own && file.path().extension() == own.extension()) {
-            others.push_back(file.path());
-        }
-    }
-    for (const std::filesystem::path& file : others) {
-        const std::uintmax_t size = std::filesystem::file_size(file, ec);
-        if (std::filesystem::remove(file, ec)) {
-            bytes += static_cast<std::uint64_t>(size);
-        }
-    }
-    return bytes;
-}
-
-bool CookLevelLand(const Level& level, const std::string& folder, bool& cooked, std::string& error) {
-    std::vector<GroundLayer> layers;
-    std::vector<PlantRule> rules;
-    cooked = false;
-    return CheckLevelLand(level, error) && ReadLevelLand(level, layers, rules, error) &&
-           CookLevelWorld(level, layers, folder.c_str(), CacheFolder(folder).c_str(), cooked, error);
 }
 
 struct LevelLand::Impl {
@@ -690,12 +664,14 @@ bool LevelLand::Open(const LevelLandServices& services, const Level& level, cons
         std::error_code ec;
         std::filesystem::create_directories(settings.folder, ec);
         bool cooked = false;
-        if (settings.cook) {
-            if (!CookLevelLand(level, settings.folder, cooked, error)) {
+        if (settings.cook && settings.cooker != nullptr) {
+            if (!settings.cooker(level, settings.folder, cooked, error)) {
                 return false;
             }
         } else if (!IsLevelWorldCooked(level, impl.layers, settings.folder.c_str())) {
-            error = "the land \"" + level.world + "\" is not cooked in " + settings.folder + ", or with other settings";
+            // Only the tool side cooks land (CookLevelLand): a game reads what was cooked for it.
+            error = "the land \"" + level.world + "\" is not cooked in " + settings.folder + ", or with other settings" +
+                    (settings.cook ? std::string(": cook it with the editor, poligon release or asset_cooker --level") : std::string());
             return false;
         }
         if (!impl.land_files.Open(settings.folder.c_str(), error)) {

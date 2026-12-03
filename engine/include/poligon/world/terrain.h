@@ -172,7 +172,7 @@ void MakeTerrainLayerWeights(const TerrainMaps& maps, const TerrainLayerRule* ru
 //
 //     ground ground/forest_floor     # its textures: the cooked images NAME_color and NAME_normal
 //     tile 3                         # meters after which the texture repeats
-//     strength 0.35                  # multiplies the weight
+//     strength 0.35                  # multiplies the weight; 0: the layer lies only where painted
 //     moisture 0 0.45 0.15           # conditions on the maps, as in plant rules
 //     patch 45 0.45                  # irregular patches: size in meters, share of land covered
 //

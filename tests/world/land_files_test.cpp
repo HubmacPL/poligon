@@ -148,8 +148,8 @@ int main(int argc, char** argv) {
                                       : "every patch read from the folder equals the cut patch to the bit");
     }
 
-    // A patch file of version 1 (before the layer indices: no flag byte after the weights)
-    // still reads, equal to the cut patch.
+    // Patch files of version 2 (before named maps: no count of them before the lakes) and 1 (before
+    // the layer indices too: no flag byte after the weights) still read, equal to the cut patch.
     {
         const std::filesystem::path old_folder = output / "land_files_version1";
         std::filesystem::remove_all(old_folder, ec);
@@ -160,10 +160,32 @@ int main(int argc, char** argv) {
             std::ifstream file(cooked / "tests" / "land" / "1_2.ppatch", std::ios::binary);
             bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
         }
-        const std::string header = "poligon-patch 2\n";
-        const bool version2 = bytes.size() > header.size() && std::string(bytes.begin(), bytes.begin() + 16) == header && bytes.back() == 0;
-        Expect(version2, "patch files are written as version 2, a patch without layer indices ending in a 0 flag");
-        if (version2) {
+        const std::string header = "poligon-patch 3\n";
+        const bool version3 = bytes.size() > header.size() && std::string(bytes.begin(), bytes.begin() + 16) == header && bytes.back() == 0;
+        Expect(version3, "patch files are written as version 3, a patch without layer indices ending in a 0 flag");
+        // From the end: the flag, the two weight images (width, height, count, pixels), the lakes (count,
+        // lakes), then the count of named maps (0 here), which version 2 does not have.
+        const poligon::LandPatch cut = from_maps.CutPatch({1, 2});
+        size_t tail = 1 + 4 + cut.maps.lakes.size() * sizeof(poligon::Lake);
+        for (const poligon::Image& image : cut.weights) {
+            tail += 12 + image.pixels.size();
+        }
+        const size_t count_at = bytes.size() - tail - 4;
+        const bool no_named_maps = version3 && cut.maps.named_maps.empty() && bytes[count_at] == 0 && bytes[count_at + 1] == 0 && bytes[count_at + 2] == 0 &&
+                                   bytes[count_at + 3] == 0;
+        Expect(no_named_maps, "the generator's land has no named maps: their count is 0");
+        if (no_named_maps) {
+            bytes.erase(bytes.begin() + static_cast<std::ptrdiff_t>(count_at), bytes.begin() + static_cast<std::ptrdiff_t>(count_at + 4));
+            bytes[14] = '2';
+            std::filesystem::create_directories(output / "land_files_version2" / "tests" / "land", ec);
+            std::filesystem::copy_file(cooked / "tests" / "land.pworld", output / "land_files_version2" / "tests" / "land.pworld",
+                                       std::filesystem::copy_options::overwrite_existing, ec);
+            std::ofstream(output / "land_files_version2" / "tests" / "land" / "1_2.ppatch", std::ios::binary)
+                .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+            poligon::AssetLibrary library2;
+            Expect(library2.Open((output / "land_files_version2").string().c_str(), error), "the folder with a version 2 patch opens");
+            poligon::LandFromFiles files2(library2, "tests/land", glm::dvec3(0.0));
+            Expect(files2.IsOpen() && SamePatch(*files2.GetPatch({1, 2}), cut), "a version 2 patch file still reads, equal to the cut patch");
             bytes[14] = '1';
             bytes.pop_back();
             std::ofstream(old_folder / "tests" / "land" / "1_2.ppatch", std::ios::binary)

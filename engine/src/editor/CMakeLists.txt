@@ -39,7 +39,7 @@ add_library(poligon_editor STATIC
   engine_versions.cpp
   upgrade.cpp
 )
-target_link_libraries(poligon_editor PUBLIC poligon_scene poligon_debug)
+target_link_libraries(poligon_editor PUBLIC poligon_scene poligon_debug poligon_world_build)
 # advapi32 (Windows): who may open the local connection.
 # RmlUi's debugger (its font, Courier Prime, under the SIL Open Font License) for the preview: the editor's
 # alone, so a released game, which does not link the editor, has neither.

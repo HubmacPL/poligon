@@ -48,6 +48,18 @@ struct HeightMap {
 // lowest valley to the highest top, roughly (meters).
 HeightMap MakeNoiseHeightMap(int width, int depth, float spacing, std::uint32_t seed, float hill_size, float hill_height);
 
+// One channel of a TIFF image: little-endian, uncompressed, in strips, one value per pixel, an 8-
+// or 16-bit unsigned whole number or a 32-bit floating-point number. Not a general TIFF reader:
+// compressed files, tiles, several channels and big-endian files are refused with a reason.
+struct TiffSamples {
+    int width = 0;
+    int depth = 0;
+    int bits = 0;           // 8, 16 or 32
+    bool is_float = false;  // 32-bit floating point; otherwise whole numbers
+    std::vector<float> values;  // row by row, as numbers (whole numbers as they are)
+};
+bool LoadTiffSamples(const char* path, TiffSamples& samples, std::string& error);
+
 // Reads a TIFF file that stores one 32-bit floating-point height per pixel, without
 // compression, in strips. That is exactly what Poland's Geoportal elevation service (WCS)
 // returns; it is not a general TIFF reader. `spacing` is not in such a file's basic part

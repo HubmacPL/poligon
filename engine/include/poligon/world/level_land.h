@@ -57,6 +57,10 @@ void WriteLevelLand(Level& level, const std::vector<GroundLayer>& layers, const 
 bool CheckLevelLand(const Level& level, std::string& error);
 
 // --- Cooking ---
+//
+// Land is cooked by the tool side only (poligon_world_build: the editor, poligon release, asset_cooker,
+// tools on poligon_engine): GenerateLevelTerrain, CookLevelLand and the cache functions below are defined
+// there. A game reads the cooked world (LevelLand::Open), and says what to do when it is missing.
 
 // Whether the level's world is cooked in `folder` with the level's settings as they are now.
 bool IsLevelLandCooked(const Level& level, const std::string& folder);
@@ -81,11 +85,17 @@ struct LevelLandServices {
     PhysicsWorld* physics = nullptr;
 };
 
+// What cooks a level's land when it is missing or out of date (CookLevelLand, tool side).
+using LevelLandCooker = bool (*)(const Level& level, const std::string& folder, bool& cooked, std::string& error);
+
 struct LevelLandSettings {
-    // Where the cooked world is; cooked there by Open when it is missing or out of date (unless
-    // `cook` is false: then that is an error). Empty: the world is read from the assets as it is.
+    // Where the cooked world is; cooked there by Open when it is missing or out of date by `cooker`
+    // (unless `cook` is false). Without a cooker, or with `cook` false, a world missing or out of date
+    // is an error that says how to cook it. Empty: the world is read from the assets as it is.
     std::string folder;
     bool cook = true;
+    // &CookLevelLand in a program with the tool side (the editor, tools); a game has none.
+    LevelLandCooker cooker = nullptr;
     // Painted over it (poligon/world/land_strokes.h: LoadLandStrokes of Level::strokes).
     LandStrokes strokes;
     // Windows in patches around the camera (radius 4 = 9 x 9), and around each position of

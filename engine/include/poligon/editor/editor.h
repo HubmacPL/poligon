@@ -179,6 +179,10 @@ public:
     // The level's land (poligon/world/level_land.h); each is refused (with nothing changed) when the
     // value is wrong. The land itself is made again by whoever shows it.
     bool SetTerrainSetting(const std::string& name, const std::string& value, std::string& error);
+    // Where the land comes from (Level::land_source), and one of its "land.NAME" settings from text
+    // (SetLevelLandSetting: "size" "2048 1024", "map" "forest masks/forest.png", "map" "forest" takes it away).
+    void SetLandSource(LevelLandSource source);
+    bool SetLandSetting(const std::string& name, const std::string& values, std::string& error);
     bool SetWaterSetting(const std::string& name, const std::string& values, std::string& error);
     // The streamed world's name (empty: the level has no land), patch size and background spacing.
     // Where the map's first point is; a player's start at a place goes along.

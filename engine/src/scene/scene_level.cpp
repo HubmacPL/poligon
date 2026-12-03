@@ -1,6 +1,7 @@
 #include "poligon/scene/scene_level.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
@@ -34,6 +35,8 @@ bool LoadSceneLevel(const char* path, Scene& scene, Level& level, std::string& e
         error = std::string(path) + ": " + error;
         return false;
     }
+    std::error_code ec;
+    level.folder = std::filesystem::absolute(path, ec).lexically_normal().parent_path().string();
     scene.PrintProblems();
     return true;
 }

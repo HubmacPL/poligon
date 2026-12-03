@@ -118,6 +118,7 @@ bool OpenLand(Application::Context& context, std::string& error) {
     services.physics = context.physics ? &*context.physics : nullptr;
     LevelLandSettings settings;
     settings.folder = context.land_folder;
+    settings.cooker = context.config.land_cooker;
     settings.synchronous = context.options.headless;
     if (context.strokes_given) {
         settings.strokes = context.given_strokes;
@@ -206,6 +207,8 @@ bool LoadLevelText(Application::Context& context, const std::string& text, const
     }
     context.scene->PrintProblems();
     context.level_path = path;
+    std::error_code folder_error;
+    context.level.folder = path.empty() ? std::string() : std::filesystem::absolute(path, folder_error).lexically_normal().parent_path().string();
     if (!context.level.render_settings.empty()) {
         const std::string settings_path =
             (std::filesystem::path(path).parent_path() / context.level.render_settings).lexically_normal().string();

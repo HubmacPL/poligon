@@ -237,6 +237,7 @@ int main(int argc, char** argv) {
         poligon::LevelLand land;
         poligon::LevelLandSettings settings;
         settings.folder = land_folder;
+        settings.cooker = &poligon::CookLevelLand;
         settings.synchronous = true;
         const bool opened = land.Open({&renderer, &library, &physics}, level, settings, error);
         Expect(opened, "the land opens, cooked on the way");
@@ -462,6 +463,7 @@ int main(int argc, char** argv) {
         poligon::LevelLand land;
         poligon::LevelLandSettings settings;
         settings.folder = land_folder;
+        settings.cooker = &poligon::CookLevelLand;
         Expect(land.Open({nullptr, nullptr, &own}, level, settings, error), "the land opens without a renderer");
         land.RequirePatches({land.GetStart().position});
         Expect(own.GetBodyCount() == 9 && land.GetPlantCount() == 0, "with the land's bodies around a position, and no plants");

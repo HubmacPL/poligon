@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -28,6 +29,130 @@ bool ParseNumber(const std::string& text, double& value) {
 }
 
 } // namespace
+
+bool SetLevelLandSetting(LevelLandHeights& land, const std::string& name, const std::vector<std::string>& values, std::string& error) {
+    float number = 0.0f;
+    const auto one_number = [&](float& into, bool positive) {
+        if (values.size() != 1 || !ParseNumber(values[0], number) || (positive && !(number > 0.0f))) {
+            error = "\"land." + name + "\" takes one number" + (positive ? " above zero" : "");
+            return false;
+        }
+        into = number;
+        return true;
+    };
+    const auto one_file = [&](std::string& into) {
+        if (values.size() != 1) {
+            error = "\"land." + name + "\" takes one file name";
+            return false;
+        }
+        into = values[0];
+        return true;
+    };
+    if (name == "size") {
+        float x = 0.0f;
+        float z = 0.0f;
+        if ((values.size() != 1 && values.size() != 2) || !ParseNumber(values[0], x) || !(x > 0.0f) ||
+            (values.size() == 2 && (!ParseNumber(values[1], z) || !(z > 0.0f)))) {
+            error = "\"land.size\" takes meters along x and z, or one number for a square, above zero";
+            return false;
+        }
+        land.size_x = x;
+        land.size_z = values.size() == 2 ? z : x;
+        return true;
+    }
+    if (name == "height" || name == "offset" || name == "scale") {
+        return one_number(name == "height" ? land.height : name == "offset" ? land.offset : land.scale, false);
+    }
+    if (name == "spacing" || name == "map_spacing" || name == "water_depth" || name == "water_shore") {
+        return one_number(name == "spacing" ? land.spacing : name == "map_spacing" ? land.map_spacing : name == "water_depth" ? land.water_depth : land.water_shore,
+                          true);
+    }
+    if (name == "heights" || name == "water_mask" || name == "water") {
+        std::string& file = name == "heights" ? land.heights : name == "water_mask" ? land.water_mask : land.water;
+        if (values.empty()) {
+            file.clear();  // windows and commands take a file away so
+            return true;
+        }
+        return one_file(file);
+    }
+    if (name == "raw") {
+        float width = 0.0f;
+        float depth = 0.0f;
+        if (values.size() != 3 || !ParseNumber(values[0], width) || !ParseNumber(values[1], depth) || width < 2.0f || depth < 2.0f ||
+            width != std::floor(width) || depth != std::floor(depth) || (values[2] != "u16" && values[2] != "f32")) {
+            error = "\"land.raw\" takes the points along x and z (2 or more) and the format, u16 or f32";
+            return false;
+        }
+        land.raw_width = static_cast<int>(width);
+        land.raw_depth = static_cast<int>(depth);
+        land.raw_format = values[2];
+        return true;
+    }
+    if (name == "map") {
+        if (values.size() == 1) {
+            // Windows and commands take a map away so.
+            const auto gone = std::remove_if(land.maps.begin(), land.maps.end(), [&](const LevelLandMask& mask) { return mask.name == values[0]; });
+            if (gone == land.maps.end()) {
+                error = "there is no map \"" + values[0] + "\"";
+                return false;
+            }
+            land.maps.erase(gone, land.maps.end());
+            return true;
+        }
+        if (values.size() != 2) {
+            error = "\"land.map\" takes a map's name and a picture";
+            return false;
+        }
+        for (const char c : values[0]) {
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')) {
+                error = "a map's name takes letters, digits, _, - and ., not \"" + values[0] + "\"";
+                return false;
+            }
+        }
+        for (LevelLandMask& mask : land.maps) {
+            if (mask.name == values[0]) {
+                mask.file = values[1];
+                return true;
+            }
+        }
+        land.maps.push_back({values[0], values[1]});
+        return true;
+    }
+    error = "\"land." + name + "\" is not a land setting";
+    return false;
+}
+
+std::vector<std::pair<std::string, std::string>> GetLevelLandSettings(const LevelLandHeights& land) {
+    const auto number = [](float value) {
+        char text[40];
+        std::snprintf(text, sizeof(text), "%.9g", static_cast<double>(value));
+        return std::string(text);
+    };
+    std::vector<std::pair<std::string, std::string>> settings = {
+        {"size", number(land.size_x) + " " + number(land.size_z)},
+        {"height", number(land.height)},
+        {"spacing", number(land.spacing)},
+        {"map_spacing", number(land.map_spacing)},
+        {"heights", land.heights},
+        {"scale", number(land.scale)},
+        {"offset", number(land.offset)},
+        {"raw", land.raw_width > 0 ? std::to_string(land.raw_width) + " " + std::to_string(land.raw_depth) + " " + land.raw_format : std::string()},
+        {"water_mask", land.water_mask},
+        {"water", land.water},
+        {"water_depth", number(land.water_depth)},
+        {"water_shore", number(land.water_shore)}};
+    for (const LevelLandMask& mask : land.maps) {
+        settings.push_back({"map " + mask.name, mask.file});
+    }
+    return settings;
+}
+
+std::string Level::GetPath(const std::string& relative) const {
+    if (relative.empty() || folder.empty() || std::filesystem::path(relative).is_absolute()) {
+        return relative;
+    }
+    return (std::filesystem::path(folder) / relative).lexically_normal().string();
+}
 
 bool ParseLevel(const std::string& text, Level& level, std::string& error, const std::vector<std::string>& other_line_prefixes) {
     Level parsed;
@@ -60,7 +185,17 @@ bool ParseLevel(const std::string& text, Level& level, std::string& error, const
             header_seen = true;
             continue;
         }
-        if (key.rfind("terrain.", 0) == 0) {
+        if (key == "land") {
+            if (values.size() != 1 || (values[0] != "heights" && values[0] != "generator")) {
+                return fail("\"land\" takes \"heights\" or \"generator\"");
+            }
+            parsed.land_source = values[0] == "heights" ? LevelLandSource::Heights : LevelLandSource::Generator;
+        } else if (key.rfind("land.", 0) == 0) {
+            std::string land_error;
+            if (!SetLevelLandSetting(parsed.land, key.substr(5), values, land_error)) {
+                return fail(land_error);
+            }
+        } else if (key.rfind("terrain.", 0) == 0) {
             if (values.size() != 1 || !SetTerrainGeneratorSetting(parsed.terrain, key.substr(8), values[0])) {
                 return fail("\"" + key + "\" is not a terrain setting with one number");
             }
@@ -148,6 +283,8 @@ bool LoadLevel(const char* path, Level& level, std::string& error, const std::ve
         error = std::string(path) + ": " + error;
         return false;
     }
+    std::error_code ec;
+    level.folder = std::filesystem::absolute(path, ec).lexically_normal().parent_path().string();
     return true;
 }
 
@@ -163,8 +300,48 @@ bool SaveLevel(const char* path, const Level& level) {
 std::string WriteLevel(const Level& level) {
     std::ostringstream file;
     file << "poligon-level 1\n\n# The land\n";
-    for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
-        file << "terrain." << name << ' ' << value << '\n';
+    if (level.land_source == LevelLandSource::Heights) {
+        // Only what differs from a plain flat land, but the size always.
+        const LevelLandHeights& land = level.land;
+        const LevelLandHeights plain;
+        char text[160];
+        file << "land heights\n";
+        if (land.heights.empty()) {
+            std::snprintf(text, sizeof(text), "land.size %.9g %.9g\n", static_cast<double>(land.size_x), static_cast<double>(land.size_z));
+            file << text;
+        }
+        const auto number = [&](const char* name, float value, float plain_value) {
+            if (value != plain_value) {
+                std::snprintf(text, sizeof(text), "land.%s %.9g\n", name, static_cast<double>(value));
+                file << text;
+            }
+        };
+        number("height", land.height, plain.height);
+        number("spacing", land.spacing, plain.spacing);
+        number("map_spacing", land.map_spacing, plain.map_spacing);
+        if (!land.heights.empty()) {
+            file << "land.heights " << land.heights << '\n';
+        }
+        number("scale", land.scale, plain.scale);
+        number("offset", land.offset, plain.offset);
+        if (land.raw_width > 0) {
+            file << "land.raw " << land.raw_width << ' ' << land.raw_depth << ' ' << land.raw_format << '\n';
+        }
+        for (const LevelLandMask& mask : land.maps) {
+            file << "land.map " << mask.name << ' ' << mask.file << '\n';
+        }
+        if (!land.water_mask.empty()) {
+            file << "land.water_mask " << land.water_mask << '\n';
+        }
+        if (!land.water.empty()) {
+            file << "land.water " << land.water << '\n';
+        }
+        number("water_depth", land.water_depth, plain.water_depth);
+        number("water_shore", land.water_shore, plain.water_shore);
+    } else {
+        for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
+            file << "terrain." << name << ' ' << value << '\n';
+        }
     }
     if (!level.render_settings.empty()) {
         file << "\nrender_settings " << level.render_settings << '\n';

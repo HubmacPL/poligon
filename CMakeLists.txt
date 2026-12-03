@@ -76,7 +76,7 @@ endif()
 # CMAKE_PREFIX_PATH = build/dev): docs/en/project.md.
 if(PROJECT_IS_TOP_LEVEL AND POLIGON_BUILD_TOOLS AND NOT POLIGON_INSTALL AND NOT POLIGON_ASAN AND NOT POLIGON_ANALYZE)
   export(TARGETS poligon_build_options poligon_core poligon_ecs poligon_render poligon_animation poligon_animation_build
-                 poligon_physics poligon_audio poligon_assets poligon_assets_cook poligon_world poligon_debug poligon_ui poligon_scene
+                 poligon_physics poligon_audio poligon_assets poligon_assets_cook poligon_world poligon_world_build poligon_debug poligon_ui poligon_scene
                  poligon_editor poligon_runtime poligon_engine poligon_dev asset_cooker image_compare state_compare poligon_shader_tool
          FILE ${CMAKE_BINARY_DIR}/cmake/poligonTargets.cmake)
   configure_file(cmake/poligonBuildTreeConfig.cmake.in ${CMAKE_BINARY_DIR}/cmake/poligonConfig.cmake @ONLY)

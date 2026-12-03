@@ -2,7 +2,7 @@
 # development builds only. The editor and game_host run on it and load games' modules (DLLs of a game's
 # code alone) that use the same one engine (docs/en/project.md). A released game links the static
 # libraries and has nothing of this.
-set(areas core ecs render animation animation_build physics audio assets assets_cook world debug ui scene editor)
+set(areas core ecs render animation animation_build physics audio assets assets_cook world world_build debug ui scene editor)
 set(objects)
 set(object_dependencies)
 set(thirdparty)

@@ -96,7 +96,7 @@ albo `release.build` w edytorze (Build, Make a release; okno Release), które ur
 
 1. budowane są shadery, które się zmieniły, pieczona jest lista assetów;
 2. program gry jest budowany we własnym folderze (`build/release_PRESET`) presetem CMake `release`, a gdy go nie ma, `dev` (z paczką poligon-dev `dev` jest już zoptymalizowany);
-3. każdy poziom jest rozgrywany bez okna tam, gdzie program powstał (120 ticków); przy tym powstaje ląd, którego brakuje albo który jest nieaktualny;
+3. lądy poziomów są wypiekane do folderu `land` projektu, gdy ich brak albo są nieaktualne (przez narzędzie: gra tylko czyta swój ląd), potem każdy poziom jest rozgrywany bez okna tam, gdzie program powstał (120 ticków);
 4. składanie: program i DLL-e, które wymienia, `cooked.pak` (to, co wymieniają lista assetów i folder shaderów, nic więcej), poziomy, prefaby i materiały jako jawny tekst (decyzja autora z 2026-11-30), folder `ui` taki, jaki jest, przypisania klawiszy, pliki, które poziomy wymieniają obok siebie, upieczone lądy poziomów, `licenses/`, `README.txt`, plik projektu z wierszami potrzebnymi grze i `release_files`;
 5. każdy poziom jest rozgrywany w wydaniu. Inny hash stanu niż w kroku 3, skarga gry, której wcześniej nie było, albo plik, który wydanie samo zrobiło (ląd, który musiało upiec), to błąd.
 

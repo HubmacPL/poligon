@@ -98,8 +98,19 @@ struct Lake {
     float max_depth = 0.0f;  // meters
 };
 
-// What the generator gives: the height map and the maps that describe the land.
-// All positions are meters from the land's first point, x along a row, z from row to row.
+// A map of the land under a name of its own, on TerrainMaps' map grid: what an import gives
+// ("forest", "field", 0 to 1 from a mask), next to the generator's maps.
+struct TerrainNamedMap {
+    std::string name;
+    std::vector<float> values;
+};
+
+// What a source of land gives (the terrain generator, an import, a plain height map): the
+// height map and the maps that describe the land, each under its name. The generator's maps
+// have members of their own (their names: water_level, flow, moisture, sediment, rock,
+// water_distance); every other map is in `named_maps`. A map the source did not give is empty
+// and costs nothing. All positions are meters from the land's first point, x along a row, z
+// from row to row.
 struct TerrainMaps {
     HeightMap height;
 
@@ -126,8 +137,19 @@ struct TerrainMaps {
     // Meters to the nearest lake water (0 in water, at most 1000).
     std::vector<float> water_distance;
     std::vector<Lake> lakes;
+    // Maps of other names, on the same grid, in the order the source gave them.
+    std::vector<TerrainNamedMap> named_maps;
 
     static constexpr float kNoWater = -1.0e30f;
+    // Meters to water where the land has none (the most water_distance holds).
+    static constexpr float kFarFromWater = 1000.0f;
+
+    // The map of a name: one of the generator's by its name, or one of named_maps; nullptr when
+    // the land has no such map (or it is empty).
+    const std::vector<float>* FindMap(const std::string& name) const;
+    std::vector<float>* FindMap(const std::string& name);
+    // The names of the maps the land has, the generator's first, in a fixed order.
+    std::vector<std::string> ListMaps() const;
 
     // A map's value at any place, blended from the four points around it; outside the
     // grid the nearest edge counts. 0 for a map the land does not have (empty): ask
@@ -146,11 +168,19 @@ struct TerrainRange {
     float fade = 1.0f;
 };
 
-// Conditions on the maps at a place, each a soft range; together they give a weight from
+// A condition on a map by its name ("map forest 0.5 1 0.1" in a rule).
+struct NamedMapCondition {
+    std::string map;
+    TerrainRange range;
+};
+
+// Conditions on the land at a place, each a soft range; together they give a weight from
 // 0 to 1 (the product). Used by ground layers (poligon/world/terrain.h) and plant rules
-// (poligon/world/plant_rules.h). Ranges left at their default are not even looked up. A
-// condition on a map the land does not have (land from a height map: everything but slope
-// and height) is not met: the weight is 0, never a made-up value.
+// (poligon/world/plant_rules.h). Ranges left at their default are not even looked up.
+// Slope, height, distance to water and water depth are worked out from the heights and the
+// water and hold on any land (with no water anywhere the distance is kFarFromWater and the
+// depth 0). A condition on a map the land does not have (moisture, sediment, rock, flow, or a
+// named map) is not met: the weight is 0, never a made-up value.
 struct MapConditions {
     TerrainRange slope_degrees;
     TerrainRange height;          // meters
@@ -160,6 +190,9 @@ struct MapConditions {
     TerrainRange flow;            // log10 of the square meters that drain through
     TerrainRange water_distance;  // meters to lake water
     TerrainRange water_depth;     // meters of water above the ground; 0 on land
+    // Conditions on maps by name: the generator's names (moisture...) read the same maps as
+    // the members above, others a named map of the land.
+    std::vector<NamedMapCondition> named;
 
     // `place` in meters on the map.
     float Weight(const struct TerrainMaps& maps, glm::vec2 place) const;
@@ -172,9 +205,18 @@ struct MapConditions {
 TerrainRange* FindMapCondition(MapConditions& conditions, const std::string& word);
 bool ReadTerrainRange(const std::vector<std::string>& values, TerrainRange& range);
 // The words FindMapCondition knows, in order, and the conditions' lines ("slope 0 30 4"),
-// leaving out ranges that take everything.
+// leaving out ranges that take everything; conditions on named maps follow, as "map NAME low
+// high fade".
 const std::vector<std::string>& GetMapConditionWords();
 std::vector<std::string> WriteMapConditions(const MapConditions& conditions);
+// Reads the values of a "map" line, "NAME low high fade", into a new or the same-named
+// condition; false and `error` for a wrong line.
+bool ReadNamedMapCondition(MapConditions& conditions, const std::vector<std::string>& values, std::string& error);
+
+// --- The simulation: tool side (poligon_world_build) ---
+// GenerateTerrain, SaveTerrainMaps, LoadTerrainMaps, GetTerrainCacheFile, LoadOrGenerateTerrain and
+// FindLakeViewpoint keep their names here but are defined by the tool side: a program that calls them
+// links poligon_engine (or poligon_world_build). Everything else in this header is game side.
 
 // Runs the whole simulation. Ends the process with FatalError on invalid settings.
 // `stop`, set from another thread, ends it early: false then, and the maps are not to be used.

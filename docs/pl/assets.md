@@ -175,7 +175,9 @@ plant_trunk_radius 0.4
 ```
 poligon-level 1
 
-terrain.seed 1               # dowolne TerrainGeneratorSettings po nazwie
+land heights                 # źródło lądu: heights (płaski, plik, maski, woda) albo generator
+land.size 1024               # land.NAZWA: ustawienia wysokości (terrain.md, Ląd z wysokości)
+terrain.seed 1               # z "land generator" albo bez wiersza "land": TerrainGeneratorSettings po nazwie
 terrain.relief 110
 render_settings look.txt     # opcjonalnie, względem tego pliku
 player_start lake            # albo: player_start X Z OBRÓT (metry na mapie, stopnie)
@@ -193,7 +195,8 @@ moisture 0 0.45 0.15         # warunki na mapach, jak w regułach sadzenia
 patch 45 0.45
 ```
 
-- `LoadLevel`, `ParseLevel`, `SaveLevel` (`poligon/world/level.h`). Nieznane słowa i złe wartości to błędy z numerem wiersza; wiersze, których pierwsze słowo bierze inny czytelnik (np. reguły sadzenia), trafiają do `Level::other_lines`.
+- `LoadLevel`, `ParseLevel`, `SaveLevel` (`poligon/world/level.h`). Nieznane słowa i złe wartości to błędy z numerem wiersza; wiersze, których pierwsze słowo bierze inny czytelnik (np. reguły sadzenia), trafiają do `Level::other_lines`. `LoadLevel` zapamiętuje folder pliku (`Level::folder`, nie jest zapisywany), względem którego są pliki lądu (`Level::GetPath`).
+- `land heights` albo `land generator` mówi, skąd pochodzi ląd (`Level::land_source`); poziom bez tego wiersza, jak każdy sprzed 2026-12-03, ma ląd generatora i czyta się i zapisuje jak dotąd. Wiersze `land.NAZWA` ustawiają `LevelLandHeights` (`SetLevelLandSetting`, `GetLevelLandSettings`); `WriteLevel` zapisuje je dla lądu z wysokości, a wiersze `terrain.` dla generowanego.
 - `player_start lake` używa `FindLakeViewpoint` (`poligon/world/terrain_generator.h`): łagodny teren 150 do 500 m od największego jeziora, jak najwyżej nad nim, z jego środkiem w widoku.
 - `SetTerrainGeneratorSetting` / `GetTerrainGeneratorSettings` czytają i zapisują ustawienia generatora po nazwie; `terrain_tool generate` używa tych samych nazw.
 - Warstwy podłoża (`ParseGroundLayers`, `poligon/world/terrain.h`) to bloki jak reguły sadzenia, najwyżej osiem, numerowane w kolejności pliku; oba czytniki omijają swoje bloki nawzajem. Wybierają, gdzie każda tekstura podłoża pokrywa ląd (`TerrainLayerRule`); strumieniowany świat wypieka ich wagi w swoje łaty.
@@ -214,7 +217,7 @@ land.Draw(camera);                         // między BeginFrame a EndFrame
 ```
 
 - Poziom ma ląd, gdy podaje świat (`world NAZWA`). Mapa leży w świecie od `world.origin X Y Z` (`Level::world_origin`, 0 0 0, gdy brak; połowa rozmiaru poniżej zera daje środek w 0 0): pozycja w świecie minus to miejsce to pozycja na mapie. Inne położenie nie wymaga wypieku. Start gracza i rzeczy postawione ręcznie są w świecie; pociągnięcia pędzla, reguły roślin i warunki na mapie.
-- `LevelLandSettings::folder`: wypieczony świat; wygenerowany ląd leży obok, w `FOLDER_cache`. Pusty: świat jest czytany z assetów tak, jak jest (wydana gra). `CookLevelLand`, `GenerateLevelTerrain` (część powolna) i `IsLevelLandCooked` robią to osobno; działają na dowolnym wątku.
+- `LevelLandSettings::folder`: wypieczony świat; wygenerowany ląd leży obok, w `FOLDER_cache`. Pusty: świat jest czytany z assetów tak, jak jest (wydana gra). Gdy brak go albo jest nieaktualny, wypieka go tam tylko `LevelLandSettings::cooker` (`&CookLevelLand`, strona narzędzi: edytor, przykłady, narzędzia); bez niego albo z `cook` równym false brak albo nieaktualność świata to błąd mówiący, jak go wypiec (edytor, `poligon release`, `asset_cooker --level`). `CookLevelLand`, `GenerateLevelTerrain` (część powolna; dla lądu z wysokości nic) i `IsLevelLandCooked` robią to osobno; działają na dowolnym wątku.
 - `CheckLevelLand` mówi, co jest nie tak z ustawieniami, z których nie da się zrobić lądu (rozmiary i odstępy, które do siebie nie pasują); samo `GenerateTerrain` i łaty kończą wtedy program, więc wszystko tutaj najpierw to sprawdza.
 - Rodzaje roślin: model ze swoimi wierszami `plant_` albo zrobiony przez silnik (`procedural/reed`, `cattail`, `water_lily`, `short_grass`, `meadow_grass`, `flowers`). Brakujący model albo tekstura są pomijane i wymienione w `GetWarnings`; bez tekstur podłoża ląd jest gołą ziemią.
 - `RebuildPlants(level, error)` przyjmuje nowe reguły: rośliny, pokrycie, korony i ciała roślin powstają od nowa (mają własny streamer), ląd zostaje. `ReadLevelLand` i `WriteLevelLand` czytają i zapisują reguły i warstwy wśród wierszy poziomu; reguła zachowuje swoje ziarno, więc usunięcie jednej nie przesuwa roślin innych.

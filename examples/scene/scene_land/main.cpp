@@ -47,6 +47,7 @@ int main(int argc, char** argv) {
     config.name = "example_scene_land";
     config.level = POLIGON_EXAMPLE_FOLDER "/land.level";
     config.land_folder = "example_scene_land";  // beside the program, unless --land says otherwise
+    config.land_cooker = &poligon::CookLevelLand;  // an example cooks its land itself (a game has it cooked by the tools)
     config.audio = false;
     config.render_settings.sun.direction = {-0.5f, -0.6f, -0.3f};
     config.render_settings.sun.color = {2.4f, 2.3f, 2.1f, 1.0f};

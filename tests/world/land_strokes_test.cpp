@@ -198,6 +198,7 @@ int main(int argc, char** argv) {
     poligon::LevelLand level_land;
     poligon::LevelLandSettings land_settings;
     land_settings.folder = (folder / "land").string();
+    land_settings.cooker = &poligon::CookLevelLand;
     land_settings.synchronous = true;
     land_settings.strokes = {Make(LandStroke::Kind::Raise, 12.0f, {{400.0f, 400.0f}})};
     std::string error;

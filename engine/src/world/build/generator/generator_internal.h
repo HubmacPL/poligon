@@ -24,10 +24,8 @@
 namespace poligon {
 namespace terrain_generator_internal {
 
-
-// Bump when the generator's output changes for the same settings: cache files are named
-// by a hash that includes it.
-constexpr std::uint32_t kGeneratorVersion = 3;
+// The generator's version, raised when its output changes for the same settings, is kGeneratorVersion in
+// world/terrain/terrain_maps.cpp, where HashTerrainGeneratorSettings (game side) reads it.
 
 // --- Random numbers and noise of our own, so that results never depend on a library ---
 

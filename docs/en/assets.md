@@ -175,7 +175,9 @@ plant_trunk_radius 0.4
 ```
 poligon-level 1
 
-terrain.seed 1               # any TerrainGeneratorSettings by name
+land heights                 # the land's source: heights (flat, a file, masks, water) or generator
+land.size 1024               # land.NAME: the heights' settings (terrain.md, Land from heights)
+terrain.seed 1               # with "land generator", or without a "land" line: TerrainGeneratorSettings by name
 terrain.relief 110
 render_settings look.txt     # optional, relative to this file
 player_start lake            # or: player_start X Z TURN (world meters, degrees)
@@ -193,7 +195,8 @@ moisture 0 0.45 0.15         # conditions on the maps, as in plant rules
 patch 45 0.45
 ```
 
-- `LoadLevel`, `ParseLevel`, `SaveLevel` (`poligon/world/level.h`). Unknown words and bad values are errors that name the line; lines whose first word another reader takes (for example the plant rules) are kept in `Level::other_lines`.
+- `LoadLevel`, `ParseLevel`, `SaveLevel` (`poligon/world/level.h`). Unknown words and bad values are errors that name the line; lines whose first word another reader takes (for example the plant rules) are kept in `Level::other_lines`. `LoadLevel` keeps the file's folder (`Level::folder`, not written), which the land's files are relative to (`Level::GetPath`).
+- `land heights` or `land generator` says where the land comes from (`Level::land_source`); a level without the line, as every level before 2026-12-03, has the generator's land and reads and writes back as it did. `land.NAME` lines set `LevelLandHeights` (`SetLevelLandSetting`, `GetLevelLandSettings`); `WriteLevel` writes them for a land of heights and the `terrain.` lines for a generated one.
 - `player_start lake` uses `FindLakeViewpoint` (`poligon/world/terrain_generator.h`): gentle ground 150 to 500 m from the largest lake, as high above it as possible with its middle in view.
 - `SetTerrainGeneratorSetting` / `GetTerrainGeneratorSettings` read and write generator settings by name; `terrain_tool generate` uses the same names.
 - Ground layers (`ParseGroundLayers`, `poligon/world/terrain.h`) are blocks like plant rules, at most eight, numbered in the order of the file; the two readers pass over each other's blocks. They choose where each ground texture covers the land (`TerrainLayerRule`); a streamed world bakes their weights into its patches.
@@ -214,7 +217,7 @@ land.Draw(camera);                         // between BeginFrame and EndFrame
 ```
 
 - A level has land when it names a world (`world NAME`). The map lies in the world from `world.origin X Y Z` on (`Level::world_origin`, 0 0 0 when left out; half the size below zero puts its middle at 0 0): a world position less that is a place on the map. Nothing is cooked again for another origin. The player's start and things put by hand are in the world; strokes, plant rules and conditions on the map.
-- `LevelLandSettings::folder`: the cooked world; the generated land is kept beside it in `FOLDER_cache`. Empty: the world is read from the assets as it is (a released game). `CookLevelLand`, `GenerateLevelTerrain` (the slow part) and `IsLevelLandCooked` do it apart; both run on any thread.
+- `LevelLandSettings::folder`: the cooked world; the generated land is kept beside it in `FOLDER_cache`. Empty: the world is read from the assets as it is (a released game). It is cooked there when missing or out of date only by `LevelLandSettings::cooker` (`&CookLevelLand`, tool side: the editor, examples, tools); without one, or with `cook` false, a world that is missing or out of date is an error saying how to cook it (the editor, `poligon release`, `asset_cooker --level`). `CookLevelLand`, `GenerateLevelTerrain` (the slow part; nothing for land from heights) and `IsLevelLandCooked` do it apart; both run on any thread.
 - `CheckLevelLand` says what is wrong with settings no land can be made of (sizes and spacings that do not fit); `GenerateTerrain` and the patches themselves end the program for those, so everything here checks first.
 - Kinds of plants: a model with its `plant_` lines, or one made by the engine (`procedural/reed`, `cattail`, `water_lily`, `short_grass`, `meadow_grass`, `flowers`). A model or texture that is missing is left out and named in `GetWarnings`; without ground textures the land is plain earth.
 - `RebuildPlants(level, error)` takes new rules: plants, cover, crowns and plant bodies are made again (they have a streamer of their own), the land stays. `ReadLevelLand` and `WriteLevelLand` read and write the rules and layers among a level's lines; a rule keeps its seed, so taking one away moves no other rule's plants.

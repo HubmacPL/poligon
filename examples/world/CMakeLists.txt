@@ -1,6 +1,11 @@
 poligon_add_example(terrain ${CMAKE_BINARY_DIR}/test_output/example_terrain.png)
 poligon_add_example(terrain_generator ${CMAKE_BINARY_DIR}/test_output/example_terrain_generator.png)
 poligon_add_example(height_map_land ${CMAKE_BINARY_DIR}/test_output/example_height_map_land.png)
+# The simplest land (flat, brushes, painted layers) and land imported from plain files (heights, a mask, water).
+poligon_add_example(simple_land ${CMAKE_BINARY_DIR}/test_output)
+poligon_add_example(land_import ${CMAKE_BINARY_DIR}/test_output)
+find_package(Stb REQUIRED)
+target_include_directories(example_land_import SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 poligon_add_example(water ${CMAKE_BINARY_DIR}/test_output/example_water.png)
 # A game's shaders on the terrain and the water (docs/en/shaders.md), built at build time like a game's.
 poligon_add_example(ground_shader ${CMAKE_BINARY_DIR}/test_output/example_ground_shader.png ${CMAKE_BINARY_DIR}/bin/shaders)

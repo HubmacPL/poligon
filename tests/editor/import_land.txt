@@ -1,0 +1,9 @@
+poligon-commands 1
+land.add
+land.import_heights file=land_import_test/hill16.png spacing=2 scale=0.1 offset=100
+land.import_map name=forest file=land_import_test/forest.png
+land.import_water shapes=land_import_test/lakes.txt depth=3
+land.source kind=heights
+land.get
+land.build
+land.status

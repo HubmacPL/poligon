@@ -96,7 +96,7 @@ or `release.build` in the editor (Build, Make a release; the Release window), wh
 
 1. the shaders that changed are built, the asset list is cooked;
 2. the game's program is built in a folder of its own (`build/release_PRESET`) by the CMake preset `release`, or `dev` when there is none (with a poligon-dev package `dev` is optimized already);
-3. every level is played without a window where the program was built (120 ticks); a land that is missing or out of date is made by that;
+3. the levels' lands are cooked into the project's `land` folder when missing or out of date (by the tool: a game only reads its land), then every level is played without a window where the program was built (120 ticks);
 4. put together: the program and the DLLs it names, `cooked.pak` (what the asset list and the shaders folder name, nothing else), levels, prefabs and materials as plain text (the author's decision of 2026-11-30), the `ui` folder as it is, the bindings, what levels name beside themselves, the levels' cooked lands, `licenses/`, `README.txt`, the project file with the lines a game needs, and `release_files`;
 5. every level is played in the release. A state hash that differs from step 3, a complaint of the game that was not there before, or a file the release made itself (a land it had to cook) is a failure.
 

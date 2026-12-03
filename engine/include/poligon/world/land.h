@@ -89,6 +89,9 @@ struct LandInfo {
     // kLandViewpointEyeHeight), found when the land is made, since a game holds only patches.
     bool has_lake_viewpoint = false;
     LakeViewpoint lake_viewpoint;
+    // The maps its patches hold (TerrainMaps::ListMaps of the whole land): what rules can ask for
+    // by name. Empty for land with heights alone.
+    std::vector<std::string> map_names;
 };
 
 constexpr float kLandViewpointEyeHeight = 1.7f;
@@ -105,7 +108,8 @@ public:
     virtual std::shared_ptr<const LandPatch> FindPatch(PatchCoord patch) const = 0;
 };
 
-// Land cut from whole maps held in memory: each patch is cut when first asked for (the maps
+// Land cut from whole maps held in memory (tool side, poligon_world_build: what every source of land gives
+// goes this way into patches when it is cooked): each patch is cut when first asked for (the maps
 // must outlive the source). Weights come from `rules` (MakeTerrainLayerWeights over the
 // patch's window, which gives the whole land's weights to the bit); no rules, no weights.
 // `background_spacing` must be a whole multiple of the maps' spacing.
@@ -126,7 +130,8 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// Land from a height map made elsewhere (real elevation data, a game's own maps), without
+// Land from a height map held by a game's own code (game side, kept for the theHunter port; a level's
+// "land heights" is the simpler way, with maps and water: poligon/world/land_import.h), without
 // the terrain generator: patches cut from `map` (which must outlive the source), their ground
 // from `ground` (nullptr: none). The patch size must be a whole number of height points and
 // of `ground_spacing` (meters between ground points). There are no lakes, no generator maps
@@ -155,11 +160,13 @@ private:
 // A land cooked into files (CookLand), read patch by patch from a cooked folder or an
 // archive (LandFromFiles, through an AssetLibrary):
 //
-//     NAME.pworld        "poligon-world 2", then what LandInfo holds (without world_origin)
-//                        and a number naming the settings it was made from
-//     NAME/X_Z.ppatch    "poligon-patch 2", then one LandPatch (its maps window, weights and,
-//                        after a flag byte, layer indices with their weights); files of
-//                        version 1 (without the flag and the indices) still read
+//     NAME.pworld        "poligon-world 3", then what LandInfo holds (without world_origin)
+//                        and a number naming the settings it was made from; files of version
+//                        2 (without the maps' names) still read
+//     NAME/X_Z.ppatch    "poligon-patch 3", then one LandPatch (its maps window with the named
+//                        maps the land has, weights and, after a flag byte, layer indices with
+//                        their weights); files of versions 1 and 2 (without named maps, version
+//                        1 also without the flag and the indices) still read
 //
 // The bytes are those of the cut patches, so a patch read from a file equals the patch cut
 // from the whole maps to the bit.
@@ -171,14 +178,19 @@ bool CookLand(const LandFromMaps& land, const std::string& name, std::uint64_t s
 bool CookLand(const LandFromHeightMap& land, const std::string& name, std::uint64_t settings_hash, const char* cooked_folder,
               std::string& error);
 
+// Tool side (poligon_world_build): CookLand of LandFromMaps and CookLevelWorld.
 // Cooks the streamed world a level names (Level::world) when its files are missing or were
-// made from other settings (the terrain generator's, the level's ground layers, the patch
-// size): generates the land (kept in `terrain_cache`, as LoadOrGenerateTerrain does), makes
-// the ground layer weights from `layers` and cuts it into patches. `cooked` says whether it
+// made from other settings (HashLevelWorld): makes the land from the level's source (the
+// generator, kept in `terrain_cache` as LoadOrGenerateTerrain does, or heights with maps and water,
+// LoadLevelLandHeights), makes the ground layer weights from `layers` and cuts it into patches. `cooked` says whether it
 // cooked; false and `error` on failure.
 bool CookLevelWorld(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder, const char* terrain_cache,
                     bool& cooked, std::string& error);
 
+// Everything a level's cooked world depends on, in one number: where its land comes from (the
+// generator's settings, or the heights' settings with the size and time of every file they name),
+// the ground layers and how it is cut. Kept in the cooked description.
+std::uint64_t HashLevelWorld(const Level& level, const std::vector<GroundLayer>& layers);
 // Whether CookLevelWorld would find the level's world up to date in `cooked_folder`.
 bool IsLevelWorldCooked(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder);
 

@@ -10,6 +10,7 @@
 #include "poligon/scene/scene.h"
 #include "poligon/ui/ui.h"
 #include "poligon/world/level.h"
+#include "poligon/world/level_land.h"
 
 namespace poligon {
 
@@ -48,10 +49,13 @@ struct ApplicationConfig {
     // UserInterface (GetUi): its actions are added before OnSetUpInput, it takes the input every tick before
     // OnTick and is drawn every frame after OnDraw. Empty or missing: none.
     std::string ui_folder;
-    // Where the land of a level that names one ("world NAME") is cooked when it is missing or out of
-    // date, likewise relative; --land PATH replaces it. Empty: the cooked land is read from the
-    // asset paths as it is (a released game).
+    // Where the cooked land of a level that names one ("world NAME") is, likewise relative; --land PATH
+    // replaces it. Empty: the cooked land is read from the asset paths as it is (a released game).
     std::string land_folder;
+    // What cooks it there when it is missing or out of date: &CookLevelLand in a program with the tool
+    // side (poligon_world_build: examples, tools). A game has none: its land is cooked by the editor,
+    // poligon release or asset_cooker, and one that is missing is an error saying so.
+    LevelLandCooker land_cooker = nullptr;
     // The look when the level names no render settings file; --render-settings replaces it.
     RenderSettings render_settings;
     // The program's own command line options, on top of the standard ones and --level, --assets, --land.

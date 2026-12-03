@@ -17,6 +17,7 @@
 #include "poligon/core/binary_io.h"
 #include "poligon/editor/project_template.h"
 #include "poligon/scene/project.h"
+#include "poligon/world/level_land.h"
 #include "run_program.h"
 #include "shader_builder.h"
 
@@ -126,7 +127,8 @@ public:
         : settings_(settings), say_(say), report_(report) {}
 
     bool Make() {
-        report_.ok = LoadIt() && BuildShaders() && Cook() && Build() && ListLevels() && PlayWhereItWasBuilt() && PutTogether() && PlayRelease() && Finish();
+        report_.ok = LoadIt() && BuildShaders() && Cook() && Build() && ListLevels() && CookLands() && PlayWhereItWasBuilt() && PutTogether() && PlayRelease() &&
+                     Finish();
         std::error_code ec;
         if (!report_.ok && ours_) {
             fs::remove_all(part_, ec);
@@ -341,13 +343,52 @@ private:
         return true;
     }
 
-    // Also makes the lands that are missing or out of date, in the project's folder.
+    // The lands of the levels, cooked here when missing or out of date: a game only reads its land.
+    bool CookLands() {
+        const std::string folder = project_.GetPath(project_.land);
+        for (const std::string& name : levels_) {
+            std::string text;
+            if (!ReadFileText(project_.GetPath(name), text) || FindLines(text, "world").empty()) {
+                continue;
+            }
+            // The level's own lines: entity blocks (the scene's) are left out, as nested as they come.
+            std::string own;
+            int depth = 0;
+            std::istringstream lines(text);
+            for (std::string line; std::getline(lines, line);) {
+                std::istringstream words(line);
+                std::string word;
+                words >> word;
+                if (word == "entity") {
+                    ++depth;
+                } else if (word == "end" && depth > 0) {
+                    --depth;
+                } else if (depth == 0) {
+                    own += line + "\n";
+                }
+            }
+            Level level;
+            std::string error;
+            if (!ParseLevel(own, level, error, GetLevelLandWords())) {
+                return Fail(name + ": " + error);
+            }
+            level.folder = fs::path(project_.GetPath(name)).parent_path().string();
+            if (!IsLevelLandCooked(level, folder)) {
+                say_("cooking the land of " + name);
+            }
+            bool cooked = false;
+            if (!CookLevelLand(level, folder, cooked, error)) {
+                return Fail(name + ": its land: " + error);
+            }
+        }
+        return true;
+    }
+
     bool PlayWhereItWasBuilt() {
         if (!settings_.test && worlds_.empty()) {
             return true;
         }
-        say_("playing " + std::to_string(levels_.size()) + (levels_.size() == 1 ? " level" : " levels") + " where it was built" +
-             (worlds_.empty() ? "" : " (a land is made when it must be)"));
+        say_("playing " + std::to_string(levels_.size()) + (levels_.size() == 1 ? " level" : " levels") + " where it was built");
         if (!Play(program_, project_.path, played_, said_)) {
             return false;
         }

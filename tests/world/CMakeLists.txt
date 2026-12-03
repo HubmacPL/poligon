@@ -64,6 +64,14 @@ endforeach()
 add_executable(land_files_test land_files_test.cpp)
 target_link_libraries(land_files_test PRIVATE poligon_engine poligon_build_options)
 add_test(NAME land_files_test COMMAND land_files_test ${CMAKE_BINARY_DIR}/test_output)
+# Generated land, its patches, ground weights and plants as they were before the land's sources were split out.
+poligon_add_test(land_reference_test)
+# The general import of land, land without the generator, and old levels as they were.
+add_executable(land_import_test land_import_test.cpp)
+target_link_libraries(land_import_test PRIVATE poligon_engine poligon_build_options)
+target_include_directories(land_import_test SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
+add_test(NAME land_import_test COMMAND land_import_test ${CMAKE_BINARY_DIR}/test_output)
+set_tests_properties(land_import_test PROPERTIES FIXTURES_SETUP land_import)
 poligon_add_render_test(terrain_occlusion_test)
 # What an impostor hands a material's Light against the mesh's leaves: the spread of the normals,
 # the share of the material under each pixel, translucent.

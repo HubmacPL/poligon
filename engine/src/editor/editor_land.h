@@ -43,7 +43,8 @@ public:
     void Window();
 
     // The commands land.add and land.build.
-    void AddLand(CommandResult& result);
+    // A flat land (the simplest), or a generated one.
+    void AddLand(CommandResult& result, bool generated = false);
     void StartBuild(CommandResult& result);
     // Brushes: what the left mouse button paints with in the scene, when it is on and a land is shown.
     bool IsBrushOn() const { return brush_on_ && land_ != nullptr; }
