@@ -126,6 +126,7 @@ Networking and Lua scripting are still to come (Lua not now: the author's decisi
 
 ## Open
 
+- Put off (author, 2026-12-03): cooking again only the patches around a changed lake (about 1 km, because of `water_distance`, estimated 4 to 6 h); today a land larger than 2 x 2 km waits for Build after its lakes change and is cooked whole.
 - Clearings in the plant rules; moving `forest_scene` onto `LevelLand` (it stays as the reference for now).
 - RmlUi's effects (clipping masks, filters, layers, gradients and box shadows) are not drawn yet (`docs/en/ui.md`); text fields are not recorded input.
 - Waiting for the author's decision: the text for SDL issue 16369 (not sent); what to do about 16 point and spot lights costing 0.7 to 2.1 ms (0.5 ms was asked for); a shared or background-built shape for convex hulls (`docs/en/physics.md`); shadows, the sky light map, fog and exposure for a game's own render passes; moon, stars and the night sky.

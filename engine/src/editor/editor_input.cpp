@@ -46,7 +46,7 @@ void EditorApp::AddInputCommands() {
     steps.name = "steps";
     steps.type = "text";
     steps.description = "separated by ; one each frame: move X Y, down, up, click X Y, double X Y, right X Y, drag X Y X Y, wheel N, key CHORD, hold CHORD, let CHORD, text WORDS, wait FRAMES, real "
-                        "(the mouse is the person's again). X Y are pixels of window.picture.";
+                        "(the mouse is the person's again; it is anyway when the steps run out). X Y are pixels of window.picture.";
     steps.initial = "none: how many are left";
     commands_.Add({"window.input", "Give mouse and keys", "Moves the mouse, clicks and types in the editor's window, as a person does. For tests; a game played here takes play.input.", CommandKind::View, {steps}, "",
                    [this](CommandCall& call, CommandResult& result) {
@@ -156,6 +156,11 @@ void EditorApp::GiveInput() {
     }
     if (has_given_mouse_) {
         io.AddMousePosEvent(given_mouse_.x, given_mouse_.y);
+    }
+    // When the steps run out the mouse is the person's again; Dear ImGui keeps the given place until the
+    // real mouse moves, so a test that looks at the next frames still sees it there.
+    if (given_input_.empty()) {
+        has_given_mouse_ = false;
     }
 }
 
