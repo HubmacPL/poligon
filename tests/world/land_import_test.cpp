@@ -317,8 +317,8 @@ void CheckRivers(const fs::path& folder) {
                     static_cast<double>(ground.GetHeight(401.0f, 120.0f)), static_cast<double>(ground.GetHeight(402.0f, 120.0f)), static_cast<double>(ground.GetHeight(406.0f, 120.0f)),
                     static_cast<double>(banks.rivers[0].raised), static_cast<double>(banks.rivers[0].stations.front().level), static_cast<double>(banks.rivers[0].stations.back().level));
         Expect(std::fabs(banks.lakes[0].level - 9.7f) < 1e-4f, "the lake's water stands its bank, 0.3 m, under the land");
-        Expect(std::fabs(ground.GetHeight(400.0f, 120.0f) - (9.7f + 1.0f / 8.0f)) < 0.01f && std::fabs(ground.GetHeight(401.0f, 120.0f) - (9.7f + 2.0f / 8.0f)) < 0.01f && ground.GetHeight(406.0f, 120.0f) == 10.0f,
-               "the land comes down to it gently, 1 in 8 from its last water point (x 399), and is as it was beyond");
+        Expect(std::fabs(ground.GetHeight(400.0f, 120.0f) - 9.7f) < 0.01f && std::fabs(ground.GetHeight(401.0f, 120.0f) - (9.7f + 1.0f / 8.0f)) < 0.01f && std::fabs(ground.GetHeight(400.5f, 120.0f) - (9.7f + 0.5f / 8.0f)) < 0.01f && ground.GetHeight(398.0f, 120.0f) <= 9.7f - 2.0f / 8.0f + 1e-4f && ground.GetHeight(406.0f, 120.0f) == 10.0f,
+               "the land comes down to it gently, 1 in 8 from its outline (x 400) on both sides, so its water ends on the outline, and is as it was beyond");
         Expect(banks.rivers[0].raised > 0.15f && banks.rivers[0].raised < 0.25f, "the lake stands higher than the river's banks would have it: the river is lifted about 0.2 m, and says so");
         // Its axis bows through its middle point, and its bed goes on into the lake: no sill of the lake's shallows at its mouth.
         float nearest = 1.0e9f;

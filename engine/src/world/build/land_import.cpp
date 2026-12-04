@@ -722,6 +722,7 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
     struct Piece {
         float level = 0.0f;
         WaterSettings settings;
+        int shape = -1;  // its first shape, whose outline its bank is measured from
         int x0 = 0;
         int z0 = 0;
         int x1 = 0;
@@ -781,6 +782,7 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
                 }
             }
             made.settings = shape >= 0 && static_cast<size_t>(shape) < input.shape_settings.size() ? input.shape_settings[static_cast<size_t>(shape)] : input.settings;
+            made.shape = shape;
             made.level = std::isfinite(given) ? given : std::isfinite(shore) ? shore : lowest;
             if (!std::isfinite(given) && made.settings.bank > 0.0f) {
                 made.level -= made.settings.bank;  // its banks stand above its water
@@ -866,16 +868,42 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
         }
     }
     // Banks: the ground beside a lake with a bank comes down to its water by its slope (never raised).
+    // A lake drawn as a shape is measured from its outline itself, on both sides: above its water the bank rises from
+    // the outline, under it the bank's slope goes on, so the water's edge lies on the outline (not on the steps of the
+    // height grid); a lake from a mask from its points.
     if (std::any_of(pieces.begin(), pieces.end(), [](const Piece& one) { return one.settings.bank > 0.0f; })) {
+        const auto outline_distance = [&](const Piece& one, size_t i) {
+            const std::vector<glm::vec2>& outline = input.shape_points[static_cast<size_t>(one.shape)];
+            const glm::vec2 point(static_cast<float>(i % static_cast<size_t>(width)) * height.spacing, static_cast<float>(i / static_cast<size_t>(width)) * height.spacing);
+            float nearest = std::numeric_limits<float>::infinity();
+            for (size_t a = 0, b = outline.size() - 1; a < outline.size(); b = a++) {
+                const glm::vec2 d = outline[a] - outline[b];
+                const float t = std::clamp(glm::dot(point - outline[b], d) / std::max(glm::dot(d, d), 1e-12f), 0.0f, 1.0f);
+                nearest = std::min(nearest, glm::length(point - (outline[b] + d * t)));
+            }
+            return nearest;
+        };
+        const auto has_outline = [&](const Piece& one) {
+            return one.shape >= 0 && static_cast<size_t>(one.shape) < input.shape_points.size() && input.shape_points[static_cast<size_t>(one.shape)].size() >= 3;
+        };
         std::vector<int> nearest_piece;
         const std::vector<float> to_water = ChamferDistanceFrom(width, depth, piece, nearest_piece);
         for (size_t i = 0; i < to_water.size(); ++i) {
-            if (piece[i] >= 0 || nearest_piece[i] < 0) {
+            if (nearest_piece[i] < 0) {
                 continue;
             }
             const Piece& one = pieces[static_cast<size_t>(nearest_piece[i])];
-            const float away = to_water[i] * height.spacing;
-            if (one.settings.bank > 0.0f && away <= kRiverBankReach) {
+            if (!(one.settings.bank > 0.0f) || to_water[i] * height.spacing > kRiverBankReach + 2.0f * height.spacing) {
+                continue;
+            }
+            if (piece[i] >= 0) {
+                if (has_outline(one) && to_shore[i] * height.spacing <= kRiverBankReach) {
+                    height.heights[i] = std::min(height.heights[i], one.level - outline_distance(one, i) / one.settings.bank_slope);
+                }
+                continue;
+            }
+            const float away = has_outline(one) ? outline_distance(one, i) : to_water[i] * height.spacing;
+            if (away <= kRiverBankReach) {
                 height.heights[i] = std::min(height.heights[i], one.level + away / one.settings.bank_slope);
             }
         }
@@ -1155,6 +1183,7 @@ bool LoadLevelLandHeights(const Level& level, TerrainMaps& maps, std::string& er
                 own.bank = shape.has_bank ? shape.bank : own.bank;
                 own.bank_slope = shape.has_bank_slope ? shape.bank_slope : own.bank_slope;
                 input.shape_settings.push_back(own);
+                input.shape_points.push_back(shape.kind == WaterKind::Lake ? shape.points : std::vector<glm::vec2>());
                 if (shape.kind == WaterKind::River) {
                     RiverInput river;
                     river.points = shape.points;

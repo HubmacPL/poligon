@@ -71,6 +71,8 @@ struct WaterInput {
     WaterSettings settings;
     std::vector<int> shapes;
     std::vector<WaterSettings> shape_settings;
+    // Each shape's outline (a lake's; empty for a river), from which a lake with a bank is measured.
+    std::vector<std::vector<glm::vec2>> shape_points;
     // Painted over the land (poligon/world/land_strokes.h): their heights are what the water lies on. Water
     // fills what is lower than its level next to it (a bay dug beside a lake) and leaves what rises above
     // it (an island). The heights of `maps` stay without them (the land puts them on when it is read).
