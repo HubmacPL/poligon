@@ -6,7 +6,9 @@
 
 #include "../terrain/land_internal.h"
 #include "poligon/core/fatal_error.h"
+#include "poligon/assets/assets.h"
 #include "poligon/world/land.h"
+#include "poligon/world/land_color_build.h"
 #include "poligon/world/land_import.h"
 
 namespace poligon {
@@ -137,8 +139,10 @@ bool CookLand(const LandFromMaps& land, const std::string& name, std::uint64_t s
                                       cooked_folder, error);
 }
 
-bool CookLevelWorld(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder, const char* terrain_cache,
-                    bool& cooked, std::string& error) {
+namespace {
+
+bool CookLevelPatches(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder, const char* terrain_cache,
+                      bool& cooked, std::string& error) {
     cooked = false;
     if (level.world.empty()) {
         error = "the level names no streamed world";
@@ -165,6 +169,36 @@ bool CookLevelWorld(const Level& level, const std::vector<GroundLayer>& layers, 
         return false;
     }
     cooked = true;
+    return true;
+}
+
+} // namespace
+
+bool CookLevelWorld(const Level& level, const std::vector<GroundLayer>& layers, const char* cooked_folder, const char* terrain_cache,
+                    bool& cooked, std::string& error) {
+    if (!CookLevelPatches(level, layers, cooked_folder, terrain_cache, cooked, error)) {
+        return false;
+    }
+    // The land's color (land_color_build.h), cut by the patches as they are cooked: cooked again only when it changed.
+    if (!HasLevelColor(level)) {
+        std::error_code ec;
+        std::filesystem::remove(std::filesystem::path(cooked_folder) / GetLandColorInfoFile(level.world), ec);  // none is read
+        return true;
+    }
+    AssetLibrary files;
+    if (!files.Open(cooked_folder, error)) {
+        return false;
+    }
+    const LandFromFiles land(files, level.world, level.world_origin);
+    if (!land.IsOpen()) {
+        error = land.GetError();
+        return false;
+    }
+    bool colored = false;
+    if (!CookLandColor(level, land.GetInfo(), cooked_folder, colored, error)) {
+        return false;
+    }
+    cooked = cooked || colored;
     return true;
 }
 

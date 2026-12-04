@@ -248,7 +248,17 @@ struct TerrainMaterialUniforms {
     glm::vec4 weight_map;
     glm::vec4 layers;  // x: the material's first entry in the layer buffer, y: far tile scale
     glm::vec4 noise_shift;  // xy: camera-relative x and z to the terrain's own (for its mottling)
-    glm::vec4 unused{0.0f};
+    // The picture of the land's color (TerrainColorMap; terrain.hlsli): x the background's tiles along z (0 =
+    // none shown), y, z its near and far distances, w its tint.
+    glm::vec4 color_look{0.0f};
+    // A page's: xy page point -> layer coordinate scale, zw offset.
+    glm::vec4 color_page{0.0f};
+    // The background's: xy camera-relative x, z -> meters from the land's first point, z 1 / meters of a
+    // tile, w tiles along x.
+    glm::vec4 color_background{0.0f};
+    // x the first background layer, y margin / layer pixels, z what a tile covers / layer pixels (in its
+    // coordinates), w 1 = the terrain has pages (read the page's layer first).
+    glm::vec4 color_background_more{0.0f};
 };
 
 // One layer of a terrain material in the frame's layer buffer (terrain_layer_data in
@@ -485,7 +495,9 @@ constexpr int kFrameTextureSlots = 6;
 constexpr int kPassTextureSlots = 2;
 constexpr int kLitTextureSlots = kMaterialTextureSlots + kFrameTextureSlots + kPassTextureSlots;
 // On the terrain path the terrain's textures take slots 5 to 7 (terrain_bindings.hlsli).
-constexpr int kTerrainPathTextures = 5;
+// A material's own textures on the terrain path: slot 4 holds the land's color (TerrainColorMap), since
+// shader contract 1.3 (2026-12-04; 5 before).
+constexpr int kTerrainPathTextures = 4;
 // On the water path the water's take slots 6 and 7 (water_bindings.hlsli).
 constexpr int kWaterPathTextures = 6;
 
@@ -1202,6 +1214,9 @@ struct Renderer::Impl {
     SDL_GPUSampler* shadow_sampler = nullptr;
     SDL_GPUSampler* clamp_sampler = nullptr;
     SDL_GPUSampler* linear_clamp_sampler = nullptr;
+    // Linear with mipmaps and anisotropy, clamped at the edge: the land's color (its layers' rims hold the
+    // neighbors' pixels, so nothing repeats).
+    SDL_GPUSampler* color_map_sampler = nullptr;
 
     std::vector<Mesh> meshes;
     std::vector<SDL_GPUTexture*> textures;
@@ -1333,6 +1348,7 @@ struct Renderer::Impl {
     // Copies `width` x `height` pixels of `bytes_per_pixel` bytes into one layer of a texture,
     // recorded into the uploads sent before the frame (GetUploadPass).
     void UploadTextureLayer(SDL_GPUTexture* texture, Uint32 layer, const void* pixels, int width, int height, int bytes_per_pixel, int first_x = 0, int first_y = 0);
+    void UploadCompressedLayer(SDL_GPUTexture* texture, Uint32 layer, const CompressedImage& image);
     // A terrain's weight arrays for drawing with `material`: a terrain of one map copies the
     // material's weight images into its arrays when they changed.
     void PrepareTerrainWeights(TerrainData& terrain, const TerrainMaterial& material);

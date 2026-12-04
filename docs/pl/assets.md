@@ -204,7 +204,7 @@ patch 45 0.45
 
 ## Ląd poziomu
 
-`LevelLand` (`poligon/world/level_land.h`) składa wszystko, co wiersze poziomu mówią o jego lądzie, i to strumieniuje: teren z warstwami podłoża, jeziora, rośliny, pokrycie ziemi, zasłonięcie nieba przez wzgórza i korony, ciała. Nie potrzebuje sceny ani flecs; używają go `Application` ([scene.md](scene.md)) i edytor ([editor.md](editor.md)). Przykład: `examples/scene/scene_land`. Test: `tests/world/level_land_test.cpp`.
+`LevelLand` (`poligon/world/level_land.h`) składa wszystko, co wiersze poziomu mówią o jego lądzie, i to strumieniuje: teren z warstwami podłoża i kolorem lądu (terrain.md, Kolor lądu), jeziora, rośliny, pokrycie ziemi, zasłonięcie nieba przez wzgórza i korony, ciała. Nie potrzebuje sceny ani flecs; używają go `Application` ([scene.md](scene.md)) i edytor ([editor.md](editor.md)). Przykład: `examples/scene/scene_land`. Test: `tests/world/level_land_test.cpp`.
 
 ```cpp
 poligon::LevelLand land;

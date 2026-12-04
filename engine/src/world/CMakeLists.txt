@@ -12,6 +12,7 @@ add_library(poligon_world STATIC
   terrain/height_map.cpp
   terrain/sky_occlusion.cpp
   terrain/land.cpp
+  terrain/land_color.cpp
   terrain/terrain.cpp
   terrain/terrain_maps.cpp
   terrain/terrain_occlusion.cpp
@@ -41,6 +42,7 @@ add_library(poligon_world_build STATIC
   build/generator/large_scale.cpp
   build/generator/maps.cpp
   build/land_build.cpp
+  build/land_color_build.cpp
   build/land_import.cpp
   build/level_land_build.cpp
 )

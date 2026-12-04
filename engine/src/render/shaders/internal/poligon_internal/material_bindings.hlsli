@@ -71,7 +71,11 @@ cbuffer DrawUniforms : register(b2, space3) {
     float4 terrain_weight_map;     // xy: height map point -> weight image coordinate scale, zw: offset
     float4 terrain_layers;         // x: the material's first entry in terrain_layer_data, y: far tile scale
     float4 terrain_shift;          // xy: camera-relative x, z -> the terrain's own (for the mottling)
-    float4 terrain_unused;
+    // The picture of the land's color (TerrainColorMap), read by SampleTerrainLayers:
+    float4 terrain_color_look;             // x: the background's tiles along z (0 = no picture), y, z: near and far distance, w: tint
+    float4 terrain_color_page;             // xy: page point -> layer coordinate scale, zw: offset
+    float4 terrain_color_background;       // xy: camera-relative x, z -> meters from the land's first point, z: 1 / meters of a tile, w: tiles along x
+    float4 terrain_color_background_more;  // x: first background layer, y: margin / layer pixels, z: covered / layer pixels, w: 1 = paged
 #endif
 #ifdef POLIGON_PATH_WATER
     // The water's look (WaterMaterial) and the frame's water settings, read by poligon/water.hlsli.

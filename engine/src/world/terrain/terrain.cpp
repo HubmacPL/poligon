@@ -145,6 +145,23 @@ struct Terrain::Impl {
     TerrainMaterial background_material;
     std::vector<TerrainPatch> background_patches;
     bool background_visible = true;
+    // The land's color (SetColor): its array and layout; the look comes from the material.
+    TerrainColorMap color;
+    std::size_t color_bytes = 0;
+    CompressedImage no_color;  // a transparent layer, for pages without color
+
+    // The material with the land's color laid out as this terrain holds it.
+    TerrainMaterial WithColor(TerrainMaterial look) const {
+        if (color.texture.id != 0) {
+            TerrainColorMap laid = color;
+            laid.enabled = look.color_map.enabled;
+            laid.near_distance = look.color_map.near_distance;
+            laid.far_distance = look.color_map.far_distance;
+            laid.tint = look.color_map.tint;
+            look.color_map = laid;
+        }
+        return look;
+    }
 
     // Squares of the background where no patch is held: a square with held patches inside
     // is split, down to single patches, which are left out.
@@ -315,6 +332,9 @@ Terrain::Terrain(Renderer& renderer, const LandInfo& land, const TerrainConfig& 
 
 Terrain::~Terrain() {
     impl_->renderer->DestroyTerrain(impl_->handle);
+    if (impl_->color.texture.id != 0) {
+        impl_->renderer->DestroyTexture(impl_->color.texture);
+    }
     if (impl_->background_handle.id != 0) {
         impl_->renderer->DestroyTerrain(impl_->background_handle);
     }
@@ -486,6 +506,56 @@ void Terrain::Impl::FillPage(PatchCoord patch, const HeightMap& heights, const T
     impl.renderer->SetTerrainPage(impl.handle, filled.page, page.data(), page_origin, ground, land_x + 2, land_z + 2);
 }
 
+void Terrain::SetColor(const LandColorInfo& info, const std::vector<CompressedImage>& background) {
+    Impl& impl = *impl_;
+    if (!impl.streamed || impl.color.texture.id != 0 || info.layer_pixels < 4 || info.levels < 1 ||
+        background.size() != static_cast<size_t>(info.background_tiles_x) * static_cast<size_t>(info.background_tiles_z)) {
+        FatalError("Terrain::SetColor: once, on a streamed terrain, with every tile of the background");
+    }
+    const int pages = static_cast<int>(impl.free_pages.size() + impl.held.size());
+    const int layers = pages + static_cast<int>(background.size());
+    impl.color.texture = impl.renderer->CreateTextureArray(TextureFormat::Bc1, true, info.layer_pixels, info.layer_pixels, info.levels, layers);
+    for (size_t tile = 0; tile < background.size(); ++tile) {
+        impl.renderer->SetTextureArrayLayer(impl.color.texture, pages + static_cast<int>(tile), background[tile]);
+    }
+    impl.color.layer_pixels = info.layer_pixels;
+    impl.color.margin = info.margin;
+    impl.color.spacing = info.spacing;
+    impl.color.background_spacing = info.background_spacing;
+    impl.color.background_first = pages;
+    impl.color.background_tiles_x = info.background_tiles_x;
+    impl.color.background_tiles_z = info.background_tiles_z;
+    impl.color.land_origin = impl.config.origin;
+    // A transparent layer: two equal end colors and every index 3.
+    impl.no_color.format = TextureFormat::Bc1;
+    impl.no_color.is_color = true;
+    impl.no_color.width = info.layer_pixels;
+    impl.no_color.height = info.layer_pixels;
+    int side = info.layer_pixels;
+    for (int level = 0; level < info.levels; ++level) {
+        std::vector<std::uint8_t> bytes(GetCompressedLevelSize(TextureFormat::Bc1, side, side), 0);
+        for (size_t b = 0; b + 8 <= bytes.size(); b += 8) {
+            bytes[b + 4] = bytes[b + 5] = bytes[b + 6] = bytes[b + 7] = 0xFF;
+        }
+        impl.color_bytes += bytes.size() * static_cast<size_t>(layers);
+        impl.no_color.levels.push_back(std::move(bytes));
+        side = std::max(side / 2, 1);
+    }
+}
+
+void Terrain::SetPatchColor(PatchCoord patch, const CompressedImage* color) {
+    Impl& impl = *impl_;
+    const auto found = impl.held.find(patch);
+    if (impl.color.texture.id == 0 || found == impl.held.end()) {
+        return;
+    }
+    impl.renderer->SetTextureArrayLayer(impl.color.texture, found->second.page, color != nullptr ? *color : impl.no_color);
+}
+
+std::size_t Terrain::GetColorBytes() const {
+    return impl_->color_bytes;
+}
+
 void Terrain::RemovePatch(PatchCoord patch) {
     Impl& impl = *impl_;
     const auto found = impl.held.find(patch);
@@ -528,7 +598,7 @@ void Terrain::Draw(const Camera& camera) {
         }
         if (!impl.background_patches.empty()) {
             // Keep the ground layer textures of the material in step with the patches'.
-            TerrainMaterial look = impl.config.material;
+            TerrainMaterial look = impl.WithColor(impl.config.material);
             look.weights[0] = impl.background_material.weights[0];
             look.weights[1] = impl.background_material.weights[1];
             impl.DrawSquares(impl.background_handle, look, impl.background_patches);
@@ -542,7 +612,7 @@ void Terrain::Draw(const Camera& camera) {
             }
         }
     }
-    impl.DrawSquares(impl.handle, impl.config.material, impl.patches);
+    impl.DrawSquares(impl.handle, impl.WithColor(impl.config.material), impl.patches);
 }
 
 void Terrain::SetOcclusion(const TerrainOcclusion* occlusion) {
@@ -585,6 +655,10 @@ const HeightMap& Terrain::GetHeightMap() const {
 
 void Terrain::SetMaterial(const TerrainMaterial& material) {
     impl_->config.material = material;
+}
+
+const TerrainMaterial& Terrain::GetMaterial() const {
+    return impl_->config.material;
 }
 
 void Terrain::SetDetail(float detail) {
@@ -790,15 +864,24 @@ namespace {
 // What TerrainPatchSource and TerrainPhysicsSource load: the patch's land, kept by the LandSource too.
 struct LandPatchData : PatchData {
     std::shared_ptr<const LandPatch> land;
+    bool has_color = false;
+    CompressedImage color;  // the land's color over the patch (TerrainPatchSource with color files)
 };
 
 } // namespace
 
-TerrainPatchSource::TerrainPatchSource(Terrain& terrain, LandSource& land) : terrain_(terrain), land_(land) {}
+TerrainPatchSource::TerrainPatchSource(Terrain& terrain, LandSource& land, const LandColorFiles* color) : terrain_(terrain), land_(land), color_(color) {}
 
 std::unique_ptr<PatchData> TerrainPatchSource::Load(PatchCoord patch) {
     auto data = std::make_unique<LandPatchData>();
     data->land = land_.GetPatch(patch);
+    if (color_ != nullptr && color_->IsOpen()) {
+        std::string error;
+        data->has_color = color_->ReadPatch(patch, data->color, error);
+        if (!error.empty()) {
+            FatalError(("TerrainPatchSource: " + error).c_str());
+        }
+    }
     return data;
 }
 
@@ -813,6 +896,10 @@ void TerrainPatchSource::Attach(PatchCoord patch, std::unique_ptr<PatchData> dat
         ground.high_weights = &land.weights[1];
     }
     terrain_.SetPatch(patch, land.maps.height, ground);
+    if (color_ != nullptr && color_->IsOpen()) {
+        const LandPatchData& loaded = static_cast<LandPatchData&>(*data);
+        terrain_.SetPatchColor(patch, loaded.has_color ? &loaded.color : nullptr);
+    }
 }
 
 void TerrainPatchSource::Detach(PatchCoord patch) {

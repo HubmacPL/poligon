@@ -11,6 +11,9 @@ poligon_add_example(lake_bed ${CMAKE_BINARY_DIR}/test_output)
 # Rivers with a fall, a stream joining one and the river ending in a lake, drawn from above (docs/en/terrain.md).
 poligon_add_example(river ${CMAKE_BINARY_DIR}/test_output)
 poligon_add_example(water ${CMAKE_BINARY_DIR}/test_output/example_water.png)
+# The land's color from pictures, seen from 1000 m, 300 m and on the ground (docs/en/terrain.md, The land's color).
+poligon_add_example(land_color ${CMAKE_BINARY_DIR}/test_output)
+target_include_directories(example_land_color SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 # A game's shaders on the terrain and the water (docs/en/shaders.md), built at build time like a game's.
 poligon_add_example(ground_shader ${CMAKE_BINARY_DIR}/test_output/example_ground_shader.png ${CMAKE_BINARY_DIR}/bin/shaders)
 poligon_add_material_shader(example_ground_shader NAME example_wet_ground SOURCE ground_shader/wet_ground.material.hlsl)

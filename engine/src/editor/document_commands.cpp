@@ -1421,7 +1421,8 @@ void AddLandCommands(EditorCommands& commands) {
                       document.SetLandSource(kind == "heights" ? LevelLandSource::Heights : LevelLandSource::Generator);
                   }});
     commands.Add({"land.set", "Land setting", "Sets one setting of a land from heights (land.NAME of the level file: size, height, spacing, map_spacing, heights, scale, "
-                  "offset, raw, map, water_mask, water, water_depth, water_shore); built by land.build.",
+                  "offset, raw, map, water_mask, water, water_depth, water_shore; and of any land its color: color, color_tile FILE X0 Z0 X1 Z1, color_spacing, "
+                  "color_background); built by land.build.",
                   CommandKind::Change, {Argument("name", "text", "the setting", true), Argument("value", "text", "its values, as in the file; empty takes a file away")}, "",
                   [&document](CommandCall& call, R& result) {
                       std::string error;

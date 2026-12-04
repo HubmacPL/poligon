@@ -193,6 +193,12 @@ void Renderer::Impl::CreateSamplers() {
     info.max_anisotropy = 8.0f;
     info.max_lod = 1000.0f;
     texture_sampler = SDL_CreateGPUSampler(device, &info);
+    SDL_GPUSamplerCreateInfo color_map_info = info;
+    color_map_info.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    color_map_info.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    color_map_info.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    color_map_info.max_anisotropy = 16.0f;  // the ground seen from a glider, at a shallow angle
+    color_map_sampler = SDL_CreateGPUSampler(device, &color_map_info);
 
     // Compares a depth with the stored one and blends the yes/no answers of neighboring
     // texels, which softens shadow edges.

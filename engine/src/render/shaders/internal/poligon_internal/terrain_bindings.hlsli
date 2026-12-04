@@ -1,5 +1,6 @@
 // The terrain's own resources in the fragment variants of the terrain path (docs/en/shaders.md,
-// Bindings): its heights, its layers' colors and normal maps in slots 5 to 7, its two weight
+// Bindings): the picture of the land's color in slot 4 (since contract 1.3; a material on this path
+// has four textures of its own), its heights, its layers' colors and normal maps in slots 5 to 7, its two weight
 // images in slots 14 and 15 (the pass's slots, which the terrain's passes do not use), and its
 // layers' repeats after the lights' buffer. A material on the terrain path has five textures of
 // its own (slots 0 to 4). The values are in DrawUniforms (material_bindings.hlsli). Private to
@@ -8,6 +9,12 @@
 #define POLIGON_INTERNAL_TERRAIN_BINDINGS_HLSLI
 
 #if defined(POLIGON_PATH_TERRAIN) && !defined(POLIGON_STAGE_VERTEX)
+// The land's color (TerrainColorMap): a layer per page, then the background's tiles.
+[[vk::combinedImageSampler]][[vk::binding(4, 2)]]
+Texture2DArray<float4> terrain_color_texture : register(t4, space2);
+[[vk::combinedImageSampler]][[vk::binding(4, 2)]]
+SamplerState terrain_color_sampler : register(s4, space2);
+
 [[vk::combinedImageSampler]][[vk::binding(5, 2)]]
 Texture2DArray<float> terrain_height_texture : register(t5, space2);
 [[vk::combinedImageSampler]][[vk::binding(5, 2)]]

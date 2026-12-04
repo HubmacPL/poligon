@@ -44,7 +44,7 @@ Generator terenu symuluje cały ląd naraz (rzeki i erozja nie są lokalne), wi�
 
 | Źródło | Nagłówek | Tryb | Czym staje się łata |
 |---|---|---|---|
-| `TerrainPatchSource` | terrain.h | Background | stroną strumieniowanego `Terrain` |
+| `TerrainPatchSource` | terrain.h | Background | stroną strumieniowanego `Terrain`, z warstwą koloru lądu, gdy ląd go ma ([terrain.md](terrain.md), Kolor lądu) |
 | `TerrainPhysicsSource` | terrain.h | Immediate | jednym polem wysokości, z wysokościami całej mapy |
 | `WaterPatchSource` | water.h | Background | siatką na jezioro z mokrych kwadratów łaty |
 | `PlantPatchSource` | plants.h | Background | roślinami, które stawia tam `Planter`, w `Vegetation` |
@@ -63,6 +63,7 @@ Gra czyta ląd wypieczony (`poligon/world/land.h`): poziom wskazuje swój świat
 
 - `NAZWA.pworld`: wiersz nagłówka `poligon-world 3`, liczbę nazywającą ustawienia, z których powstał (`HashLevelWorld`: ustawienia i pliki źródła, warstwy podłoża, rozmiar łaty: gdy się zmienią, jest wypiekany od nowa), potem `LandInfo` (łaty, odstępy, rozmiar, jeziora, wysokości i wagi tła, nazwy jego map). Pliki wersji 2 (bez nazw) dalej się czytają; światy wypieczone przed 2026-12-03 mają inną liczbę ustawień, więc narzędzia same je przecookowują.
 - `NAZWA/X_Z.ppatch`: wiersz nagłówka `poligon-patch 3`, potem jedna `LandPatch` (jej okno map, najpierw generatora, potem nazwanych, wagi, potem bajt flagi i, gdy wynosi 1, indeksy warstw z ich wagami) jako surowe liczby. Pliki wersji 2 (bez nazwanych map) i 1 (także bez flagi i indeksów) dalej się czytają (`land_files_test`).
+- Kolor lądu, gdy poziom podaje jego obrazy: obok nich `NAZWA.pcolor`, `NAZWA/X_Z.pcolor` i `NAZWA/background_I.pcolor`, wypiekane także przez `CookLevelWorld` i czytane przez `LandColorFiles` ([terrain.md](terrain.md), Kolor lądu). Świat bez nich nie rysuje obrazu.
 
 `LandFromFiles(library, name, world_origin)` czyta je przez `AssetLibrary`, z wypieczonego folderu albo archiwum `POLIPAK1` (czytanego plik po pliku, więc wydana gra trzyma tylko łaty, których używa), w dowolnym wątku. Odczytana łata równa się łacie wyciętej z całych map co do bitu (`land_files_test`, z folderu i z archiwum). Pliki binarne pisze `poligon/core/binary_io.h` (przykład `examples/core/binary_io`), wspólny z plikami assetów.
 

@@ -135,9 +135,9 @@ const VariantTemplate kVariants[] = {
      "#define POLIGON_PATH_WATER 1\n"},
 };
 
-// A material on the terrain path has five fragment textures of its own: the terrain's take
-// slots 5 to 7 (docs/en/shaders.md, Bindings).
-constexpr std::uint8_t kMaxTerrainPathTextures = 5;
+// A material on the terrain path has four fragment textures of its own: the land's color takes slot 4
+// (since contract 1.3) and the terrain's slots 5 to 7 (docs/en/shaders.md, Bindings).
+constexpr std::uint8_t kMaxTerrainPathTextures = 4;
 // On the water path six: the water's take slots 6 and 7.
 constexpr std::uint8_t kMaxWaterPathTextures = 6;
 
@@ -554,7 +554,7 @@ bool BuildMaterial(const Options& options, DxcCompiler& compiler, Built& built) 
         if (fragment_slot > kMaxTerrainPathTextures) {
             return Fail(source.generic_string() + ": the material declares " + std::to_string(fragment_slot) +
                         " textures; with MATERIAL_PATH_TERRAIN at most " + std::to_string(kMaxTerrainPathTextures) +
-                        " are allowed (the terrain's own take slots 5 to 7)");
+                        " are allowed (the land's color takes slot 4 and the terrain's own slots 5 to 7)");
         }
     }
     if ((package.paths & kShaderPathWater) != 0) {

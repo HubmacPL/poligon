@@ -203,6 +203,12 @@ std::string MakeLandKey(const Level& level) {
         for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
             key += name + " " + value + "\n";
         }
+        // The land's color belongs to a generated land too.
+        for (const auto& [name, value] : GetLevelLandSettings(level.land)) {
+            if (name.rfind("color", 0) == 0) {
+                key += name + " " + value + "\n";
+            }
+        }
     }
     for (const std::string& line : WriteGroundLayers(layers)) {
         key += line + "\n";
@@ -868,6 +874,9 @@ void EditorLand::TerrainTab() {
         ImGui::SeparatorText("Heights (docs: land_import.h)");
         for (const auto& [name, value] : GetLevelLandSettings(level.land)) {
             std::string text = value;
+            if (name.rfind("color", 0) == 0) {
+                continue;  // the land's color has a section of its own, for both kinds of land
+            }
             if (name.rfind("map ", 0) == 0) {
                 // A named map: its picture, or away.
                 if (TextField(name.c_str(), text)) {
@@ -899,6 +908,36 @@ void EditorLand::TerrainTab() {
             }
         }
     }
+    // The land's color: a picture over the whole land, pictures over rectangles of it (docs: land_color.h).
+    ImGui::SeparatorText("Color (docs: land_color.h)");
+    for (const auto& [name, value] : GetLevelLandSettings(level.land)) {
+        if (name.rfind("color", 0) != 0) {
+            continue;
+        }
+        std::string text = value;
+        if (name.rfind("color_tile ", 0) == 0) {
+            // A tile: its rectangle, or away.
+            if (TextField(name.c_str(), text)) {
+                ui_.Run("land.set", {{"name", "color_tile"}, {"value", name.substr(11) + " " + text}});
+            }
+            ImGui::SameLine();
+            ImGui::PushID(name.c_str());
+            if (ImGui::SmallButton("remove")) {  // command: land.set
+                ui_.Run("land.set", {{"name", "color_tile"}, {"value", name.substr(11)}});
+            }
+            ImGui::PopID();
+        } else if (TextField(name.c_str(), text)) {
+            ui_.Run("land.set", {{"name", name}, {"value", text}});
+        }
+    }
+    static char tile_file[260] = "";
+    static char tile_rectangle[128] = "";
+    ImGui::InputText("new tile's picture", tile_file, sizeof(tile_file));
+    ImGui::InputText("its rectangle (x0 z0 x1 z1, m)", tile_rectangle, sizeof(tile_rectangle));
+    if (ImGui::SmallButton("add the tile") && tile_file[0] != '\0') {  // command: land.set
+        ui_.Run("land.set", {{"name", "color_tile"}, {"value", std::string(tile_file) + " " + tile_rectangle}});
+    }
+    ImGui::TextDisabled("built with the land (Build)");
     ImGui::PopItemWidth();
 }
 

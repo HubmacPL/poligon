@@ -105,6 +105,11 @@ void VisitRenderSettings(RenderSettings& settings, RenderSettingsVisitor& visito
     visitor.Bool("post.bloom", post.bloom);
     visitor.Float("post.bloom_strength", post.bloom_strength, 0.0f, 0.5f);
 
+    visitor.Section("terrain color map");
+    visitor.Bool("terrain.color_map", environment.terrain_color_map);
+    visitor.Float("terrain.color_distance_scale", environment.terrain_color_distance_scale, 0.1f, 10.0f);
+    visitor.Float("terrain.color_tint_scale", environment.terrain_color_tint_scale, 0.0f, 2.0f);
+
     visitor.Section("anti-aliasing and grading");
     visitor.Bool("post.temporal_aa", post.temporal_aa);
     visitor.Float("post.temporal_aa_blend", post.temporal_aa_blend, 0.02f, 1.0f);

@@ -204,7 +204,7 @@ patch 45 0.45
 
 ## The level's land
 
-`LevelLand` (`poligon/world/level_land.h`) puts together everything a level's lines say about its land and streams it: terrain with ground layers, lakes, plants, ground cover, what hills and crowns hide of the sky, bodies. It needs neither the scene nor flecs; `Application` ([scene.md](scene.md)) and the editor ([editor.md](editor.md)) use it. Example: `examples/scene/scene_land`. Test: `tests/world/level_land_test.cpp`.
+`LevelLand` (`poligon/world/level_land.h`) puts together everything a level's lines say about its land and streams it: terrain with ground layers and the land's color (terrain.md, The land's color), lakes, plants, ground cover, what hills and crowns hide of the sky, bodies. It needs neither the scene nor flecs; `Application` ([scene.md](scene.md)) and the editor ([editor.md](editor.md)) use it. Example: `examples/scene/scene_land`. Test: `tests/world/level_land_test.cpp`.
 
 ```cpp
 poligon::LevelLand land;

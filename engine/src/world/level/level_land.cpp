@@ -231,6 +231,7 @@ struct LevelLand::Impl {
     TerrainOcclusion occlusion;
     std::unique_ptr<Terrain> terrain;
     std::unique_ptr<TerrainPatchSource> terrain_source;
+    LandColorFiles color_files;  // the land's color, when it was cooked with one
     std::unique_ptr<TerrainPhysicsSource> terrain_bodies;
     std::unique_ptr<WaterPatchSource> water;
     std::unique_ptr<WorldStreamer> land_streamer;
@@ -706,7 +707,17 @@ bool LevelLand::Open(const LevelLandServices& services, const Level& level, cons
         impl.terrain = std::make_unique<Terrain>(*services.renderer, info, config, side * side);
         impl.occlusion.SetFloor(&info.occlusion_floor, info.world_origin);
         impl.terrain->SetOcclusion(&impl.occlusion);
-        impl.terrain_source = std::make_unique<TerrainPatchSource>(*impl.terrain, *impl.land);
+        // The land's color (land_color.h): its background now, each patch's with the patch.
+        if (impl.color_files.Open(*files, level.world, error)) {
+            std::vector<CompressedImage> background;
+            if (!impl.color_files.ReadBackground(background, error)) {
+                return false;
+            }
+            impl.terrain->SetColor(impl.color_files.GetInfo(), background);
+        } else if (!error.empty()) {
+            return false;
+        }
+        impl.terrain_source = std::make_unique<TerrainPatchSource>(*impl.terrain, *impl.land, impl.color_files.IsOpen() ? &impl.color_files : nullptr);
         impl.water = std::make_unique<WaterPatchSource>(*services.renderer, *impl.land);
         impl.terrain_index = impl.land_streamer->AddSource(*impl.terrain_source, settings.terrain_window, StreamingMode::Background);
         impl.water_index = impl.land_streamer->AddSource(*impl.water, settings.terrain_window, StreamingMode::Background);

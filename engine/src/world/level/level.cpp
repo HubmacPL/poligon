@@ -95,6 +95,43 @@ bool SetLevelLandSetting(LevelLandHeights& land, const std::string& name, const 
         }
         return one_file(file);
     }
+    if (name == "color") {
+        if (values.empty()) {
+            land.color.clear();
+            return true;
+        }
+        return one_file(land.color);
+    }
+    if (name == "color_spacing" || name == "color_background") {
+        return one_number(name == "color_spacing" ? land.color_spacing : land.color_background, true);
+    }
+    if (name == "color_tile") {
+        if (values.size() == 1) {
+            // Windows and commands take a tile away so.
+            const auto gone = std::remove_if(land.color_tiles.begin(), land.color_tiles.end(), [&](const LevelLandColorTile& tile) { return tile.file == values[0]; });
+            if (gone == land.color_tiles.end()) {
+                error = "there is no color tile \"" + values[0] + "\"";
+                return false;
+            }
+            land.color_tiles.erase(gone, land.color_tiles.end());
+            return true;
+        }
+        LevelLandColorTile tile;
+        if (values.size() != 5 || !ParseNumber(values[1], tile.x0) || !ParseNumber(values[2], tile.z0) || !ParseNumber(values[3], tile.x1) ||
+            !ParseNumber(values[4], tile.z1) || !(tile.x1 > tile.x0) || !(tile.z1 > tile.z0)) {
+            error = "\"land.color_tile\" takes a picture and its rectangle on the land: x0 z0 x1 z1 in meters, x1 above x0 and z1 above z0";
+            return false;
+        }
+        tile.file = values[0];
+        for (LevelLandColorTile& there : land.color_tiles) {
+            if (there.file == tile.file) {
+                there = tile;
+                return true;
+            }
+        }
+        land.color_tiles.push_back(tile);
+        return true;
+    }
     if (name == "raw") {
         float width = 0.0f;
         float depth = 0.0f;
@@ -163,9 +200,15 @@ std::vector<std::pair<std::string, std::string>> GetLevelLandSettings(const Leve
         {"water_shore", number(land.water_shore)},
         {"water_bed", land.water_bed},
         {"water_bank", number(land.water_bank)},
-        {"water_bank_slope", number(land.water_bank_slope)}};
+        {"water_bank_slope", number(land.water_bank_slope)},
+        {"color", land.color},
+        {"color_spacing", number(land.color_spacing)},
+        {"color_background", number(land.color_background)}};
     for (const LevelLandMask& mask : land.maps) {
         settings.push_back({"map " + mask.name, mask.file});
+    }
+    for (const LevelLandColorTile& tile : land.color_tiles) {
+        settings.push_back({"color_tile " + tile.file, number(tile.x0) + " " + number(tile.z0) + " " + number(tile.x1) + " " + number(tile.z1)});
     }
     return settings;
 }
@@ -378,6 +421,31 @@ std::string WriteLevel(const Level& level) {
     } else {
         for (const auto& [name, value] : GetTerrainGeneratorSettings(level.terrain)) {
             file << "terrain." << name << ' ' << value << '\n';
+        }
+    }
+    // The land's color, whatever the land's source.
+    {
+        const LevelLandHeights& land = level.land;
+        const LevelLandHeights plain;
+        if (!land.color.empty()) {
+            file << "land.color " << land.color << '\n';
+        }
+        for (const LevelLandColorTile& tile : land.color_tiles) {
+            char text[256];
+            std::snprintf(text, sizeof(text), " %.9g %.9g %.9g %.9g\n", static_cast<double>(tile.x0), static_cast<double>(tile.z0), static_cast<double>(tile.x1),
+                          static_cast<double>(tile.z1));
+            file << "land.color_tile " << tile.file << text;
+        }
+        if (!land.color.empty() || !land.color_tiles.empty()) {
+            char text[160];
+            if (land.color_spacing != plain.color_spacing) {
+                std::snprintf(text, sizeof(text), "land.color_spacing %.9g\n", static_cast<double>(land.color_spacing));
+                file << text;
+            }
+            if (land.color_background != plain.color_background) {
+                std::snprintf(text, sizeof(text), "land.color_background %.9g\n", static_cast<double>(land.color_background));
+                file << text;
+            }
         }
     }
     if (!level.render_settings.empty()) {

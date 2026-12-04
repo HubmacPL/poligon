@@ -191,6 +191,7 @@ Renderer::~Renderer() {
         SDL_ReleaseGPUSampler(impl_->device, impl_->shadow_sampler);
         SDL_ReleaseGPUSampler(impl_->device, impl_->clamp_sampler);
         SDL_ReleaseGPUSampler(impl_->device, impl_->linear_clamp_sampler);
+        SDL_ReleaseGPUSampler(impl_->device, impl_->color_map_sampler);
         SDL_ReleaseGPUSampler(impl_->device, impl_->repeat_sampler);
         SDL_ReleaseGPUSampler(impl_->device, impl_->cube_sampler);
         for (SDL_GPUGraphicsPipeline* pipeline :

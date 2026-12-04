@@ -126,7 +126,7 @@ terrain_config.material.shader_material.SetParameter("water_level", 0.0f);
 - `TerrainSurface(input)` to grunt silnika (warstwy mieszane obrazami wag, mieszanie wysokością, kolor stromizn, kierunek gruntu z wysokości); `SampleTerrainLayers(input)` daje go w częściach (`TerrainLayers`: `base_color`, `normal`, `ground_normal`, `roughness`, `steep`, `far`). Wywołuje się je poza rozgałęzieniami, które różnią się między pikselami (biorą pochodne).
 - Na ścieżce terenu `SurfaceInput::uv0` to miejsce piksela na mapie wysokości w punktach, `world_normal` wskazuje w górę (kierunek gruntu pochodzi z wysokości), `instance` jest pusty. `Vertex` dostaje punkt gruntu w `object_position` (przestrzeń obiektu terenu to świat względem kamery, fartuchy już opuszczone) i może go przesunąć przez `world_offset` w każdym przebiegu, także w cieniach i wektorach ruchu.
 - Przebiegi: cienie, głębia (z wektorami ruchu) i scena; grunt jest pełny (`MATERIAL_BLEND` jest odrzucany) i jednostronny. W jego wariantach zdefiniowane jest `POLIGON_PATH_TERRAIN`; gdzie indziej funkcje terenu dają płaski biały grunt, więc jeden materiał może mieć też inne ścieżki (`TerrainSurface` na siatce jest po prostu biały).
-- Pięć własnych tekstur materiału: tekstury terenu zajmują miejsca 5 do 7, 14 i 15 (Wiązania).
+- Cztery własne tekstury materiału: kolor lądu zajmuje miejsce 4 (od kontraktu 1.3), a tekstury terenu miejsca 5 do 7, 14 i 15 (Wiązania). `TerrainLayers::photo` mówi, ile przejął obraz koloru lądu ([terrain.md](terrain.md), Kolor lądu).
 
 ### Ścieżka wody
 
@@ -215,7 +215,7 @@ Shader fragmentów oświetlonego wariantu:
 | bufory uniform 0 do 3 | klatka, materiał (część silnika, potem `MaterialParameters`), rysowanie (część silnika, potem `MaterialDrawData`), światła |
 
 - Zasłonięcie otoczenia miało przejść na teksturę storage, żeby zwolnić ósme miejsce dla `MATERIAL_READS_SCENE` (decyzja 4). SDL GPU odrzuca teksturę jednocześnie próbkowaną i czytaną jako storage (asercja w `SDL_CreateGPUTexture`), a inne shadery silnika ją próbkują, więc zostaje próbkowana i taki materiał ma 7 tekstur.
-- Ścieżka terenu: tekstury terenu w miejscach 5 do 7 (wysokości, kolory warstw, mapy normalnych warstw) i 14, 15 (dwa obrazy wag), bufor storage jego warstw po buforze świateł (t17), jego wartości jako blok bufora uniform rysowania przed `MaterialDrawData`; jego shader wierzchołków ma wysokości w miejscu 5, a kafle za nimi. Ścieżka wody: tekstury wody w miejscach 6, 7 (jasność, do której dopasowała się ekspozycja, mapa lustrzana nieba) i 14, 15 (kopie koloru i głębi sceny), jej wartości tak samo w buforze uniform rysowania.
+- Ścieżka terenu: kolor lądu w miejscu 4 (tablica tekstur: warstwa na stronę, potem kafle tła; od kontraktu 1.3), tekstury terenu w miejscach 5 do 7 (wysokości, kolory warstw, mapy normalnych warstw) i 14, 15 (dwa obrazy wag), bufor storage jego warstw po buforze świateł (t17), jego wartości jako blok bufora uniform rysowania przed `MaterialDrawData`; jego shader wierzchołków ma wysokości w miejscu 5, a kafle za nimi. Ścieżka wody: tekstury wody w miejscach 6, 7 (jasność, do której dopasowała się ekspozycja, mapa lustrzana nieba) i 14, 15 (kopie koloru i głębi sceny), jej wartości tak samo w buforze uniform rysowania.
 - Shader wierzchołków: tekstury 0 do 3 tekstury wierzchołków materiału, 4 mapa deptania; bufor storage macierze instancji albo stawów; bufory uniform klatka, obiekt, materiał, dane rysowania (bieżące i poprzednie).
 - SDL kopiuje całą tabelę tekstur przy każdej zmianie materiału; tabele 16 miejsc kosztują 16 widoków tam, gdzie stare 11. Z naszymi łatkami SDL ([rendering.md](rendering.md), Backend) zmiana sterty jest poprawna, tylko wolniejsza; `descriptor_heap_test` i `many_materials_test` przechodzą z tym układem.
 
@@ -334,7 +334,7 @@ material_texture crown_occlusion file veg/aspen_crown.png
 
 ## Wersja kontraktu
 
-`POLIGON_SHADER_CONTRACT_VERSION_MAJOR` i `_MINOR` (1.2) są w `poligon/material.hlsli`, `poligon/pass.hlsli` i w każdej paczce. Paczka innej wersji głównej jest odrzucana przy wczytaniu, z obiema wersjami w komunikacie; wersja poboczna tylko dodaje. Stałe: nazwy i sygnatury funkcji, pola struktur, przełączniki, makra tekstur, limity, ścieżki rysowania i punkty przebiegów. Niestałe: numery miejsc, układy buforów, kolejność przebiegów klatki poza punktami. 1.1 (2026-11-03) dodała ścieżki terenu i wody, `MATERIAL_HAS_WATER` z `Water`, `MaterialSurface::normal_variance`, `poligon/terrain.hlsli` i `poligon/water.hlsli`; paczki 1.0 wczytują się bez zmian. 1.2 (2026-11-06) dodała `LightInput::specular_color`, `HemisphereAmbient`, `SurfaceReflectionTwoColors`, `SurfaceReflectionTerms` i `FrameSunSpecularColor`; paczki 1.1 wczytują się bez zmian, ale ich skompilowany `DefaultLight` daje połyskowi `color` słońca, więc gra przebudowuje swoje paczki, żeby dostać `specular_color`.
+`POLIGON_SHADER_CONTRACT_VERSION_MAJOR` i `_MINOR` (1.3) są w `poligon/material.hlsli`, `poligon/pass.hlsli` i w każdej paczce. Paczka innej wersji głównej jest odrzucana przy wczytaniu, z obiema wersjami w komunikacie; wersja poboczna tylko dodaje. Stałe: nazwy i sygnatury funkcji, pola struktur, przełączniki, makra tekstur, limity, ścieżki rysowania i punkty przebiegów. Niestałe: numery miejsc, układy buforów, kolejność przebiegów klatki poza punktami. 1.1 (2026-11-03) dodała ścieżki terenu i wody, `MATERIAL_HAS_WATER` z `Water`, `MaterialSurface::normal_variance`, `poligon/terrain.hlsli` i `poligon/water.hlsli`; paczki 1.0 wczytują się bez zmian. 1.2 (2026-11-06) dodała `LightInput::specular_color`, `HemisphereAmbient`, `SurfaceReflectionTwoColors`, `SurfaceReflectionTerms` i `FrameSunSpecularColor`; paczki 1.1 wczytują się bez zmian, ale ich skompilowany `DefaultLight` daje połyskowi `color` słońca, więc gra przebudowuje swoje paczki, żeby dostać `specular_color`. 1.3 (2026-12-04, decyzja autora) oddała miejsce 4 ścieżki terenu kolorowi lądu (`TerrainColorMap`) i dodała `TerrainLayers::photo`: materiał na tej ścieżce ma cztery własne tekstury, nie pięć; paczki 1.2 z najwyżej czterema wczytują się bez zmian, paczka z piątą jest odrzucana przy wczytaniu („zbuduj ją ponownie”), a narzędzie shaderów zatrzymuje się na piątej.
 
 ## Materiały wbudowane na tym samym mechanizmie
 
@@ -352,7 +352,7 @@ Teren (`terrain.material.hlsl`) i woda (`water.material.hlsl`) to paczki na tym 
 | Co | Limit | Dlaczego |
 |---|---|---|
 | tekstury materiału | 8, albo 7 z `MATERIAL_READS_SCENE` | 16 miejsc SDL minus miejsca klatki i przebiegu |
-| tekstury materiału na ścieżce terenu | 5 | tekstury terenu zajmują trzy miejsca materiału |
+| tekstury materiału na ścieżce terenu | 4 | tekstury terenu zajmują trzy miejsca materiału, kolor lądu czwarte (kontrakt 1.3) |
 | tekstury materiału na ścieżce wody | 6 | tekstury wody zajmują dwa miejsca materiału |
 | tekstury materiału z `MATERIAL_HAS_CUSTOM` i ścieżką impostora | 7 | własny obraz impostora zajmuje miejsce 7 |
 | `MaterialCustom` na ścieżce impostora | 2 floaty, 0 do 1 | jeden obraz RGBA8, którego pozostałe dwie wartości należą do silnika |

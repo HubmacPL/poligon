@@ -62,6 +62,17 @@ enum class LevelLandSource {
     Heights,    // a height map with masks and water: Level::land
 };
 
+// A picture of the land's color covering a rectangle of the land (LevelLandHeights::color_tiles): meters
+// from the land's first point, x0 z0 its corner with the smallest x and z, x1 z1 the opposite one; the
+// picture's first row along z0, edge to edge (each pixel an area, as an aerial photograph's).
+struct LevelLandColorTile {
+    std::string file;  // relative to the level file: PNG (8-bit, gray, RGB or RGBA) or TIFF (uncompressed, 8-bit RGB or RGBA)
+    float x0 = 0.0f;
+    float z0 = 0.0f;
+    float x1 = 0.0f;
+    float z1 = 0.0f;
+};
+
 // A named map of the land from a picture (LevelLandHeights::maps).
 struct LevelLandMask {
     std::string name;  // what rules ask for ("map forest 0.5 1 0.1")
@@ -93,6 +104,13 @@ struct LevelLandMask {
 //                                   #   channel (the bank's slope going on under the water)
 //     land.water_bank 0.3           # meters the banks of water that says nothing of it stand above it (0)
 //     land.water_bank_slope 2       # meters across per meter down from its banks to the water (2)
+//     land.color photo.png          # the land's color: one picture over the whole land (poligon/world/land_color.h)
+//     land.color_tile a.png 0 0 4000 4000   # or pictures over rectangles of it, meters (as many as needed);
+//                                   #   where none covers the land, its layers alone show
+//     land.color_spacing 0.5        # meters a pixel of the color the land is cooked with (1)
+//     land.color_background 16      # meters a pixel of the coarse color seen beyond the patches (16)
+//
+// The color lines belong to a generated land as well.
 //
 // A picture is stretched over the whole land, its first row along the land's first edge (the north,
 // z = 0).
@@ -116,6 +134,11 @@ struct LevelLandHeights {
     std::string water_bed = "dish";  // "dish" or "natural" (WaterBed, land_import.h)
     float water_bank = 0.0f;
     float water_bank_slope = 2.0f;
+    // The land's color (land_color.h): one picture over the whole land, and pictures over rectangles.
+    std::string color;
+    std::vector<LevelLandColorTile> color_tiles;
+    float color_spacing = 1.0f;
+    float color_background = 16.0f;
 };
 
 struct LevelObject {

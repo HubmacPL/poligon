@@ -24,6 +24,9 @@ poligon_add_render_test(water_render_test)
 # Far water at a grazing angle: waves turned roughness, WaterMaterial::reflection and far_color.
 poligon_add_render_test(water_far_test)
 poligon_add_render_test(terrain_streaming_test)
+# The land's color from pictures, cooked with the land and streamed with it (docs/en/terrain.md, The land's color).
+poligon_add_render_test(land_color_test ${CMAKE_BINARY_DIR}/test_output)
+target_include_directories(land_color_test SYSTEM PRIVATE ${Stb_INCLUDE_DIR})
 poligon_add_render_test(height_map_land_test ${CMAKE_BINARY_DIR}/test_output)
 # A game's material shader (tests/render/shaders/test_material.material.hlsl) on Vegetation, its
 # impostors and ground cover.

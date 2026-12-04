@@ -126,7 +126,7 @@ terrain_config.material.shader_material.SetParameter("water_level", 0.0f);
 - `TerrainSurface(input)` is the engine's ground (layers mixed by the weight images, height blending, the steep color, the ground's direction from the heights); `SampleTerrainLayers(input)` gives it in parts (`TerrainLayers`: `base_color`, `normal`, `ground_normal`, `roughness`, `steep`, `far`). Call them outside branches that differ from pixel to pixel (they take derivatives).
 - On the terrain path `SurfaceInput::uv0` is the pixel's place on the height map in points, `world_normal` points up (the ground's direction comes from the heights), `instance` is empty. `Vertex` gets the ground's point in `object_position` (the terrain's object space is the world relative to the camera, skirts already pulled down) and may move it by `world_offset` in every pass, shadows and motion vectors included.
 - Passes: shadow, depth (with motion vectors) and scene; the ground is solid (`MATERIAL_BLEND` is refused) and one-sided. `POLIGON_PATH_TERRAIN` is defined in its variants; elsewhere the terrain functions give a flat white ground, so one material may also have other paths (`TerrainSurface` on a mesh is plain white).
-- Five textures of the material's own: the terrain's take slots 5 to 7, 14 and 15 (Bindings).
+- Four textures of the material's own: the land's color takes slot 4 (since contract 1.3) and the terrain's slots 5 to 7, 14 and 15 (Bindings). `TerrainLayers::photo` says how much the picture of the land's color took over ([terrain.md](terrain.md), The land's color).
 
 ### Water path
 
@@ -215,7 +215,7 @@ Fragment shader of a lit variant:
 | uniform buffers 0 to 3 | frame, material (engine part, then `MaterialParameters`), draw (engine part, then `MaterialDrawData`), lights |
 
 - Ambient occlusion was to move to a storage texture to free an eighth slot for `MATERIAL_READS_SCENE` (decision 4). SDL GPU refuses a texture both sampled and read as storage (an assertion in `SDL_CreateGPUTexture`), and the engine's other shaders sample it, so it stays sampled and such a material has 7 textures.
-- The terrain path: the terrain's textures in slots 5 to 7 (heights, layer colors, layer normal maps) and 14, 15 (the two weight images), its layers' storage buffer after the lights' (t17), its values a block of the draw's uniform buffer before `MaterialDrawData`; its vertex shader the heights in slot 5 and the patches after them. The water path: the water's in slots 6, 7 (the brightness exposure adapted to, the sky mirror map) and 14, 15 (copies of the scene's color and depth), its values likewise in the draw's uniform buffer.
+- The terrain path: the land's color in slot 4 (a texture array: a layer per page, then the background's tiles; since contract 1.3), the terrain's textures in slots 5 to 7 (heights, layer colors, layer normal maps) and 14, 15 (the two weight images), its layers' storage buffer after the lights' (t17), its values a block of the draw's uniform buffer before `MaterialDrawData`; its vertex shader the heights in slot 5 and the patches after them. The water path: the water's in slots 6, 7 (the brightness exposure adapted to, the sky mirror map) and 14, 15 (copies of the scene's color and depth), its values likewise in the draw's uniform buffer.
 - Vertex shader: textures 0 to 3 the material's vertex textures, 4 the trample map; storage buffer the instance or joint matrices; uniform buffers frame, object, material, draw data (this frame's and the previous).
 - SDL copies the whole texture table on every material change; the 16-slot tables cost 16 views where the old ones cost 11. With our SDL patches ([rendering.md](rendering.md), Backend) a heap change is correct, only slower; `descriptor_heap_test` and `many_materials_test` pass with this layout.
 
@@ -334,7 +334,7 @@ material_texture crown_occlusion file veg/aspen_crown.png
 
 ## Contract version
 
-`POLIGON_SHADER_CONTRACT_VERSION_MAJOR` and `_MINOR` (1.2) are in `poligon/material.hlsli`, `poligon/pass.hlsli` and every package. A package of another major version is refused at load with both versions in the message; a minor version only adds. Stable: the function names and signatures, the structs' fields, the switches, the texture macros, the limits, the draw paths and the pass points. Not stable: slot numbers, buffer layouts, the order of the frame's passes other than the points. 1.1 (2026-11-03) added the terrain and water paths, `MATERIAL_HAS_WATER` with `Water`, `MaterialSurface::normal_variance`, `poligon/terrain.hlsli` and `poligon/water.hlsli`; packages of 1.0 load unchanged. 1.2 (2026-11-06) added `LightInput::specular_color`, `HemisphereAmbient`, `SurfaceReflectionTwoColors`, `SurfaceReflectionTerms` and `FrameSunSpecularColor`; packages of 1.1 load unchanged, but their compiled `DefaultLight` gives the highlight the sun's `color`, so a game rebuilds its packages to get `specular_color`.
+`POLIGON_SHADER_CONTRACT_VERSION_MAJOR` and `_MINOR` (1.3) are in `poligon/material.hlsli`, `poligon/pass.hlsli` and every package. A package of another major version is refused at load with both versions in the message; a minor version only adds. Stable: the function names and signatures, the structs' fields, the switches, the texture macros, the limits, the draw paths and the pass points. Not stable: slot numbers, buffer layouts, the order of the frame's passes other than the points. 1.1 (2026-11-03) added the terrain and water paths, `MATERIAL_HAS_WATER` with `Water`, `MaterialSurface::normal_variance`, `poligon/terrain.hlsli` and `poligon/water.hlsli`; packages of 1.0 load unchanged. 1.2 (2026-11-06) added `LightInput::specular_color`, `HemisphereAmbient`, `SurfaceReflectionTwoColors`, `SurfaceReflectionTerms` and `FrameSunSpecularColor`; packages of 1.1 load unchanged, but their compiled `DefaultLight` gives the highlight the sun's `color`, so a game rebuilds its packages to get `specular_color`. 1.3 (2026-12-04, the author's decision) gave the terrain path's slot 4 to the land's color (`TerrainColorMap`) and `TerrainLayers::photo`: a material on that path has four textures of its own, not five; packages of 1.2 with at most four load unchanged, one with five is refused at load ("build it again"), and the shader tool stops at a fifth.
 
 ## Built-in materials on the same mechanism
 
@@ -352,7 +352,7 @@ The terrain (`terrain.material.hlsl`) and the water (`water.material.hlsl`) are 
 | What | Limit | Why |
 |---|---|---|
 | material textures | 8, or 7 with `MATERIAL_READS_SCENE` | 16 SDL slots minus the frame's and the pass's |
-| material textures on the terrain path | 5 | the terrain's take three of the material's slots |
+| material textures on the terrain path | 4 | the terrain's take three of the material's slots, the land's color a fourth (contract 1.3) |
 | material textures on the water path | 6 | the water's take two of the material's slots |
 | material textures with `MATERIAL_HAS_CUSTOM` and the impostor path | 7 | the impostor's custom picture takes slot 7 |
 | `MaterialCustom` on the impostor path | 2 floats, 0 to 1 | one RGBA8 picture, whose other two values are the engine's |

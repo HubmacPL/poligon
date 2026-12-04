@@ -13,12 +13,13 @@
 
 // The ground at a pixel, before lighting.
 struct TerrainLayers {
-    float3 base_color;     // the layers' colors mixed, the steep color laid over
+    float3 base_color;     // the layers' colors mixed, the steep color laid over, then the land's color picture (if any)
     float3 normal;         // the ground's direction with the layers' normal maps
     float3 ground_normal;  // the ground's direction from the heights alone
     float roughness;       // TerrainMaterial::roughness
     float steep;           // 0 to 1: how much of the steep color shows
     float far;             // 0 to 0.75: how much the far, larger reading of the layers took over
+    float photo;           // 0 to 1: how much the picture of the land's color took over (0 without one; contract 1.3)
 };
 
 #if defined(POLIGON_PATH_TERRAIN) && !defined(POLIGON_STAGE_VERTEX)
@@ -128,6 +129,44 @@ PoligonTerrainLayer PoligonLoadTerrainLayer(int layer) {
     loaded.phases = asfloat(terrain_layer_data.Load4(start));
     loaded.scale = asfloat(terrain_layer_data.Load(start + 16u));
     return loaded;
+}
+
+// The picture of the land's color at a pixel, premultiplied by its coverage (alpha: 0 where it has none):
+// the page's layer where the terrain has pages and it covers the pixel, else the background's tile.
+struct PoligonTerrainColor {
+    float3 color;
+    float coverage;
+};
+
+PoligonTerrainColor PoligonSampleTerrainColor(float2 point_position, float2 world_xz, float2 place_dx, float2 place_dy) {
+    PoligonTerrainColor result;
+    result.color = float3(0.0, 0.0, 0.0);
+    result.coverage = 0.0;
+    float margin = terrain_color_background_more.y;
+    float covered = terrain_color_background_more.z;
+    // The page's layer (a layer of its own: no tile arithmetic).
+    if (terrain_color_background_more.w > 0.5) {
+        float2 uv = point_position * terrain_color_page.xy + terrain_color_page.zw;
+        float2 per_meter = terrain_color_page.xy / terrain_map.z;
+        float4 page = terrain_color_texture.SampleGrad(terrain_color_sampler, float3(uv, poligon_terrain_page.x), place_dx * per_meter, place_dy * per_meter);
+        result.color = page.rgb;
+        result.coverage = page.a;
+    }
+    if (result.coverage < 0.999) {
+        // The background's tile: meters from the land's first point, its tile, the place in it.
+        float2 land = world_xz + terrain_color_background.xy;
+        float2 tile_position = land * terrain_color_background.z;
+        float2 tile = clamp(floor(tile_position), float2(0.0, 0.0), float2(terrain_color_background.w, terrain_color_look.x) - 1.0);
+        float tile_layer = terrain_color_background_more.x + tile.y * terrain_color_background.w + tile.x;
+        float2 uv = (tile_position - tile) * covered + margin;
+        float per_meter = terrain_color_background.z * covered;
+        float4 background = terrain_color_texture.SampleGrad(terrain_color_sampler, float3(uv, tile_layer), place_dx * per_meter, place_dy * per_meter);
+        // Outside the tiles: none.
+        float inside = all(land >= 0.0) && all(tile_position < float2(terrain_color_background.w, terrain_color_look.x)) ? 1.0 : 0.0;
+        result.color += background.rgb * (1.0 - result.coverage) * inside;
+        result.coverage += background.a * (1.0 - result.coverage) * inside;
+    }
+    return result;
 }
 
 // The ground at the pixel of `input`. Up to 256 ground textures (layers, kept in two texture
@@ -247,6 +286,36 @@ TerrainLayers SampleTerrainLayers(SurfaceInput input) {
     // with distance, where it would only flicker.
     float relief = (1.0 - steep_share * 0.6) * (1.0 - far_share);
 
+    // The picture of the land's color (TerrainColorMap): far from the camera it is the ground's color; near,
+    // the layers keep their detail (their color over their own average) and take its color, by the tint.
+    float photo = 0.0;
+    if (terrain_color_look.x > 0.5) {  // x: the background's tiles along z, 0 = no picture
+        PoligonTerrainColor picture = PoligonSampleTerrainColor(point_position, input.world_position.xz, place_dx, place_dy);
+        if (picture.coverage > 0.0) {
+            float3 shown = picture.color / picture.coverage;
+            // The layers' own average color: each shown layer's smallest mipmap, shared as they are.
+            float3 average = float3(0.0, 0.0, 0.0);
+            float average_total = 0.0;
+            if (terrain_steep.w > 0.5) {
+                [unroll] for (int k = 0; k < POLIGON_TERRAIN_CANDIDATES; ++k) {
+                    float share = max(heights[k] - (highest - 0.2), 0.0);
+                    if (share > 0.0) {
+                        average += terrain_layer_colors.SampleLevel(terrain_layer_color_sampler, float3(0.5, 0.5, layer_numbers[k]), 16.0).rgb * share;
+                        average_total += share;
+                    }
+                }
+            }
+            average = average_total > 0.0 ? average / average_total : base_color;
+            average = lerp(average, terrain_steep_color.rgb, steep_share);
+            float3 tinted = lerp(base_color, shown * base_color / max(average, float3(0.02, 0.02, 0.02)), terrain_color_look.w);
+            float far_picture = smoothstep(terrain_color_look.y, terrain_color_look.z, distance_to_camera);
+            float3 with_picture = lerp(tinted, shown, far_picture);
+            photo = picture.coverage * far_picture;
+            base_color = lerp(base_color, with_picture, picture.coverage);
+            relief *= 1.0 - photo;
+        }
+    }
+
     TerrainLayers result;
     result.base_color = base_color;
     result.normal = normalize(ground_normal + float3(detail.x, 0.0, -detail.y) * relief);
@@ -254,6 +323,7 @@ TerrainLayers SampleTerrainLayers(SurfaceInput input) {
     result.roughness = terrain_steep_color.a;
     result.steep = steep_share;
     result.far = far_share;
+    result.photo = photo;
     return result;
 }
 #else
@@ -265,6 +335,7 @@ TerrainLayers SampleTerrainLayers(SurfaceInput input) {
     result.roughness = 0.95;
     result.steep = 0.0;
     result.far = 0.0;
+    result.photo = 0.0;
     return result;
 }
 #endif

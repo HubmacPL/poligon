@@ -268,10 +268,32 @@ void Renderer::Impl::DrawTerrainBatch(SDL_GPUCommandBuffer* commands, SDL_GPURen
                                  (weight_size.y - 1.0f) / (weight_size.y * (static_cast<float>(terrain.depth - 1) - 2.0f * border)));
     material_uniforms.weight_map = glm::vec4(weight_scale, 0.5f / weight_size.x - border * weight_scale.x,
                                              0.5f / weight_size.y - border * weight_scale.y);
+    // The picture of the land's color (TerrainColorMap), when there is one and it is shown.
+    const TerrainColorMap& color = look.color_map;
+    const bool colored = color.enabled && environment.terrain_color_map && color.texture.id != 0 && color.texture.id <= textures.size() &&
+                         textures[color.texture.id - 1] != nullptr && color.layer_pixels > 2 * color.margin && IsScenePass(mesh_pass);
+    if (colored) {
+        const float pixels = static_cast<float>(color.layer_pixels);
+        const float distance_scale = glm::max(environment.terrain_color_distance_scale, 0.0f);
+        const float near_distance = color.near_distance * distance_scale;
+        material_uniforms.color_look = glm::vec4(static_cast<float>(glm::max(color.background_tiles_z, 1)), near_distance, glm::max(color.far_distance * distance_scale, near_distance + 0.01f),
+                                                 glm::clamp(color.tint * environment.terrain_color_tint_scale, 0.0f, 1.0f));
+        // Page point -> layer coordinates: a page's points start a rim of border points before its patch.
+        const float per_point = terrain.spacing / (glm::max(color.spacing, 0.0001f) * pixels);
+        material_uniforms.color_page = glm::vec4(per_point, per_point, static_cast<float>(color.margin) / pixels - border * per_point,
+                                                 static_cast<float>(color.margin) / pixels - border * per_point);
+        const glm::dvec3 to_land = origin - color.land_origin;
+        const float tile_meters = static_cast<float>(color.layer_pixels - 2 * color.margin) * color.background_spacing;
+        material_uniforms.color_background = glm::vec4(static_cast<float>(to_land.x), static_cast<float>(to_land.z), 1.0f / glm::max(tile_meters, 0.001f),
+                                                       static_cast<float>(color.background_tiles_x));
+        material_uniforms.color_background_more =
+            glm::vec4(static_cast<float>(color.background_first), static_cast<float>(color.margin) / pixels,
+                      static_cast<float>(color.layer_pixels - 2 * color.margin) / pixels, terrain.paged ? 1.0f : 0.0f);
+    }
     SDL_PushGPUFragmentUniformData(commands, 2, &fragment_draw,
                                    static_cast<Uint32>(offsetof(TerrainDrawUniforms, data) + draw_size));
 
-    // The material's five textures, the terrain's (terrain_bindings.hlsli) and the frame's.
+    // The material's four textures, the land's color, the terrain's (terrain_bindings.hlsli) and the frame's.
     SDL_GPUTextureSamplerBinding bindings[kLitTextureSlots]{};
     for (int i = 0; i < kLitTextureSlots; ++i) {
         bindings[i].texture = textures[white_texture.id - 1];
@@ -282,6 +304,8 @@ void Renderer::Impl::DrawTerrainBatch(SDL_GPUCommandBuffer* commands, SDL_GPURen
             bindings[i].texture = GetTexture(shading.shader_values->textures[i], white_texture);
         }
     }
+    bindings[4].texture = colored ? textures[color.texture.id - 1] : GetTexture(white_array_texture, white_array_texture);
+    bindings[4].sampler = color_map_sampler;
     bindings[5].texture = terrain.height_texture;
     bindings[5].sampler = linear_clamp_sampler;
     bindings[6].texture = GetTexture(textured ? look.colors : white_array_texture, white_array_texture);

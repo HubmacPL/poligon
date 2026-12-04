@@ -12,6 +12,7 @@
 #include "poligon/render/renderer.h"
 #include "poligon/world/streaming.h"
 #include "poligon/world/terrain_generator.h"
+#include "poligon/world/land_color.h"
 
 namespace poligon {
 
@@ -96,6 +97,16 @@ public:
     // For tools, every frame.
     void SetPatchHeights(PatchCoord patch, const HeightMap& heights, int x0, int z0, int x1, int z1);
     void SetPatchGround(PatchCoord patch, const TerrainPatchGround& ground, int first_x, int first_z, int count_x, int count_z);
+    // The land's color (poligon/world/land_color.h, TerrainColorMap) on a streamed terrain: an array of a
+    // layer per page and the background's tiles is made on the graphics card (its layers of `info`'s
+    // size, BC1), the tiles put in; each patch's color comes with it (SetPatchColor, or TerrainPatchSource
+    // with the color files). The material's color_map keeps its look (shown, distances, tint); its layout
+    // is the terrain's. Once, after creation; a terrain without it draws no picture.
+    void SetColor(const LandColorInfo& info, const std::vector<CompressedImage>& background);
+    // A held patch's color (a layer of SetColor's size and levels), or none (nullptr: the background's shows).
+    void SetPatchColor(PatchCoord patch, const CompressedImage* color);
+    // Bytes the land's color takes on the graphics card (0 without one).
+    std::size_t GetColorBytes() const;
     void RemovePatch(PatchCoord patch);
     bool HasPatch(PatchCoord patch) const;
     int GetPatchCount() const;
@@ -108,6 +119,7 @@ public:
 
     // Change TerrainConfig::material and TerrainConfig::detail after creation.
     void SetMaterial(const TerrainMaterial& material);
+    const TerrainMaterial& GetMaterial() const;
     void SetDetail(float detail);
     const TerrainStats& GetStats() const;
 
@@ -120,7 +132,9 @@ private:
 // Load reads the patch from `land` (on the loading thread); Attach gives it to the terrain.
 class TerrainPatchSource : public PatchSource {
 public:
-    TerrainPatchSource(Terrain& terrain, LandSource& land);
+    // `color`: the land's color files (poligon/world/land_color.h), read with each patch; the terrain must
+    // have its color (Terrain::SetColor). nullptr: none.
+    TerrainPatchSource(Terrain& terrain, LandSource& land, const LandColorFiles* color = nullptr);
     std::unique_ptr<PatchData> Load(PatchCoord patch) override;
     void Attach(PatchCoord patch, std::unique_ptr<PatchData> data) override;
     void Detach(PatchCoord patch) override;
@@ -128,6 +142,7 @@ public:
 private:
     Terrain& terrain_;
     LandSource& land_;
+    const LandColorFiles* color_ = nullptr;
 };
 
 // The land's collision shapes, patch by patch: an Immediate source (it is what the

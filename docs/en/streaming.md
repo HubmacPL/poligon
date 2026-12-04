@@ -44,7 +44,7 @@ Sources, each with its own window:
 
 | Source | Header | Mode | What a patch becomes |
 |---|---|---|---|
-| `TerrainPatchSource` | terrain.h | Background | a page of the streamed `Terrain` |
+| `TerrainPatchSource` | terrain.h | Background | a page of the streamed `Terrain`, with its layer of the land's color when the land has one ([terrain.md](terrain.md), The land's color) |
 | `TerrainPhysicsSource` | terrain.h | Immediate | one height field, the whole map's heights |
 | `WaterPatchSource` | water.h | Background | a mesh per lake of the patch's wet squares |
 | `PlantPatchSource` | plants.h | Background | the plants a `Planter` puts there, in the `Vegetation` |
@@ -63,6 +63,7 @@ A game reads the land cooked (`poligon/world/land.h`): the level names its world
 
 - `NAME.pworld`: the header line `poligon-world 3`, a number naming the settings it was made from (`HashLevelWorld`: the source's settings and files, the ground layers, the patch size: when they change, it is cooked again), then the `LandInfo` (patches, spacings, size, lakes, the background heights and weights, the names of its maps). Files of version 2 (no names) still read; worlds cooked before 2026-12-03 have another settings number, so the tools cook them again by themselves.
 - `NAME/X_Z.ppatch`: the header line `poligon-patch 3`, then one `LandPatch` (its window of the maps, the generator's and then the named ones, its weights, then a flag byte and, when it is 1, its layer indices with their weights) as raw numbers. Files of versions 2 (no named maps) and 1 (no flag, no indices either) still read (`land_files_test`).
+- The land's color, when the level names pictures of it: `NAME.pcolor`, `NAME/X_Z.pcolor` and `NAME/background_I.pcolor` beside them, cooked by `CookLevelWorld` too and read by `LandColorFiles` ([terrain.md](terrain.md), The land's color). A world without them draws no picture.
 
 `LandFromFiles(library, name, world_origin)` reads them through an `AssetLibrary`, from the cooked folder or a `POLIPAK1` archive (read file by file, so a released game holds only the patches it uses), on any thread. A patch read back equals the patch cut from the whole maps to the bit (`land_files_test`, from the folder and from the archive). Binary files are written with `poligon/core/binary_io.h`, shared with the asset files (example `examples/core/binary_io`).
 

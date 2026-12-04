@@ -379,6 +379,13 @@ struct Environment {
     // soft_shadows turns it off (GraphicsQuality::soft_shadows).
     float sun_angular_size = 0.0f;
     bool soft_shadows = true;
+
+    // The pictures of the land's color (TerrainMaterial::color_map) on every terrain: shown at all, how
+    // far their blend lies (their near and far distances times this) and how much they tint the near
+    // ground layers (their tint times this, at most 1).
+    bool terrain_color_map = true;
+    float terrain_color_distance_scale = 1.0f;
+    float terrain_color_tint_scale = 1.0f;
 };
 
 // How a view model is drawn (Renderer::BeginViewModel): the hands and the weapon of a first-person
@@ -439,6 +446,7 @@ inline constexpr int kMaterialParameterBytes = 256;
 inline constexpr int kMaterialDrawDataBytes = 512;
 
 struct CompressedImage;  // poligon/core/texture_compression.h
+enum class TextureFormat;  // poligon/core/texture_compression.h
 struct ColorLut;         // poligon/render/color_lut.h
 
 // A square grid of bytes laid over the ground (world x and z), as the renderer reads it for
@@ -661,6 +669,45 @@ constexpr int kMaxTerrainLayers = 256;
 // Of those, how many the weight images can cover (TerrainMaterial::weights: layers 0 to 7).
 constexpr int kMaxTerrainWeightLayers = 8;
 
+// A picture of the land's color laid over a terrain (an aerial photograph, a painted map): seen from far it
+// is the ground's color; near, the ground layers are tinted by it, so its pixels of half a meter do not
+// show and the layers' detail does (TerrainMaterial::color_map). Made by poligon/world/land_color.h from a
+// cooked land; the renderer only reads it.
+//
+// `texture` is an array (Renderer::CreateTextureArray with a format and layers) of square layers of
+// `layer_pixels` on a side, each with a rim of `margin` pixels around what it covers, so that filtering
+// at its edge reads its neighbor's pixels and no seam shows:
+// - layer p (p below `background_first`) covers the patch held in page p of a paged terrain
+//   (Renderer::CreateTerrainPages), `spacing` meters a pixel; a page holding no color has a transparent
+//   layer;
+// - the layers from `background_first` on are the whole land's color, coarser (`background_spacing`
+//   meters a pixel), cut into `background_tiles_x` x `background_tiles_z` tiles row by row, first
+//   along x: what shows where a page has none, and on a terrain of one map.
+// Pixels are colors (sRGB); a pixel with alpha 0 has no color and leaves the layers as they are.
+// Pixel (i, j) of a layer is centered (i - margin + 0.5, j - margin + 0.5) pixels from the corner of what
+// it covers. `land_origin` is the world position of the land's first point (its corner with the smallest
+// x and z), from which the patches and the tiles are counted.
+struct TerrainColorMap {
+    TextureHandle texture;
+    int layer_pixels = 0;
+    int margin = 0;
+    float spacing = 1.0f;
+    float background_spacing = 16.0f;
+    int background_first = 0;
+    int background_tiles_x = 0;
+    int background_tiles_z = 0;
+    glm::dvec3 land_origin{0.0};
+    // The look (Environment::terrain_color_* scale them for every terrain, from a render settings file).
+    bool enabled = true;
+    // Up to `near_distance` meters from the camera the layers show, tinted; from `far_distance` on the
+    // picture alone; in between they blend smoothly.
+    float near_distance = 120.0f;
+    float far_distance = 600.0f;
+    // How much the picture tints the near layers: 0 = not at all, 1 = the layers keep only their detail
+    // (their color divided by their own average) and take the picture's color.
+    float tint = 0.8f;
+};
+
 // How a terrain looks: up to 256 ground textures (layers), each covering the land where the
 // material's maps say, and a plain color on slopes too steep for anything to grow.
 //
@@ -711,6 +758,8 @@ struct TerrainMaterial {
     float steep_start_degrees = 30.0f;
     float steep_end_degrees = 42.0f;
     float roughness = 0.95f;
+    // A picture of the land's color over the layers (no texture: none).
+    TerrainColorMap color_map;
 
     // A material shader for the ground (docs/en/shaders.md, Terrain path): shader_material.shader
     // built with MATERIAL_PATH_TERRAIN, its parameters, textures (at most five) and draw data set
@@ -1132,6 +1181,14 @@ public:
     // and y only; shaders rebuild z.
     TextureHandle CreateTexture(const CompressedImage& image);
     TextureHandle CreateTextureArray(const CompressedImage* images, int count);
+    // An array of `count` layers (1 to 4096) of `width` x `height` pixels in `format` with `levels`
+    // mipmap levels, each filled later by SetTextureArrayLayer (and every one transparent black
+    // until then): for layers that come and go while the program runs, such as a streamed
+    // land's color (TerrainColorMap). Block-compressed, every level must be a multiple of 4 wide and high.
+    TextureHandle CreateTextureArray(TextureFormat format, bool is_color, int width, int height, int levels, int count);
+    // Replaces one layer of such an array: the image must match its size, format and levels.
+    // Outside BeginFrame and EndFrame.
+    void SetTextureArrayLayer(TextureHandle texture, int layer, const CompressedImage& image);
 
     // Free a mesh or texture before the renderer is destroyed, to release graphics memory.
     // The handle must not be used afterwards; its number is not given out again.

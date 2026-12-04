@@ -146,6 +146,13 @@ bool ParseShaderPackage(const std::uint8_t* data, size_t size, ShaderPackage& pa
             return false;
         }
         texture.vertex = vertex != 0;
+        // Since contract 1.3 the terrain path's slot 4 holds the land's color: a package built before with
+        // a fifth texture there would read the wrong picture.
+        if ((package.paths & kShaderPathTerrain) != 0 && !texture.vertex && texture.slot >= 4 && texture.kind != ShaderTextureKind::StorageTexture2D) {
+            error = "shader package '" + package.name + "' gives the terrain path a fifth texture (slot 4), which holds the land's color since shader "
+                    "contract 1.3: at most four; build it again";
+            return false;
+        }
     }
     std::uint32_t variant_count = 0;
     if (!reader.Raw(variant_count) || variant_count > 1024) {
