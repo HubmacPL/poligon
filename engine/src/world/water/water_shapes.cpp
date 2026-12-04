@@ -133,7 +133,7 @@ bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, 
                 return fail("\"bed\" before any \"water\"");
             }
             if (values.size() != 1 || !FindWaterBed(values[0], parsed.back().bed) || parsed.back().bed == WaterBed::Default) {
-                return fail("\"bed\" is dish or natural");
+                return fail("\"bed\" is dish, natural or channel");
             }
         } else if (key == "point") {
             if (parsed.empty()) {
@@ -172,11 +172,11 @@ bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, 
 }
 
 const char* GetWaterBedName(WaterBed bed) {
-    return bed == WaterBed::Dish ? "dish" : bed == WaterBed::Natural ? "natural" : "default";
+    return bed == WaterBed::Dish ? "dish" : bed == WaterBed::Natural ? "natural" : bed == WaterBed::Channel ? "channel" : "default";
 }
 
 bool FindWaterBed(const std::string& name, WaterBed& bed) {
-    for (const WaterBed each : {WaterBed::Default, WaterBed::Dish, WaterBed::Natural}) {
+    for (const WaterBed each : {WaterBed::Default, WaterBed::Dish, WaterBed::Natural, WaterBed::Channel}) {
         if (name == GetWaterBedName(each)) {
             bed = each;
             return true;

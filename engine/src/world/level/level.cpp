@@ -80,8 +80,8 @@ bool SetLevelLandSetting(LevelLandHeights& land, const std::string& name, const 
                           true);
     }
     if (name == "water_bed") {
-        if (values.size() != 1 || (values[0] != "dish" && values[0] != "natural")) {
-            error = "\"land.water_bed\" is dish or natural";
+        if (values.size() != 1 || (values[0] != "dish" && values[0] != "natural" && values[0] != "channel")) {
+            error = "\"land.water_bed\" is dish, natural or channel";
             return false;
         }
         land.water_bed = values[0];

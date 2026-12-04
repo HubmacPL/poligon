@@ -237,7 +237,7 @@ bool SetLakeSettings(const CommandCall& call, WaterShape& shape, R& result) {
         value = number;
     }
     if (call.Has("bed") && !FindWaterBed(call.Get("bed"), shape.bed)) {
-        result.Fail("a bed is default (the land's), dish or natural", {"default", "dish", "natural"});
+        result.Fail("a bed is default (the land's), dish, natural or channel", {"default", "dish", "natural", "channel"});
         result.error.argument = "bed";
         return false;
     }
@@ -252,8 +252,8 @@ void EditorApp::AddWaterCommands() {
     const CommandParameter depth = Argument("depth", "number", "meters in the middle; empty: the land's (land.water_depth)", false, "as it is");
     const CommandParameter shore = Argument("shore", "number", "meters: a dish deepens over them, a natural bed's shallow shelf; empty: the land's (land.water_shore)", false,
                                             "as it is");
-    CommandParameter bed = Argument("bed", "text", "dish, natural, or default (the land's, land.water_bed)", false, "as it is");
-    bed.choices = {"default", "dish", "natural"};
+    CommandParameter bed = Argument("bed", "text", "dish, natural, channel, or default (the land's, land.water_bed)", false, "as it is");
+    bed.choices = {"default", "dish", "natural", "channel"};
     const CommandParameter bank = Argument("bank", "number", "meters its banks stand above its water; empty: the land's (land.water_bank)", false, "as it is");
     const CommandParameter bank_slope = Argument("bank_slope", "number", "meters across per meter down from its banks to the water; empty: the land's", false, "as it is");
     commands_.Add({"water.lakes", "Lakes", "The lakes drawn on the land, as their file's text, and the water the land has now (after land.build).", CommandKind::Query, {}, "",
@@ -452,8 +452,8 @@ void EditorApp::AddRiverCommands() {
     const CommandParameter river = Argument("river", "integer", "its number from water.rivers", true);
     const CommandParameter depth = Argument("depth", "number", "meters in the middle; empty: the land's (land.water_depth)", false, "as it is");
     const CommandParameter shore = Argument("shore", "number", "meters: a dish deepens over them, a natural bed's shallow shelf; empty: the land's", false, "as it is");
-    CommandParameter bed = Argument("bed", "text", "dish, natural, or default (the land's, land.water_bed)", false, "as it is");
-    bed.choices = {"default", "dish", "natural"};
+    CommandParameter bed = Argument("bed", "text", "dish, natural, channel, or default (the land's, land.water_bed)", false, "as it is");
+    bed.choices = {"default", "dish", "natural", "channel"};
     const CommandParameter point = Argument("point", "integer", "its number from the source, from 0", true);
     const CommandParameter bank = Argument("bank", "number", "meters its banks stand above its water; empty: the land's (land.water_bank)", false, "as it is");
     const CommandParameter bank_slope = Argument("bank_slope", "number", "meters across per meter down from its banks to the water; empty: the land's", false, "as it is");
@@ -527,16 +527,19 @@ void EditorApp::AddRiverCommands() {
                    "point; its level comes from its banks until levels are given (water.set_river_point). Built by land.build (a small land in a window by itself).",
                    CommandKind::Change,
                    {Argument("points", "text", "x, z and width in turn, at least two points, the source first", true), depth, shore, [&bed]() {
-                        CommandParameter natural = bed;
-                        natural.initial = "natural";
-                        return natural;
+                        CommandParameter channel = bed;
+                        channel.initial = "channel";
+                        return channel;
                     }(),
                     Argument("bank", "number", "meters its banks stand above its water", false, "0.5"), Argument("bank_slope", "number", "meters across per meter down", false, "2")},
                    "", [this](CommandCall& call, R& result) {
                        std::vector<WaterShape> shapes;
                        WaterShape shape;
                        shape.kind = WaterKind::River;
-                       shape.bed = WaterBed::Natural;
+                       // A channel 1.5 m deep: its banks go on under the water, so its edge is clear.
+                       shape.bed = WaterBed::Channel;
+                       shape.has_depth = true;
+                       shape.depth = 1.5f;
                        // Its water a little under the land, its banks 1 in 2.
                        shape.has_bank = shape.has_bank_slope = true;
                        shape.bank = 0.5f;

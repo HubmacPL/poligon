@@ -544,6 +544,9 @@ void LayRivers(HeightMap& height, const HeightMap& source, const std::vector<int
                 const float profile = shelf > 0.0f ? 0.2f * Smooth(away / shelf) + 0.8f * Smooth((away - shelf) / std::max(half - shelf, 1e-3f))
                                                    : Smooth(away / std::max(half, 1e-3f));
                 dig = std::max(deepest * profile, 0.02f);
+            } else if (own.bed == WaterBed::Channel) {
+                // A channel: its bank's slope goes on under the water down to `depth`, flat below.
+                dig = std::max(std::min(own.depth, away / std::max(own.bank_slope, 1e-3f)), 0.02f);
             } else {
                 const float t = std::clamp(away / std::max(own.shore, 1e-3f), 0.0f, 1.0f);
                 dig = std::max(own.depth * t * t * (3.0f - 2.0f * t), 0.02f);
@@ -852,6 +855,9 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
                 const float profile = shelf > 0.0f ? 0.2f * Smooth(away / shelf) + 0.8f * Smooth((away - shelf) / std::max(reach - shelf, 1e-3f))
                                                    : Smooth(away / std::max(reach, 1e-3f));
                 dig = std::max(deepest * profile, 0.02f);
+            } else if (own.bed == WaterBed::Channel) {
+                // Its bank's slope goes on under the water, flat at `depth`.
+                dig = std::max(std::min(own.depth, to_shore[i] * height.spacing / std::max(own.bank_slope, 1e-3f)), 0.02f);
             } else {
                 const float t = std::clamp(to_shore[i] * height.spacing / std::max(own.shore, 1e-3f), 0.0f, 1.0f);
                 dig = std::max(own.depth * t * t * (3.0f - 2.0f * t), 0.02f);
@@ -1115,7 +1121,7 @@ bool LoadLevelLandHeights(const Level& level, TerrainMaps& maps, std::string& er
         input.water.assign(count, 0);
         input.settings.depth = land.water_depth;
         input.settings.shore = land.water_shore;
-        input.settings.bed = land.water_bed == "natural" ? WaterBed::Natural : WaterBed::Dish;
+        input.settings.bed = land.water_bed == "natural" ? WaterBed::Natural : land.water_bed == "channel" ? WaterBed::Channel : WaterBed::Dish;
         input.settings.bank = land.water_bank;
         input.settings.bank_slope = land.water_bank_slope;
         if (!land.water_mask.empty()) {

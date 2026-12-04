@@ -1036,7 +1036,7 @@ void EditorLand::RiversInTab(const std::vector<WaterShape>& shapes, const std::v
             ui_.Run("water.set_river", {{"river", index}, {"bank_slope", text}});
         }
         if (ImGui::BeginCombo("bed", GetWaterBedName(shape.bed))) {
-            for (const char* bed : {"default", "dish", "natural"}) {
+            for (const char* bed : {"default", "dish", "natural", "channel"}) {
                 ui_.Selectable("water.set_river", {{"river", index}, {"bed", bed}}, bed, std::string(bed) == GetWaterBedName(shape.bed));
             }
             ImGui::EndCombo();
@@ -1170,7 +1170,7 @@ void EditorLand::WaterTab() {
                     ui_.Run("water.set_lake", {{"lake", index}, {"bank_slope", text}});
                 }
                 if (ImGui::BeginCombo("bed", GetWaterBedName(shape.bed))) {
-                    for (const char* bed : {"default", "dish", "natural"}) {
+                    for (const char* bed : {"default", "dish", "natural", "channel"}) {
                         ui_.Selectable("water.set_lake", {{"lake", index}, {"bed", bed}}, bed, std::string(bed) == GetWaterBedName(shape.bed));
                     }
                     ImGui::EndCombo();

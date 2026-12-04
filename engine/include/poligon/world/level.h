@@ -89,7 +89,8 @@ struct LevelLandMask {
 //     land.water_depth 2            # meters the ground is dug down under water
 //     land.water_shore 6            # meters from the shore over which it deepens
 //     land.water_bed natural        # the bed of lakes that say nothing of it: dish (the default, a flat
-//                                   #   bottom water_shore from the shore) or natural (deepest in the middle)
+//                                   #   bottom water_shore from the shore), natural (deepest in the middle) or
+//                                   #   channel (the bank's slope going on under the water)
 //     land.water_bank 0.3           # meters the banks of water that says nothing of it stand above it (0)
 //     land.water_bank_slope 2       # meters across per meter down from its banks to the water (2)
 //

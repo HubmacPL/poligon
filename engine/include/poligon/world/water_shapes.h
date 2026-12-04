@@ -22,7 +22,7 @@ namespace poligon {
 //     water 212.5         # one with its level given, in meters
 //     depth 6             # its own bed (each line may be left out: the land's, land.water_*):
 //     shore 20            #   meters in the middle, meters of shore
-//     bed natural         #   dish or natural (WaterBed)
+//     bed natural         #   dish, natural or channel (WaterBed)
 //     bank 0.3          # its banks stand 0.3 m above its water (from its shore or banks): the level is that much lower
 //     bank_slope 8      #   and the ground beside it comes down to the water 1 in 8 (meters across per meter down)
 //     point ...
@@ -48,8 +48,9 @@ enum class WaterBed {
     Default,  // the land's (land.water_bed)
     Dish,     // dug `depth` down, deepening over `shore` from the edge: a flat bottom (as before 2026-12-03)
     Natural,  // deepest in the middle, gentle and smooth: a shallow shelf `shore` wide, then down to the middle
+    Channel,  // a river's channel: its bank's slope (bank_slope) goes on under the water down to `depth`, flat below
 };
-const char* GetWaterBedName(WaterBed bed);  // "default", "dish", "natural"
+const char* GetWaterBedName(WaterBed bed);  // "default", "dish", "natural", "channel"
 bool FindWaterBed(const std::string& name, WaterBed& bed);
 
 struct WaterShape {

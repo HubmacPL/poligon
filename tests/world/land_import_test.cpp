@@ -265,6 +265,26 @@ void CheckRivers(const fs::path& folder) {
                "the bank cut down 1 in 2 beside the water, the land beyond as it was");
     }
 
+    // A channel: on flat land at 10 m, banks 0.5 m above the water and 1 in 2, the slope going on under the water to 1.5 m.
+    std::ofstream(folder / "channel.txt", std::ios::binary) << "poligon-water 1\nriver\nbed channel\ndepth 1.5\nbank 0.5\nbank_slope 2\npoint 20 100 10\npoint 220 100 10\n";
+    poligon::Level channel_level;
+    Expect(poligon::ParseLevel("poligon-level 1\nland heights\nland.size 256\nland.height 10\nland.water channel.txt\nworld tests/channel\nworld.patch_size 128\n"
+                               "world.background_spacing 32\nplayer_start 10 10 0\n",
+                               channel_level, error, poligon::GetLevelLandWords()),
+           "a level with a channel is read");
+    channel_level.folder = folder.string();
+    poligon::TerrainMaps channel;
+    Expect(poligon::LoadLevelLandHeights(channel_level, channel, error) && channel.rivers.size() == 1, "its land is read");
+    if (channel.rivers.size() == 1) {
+        const poligon::HeightMap& ground = channel.height;
+        std::printf("  channel: level %.2f; the ground across it %.2f (axis) %.2f (1 m in) %.2f (0.5 m out) %.2f (2 m out)\n",
+                    static_cast<double>(channel.rivers[0].stations[10].level), static_cast<double>(ground.GetHeight(120.0f, 100.0f)),
+                    static_cast<double>(ground.GetHeight(120.0f, 104.0f)), static_cast<double>(ground.GetHeight(120.0f, 105.5f)), static_cast<double>(ground.GetHeight(120.0f, 107.0f)));
+        Expect(std::fabs(channel.rivers[0].stations[10].level - 9.5f) < 1e-4f, "its water stands its bank, 0.5 m, under the land");
+        Expect(std::fabs(ground.GetHeight(120.0f, 100.0f) - 8.0f) < 0.01f && std::fabs(ground.GetHeight(120.0f, 104.0f) - 9.0f) < 0.05f,
+               "under the water its bank's slope goes on: 0.5 m deep a meter in, 1.5 m on its flat bottom");
+        Expect(std::fabs(ground.GetHeight(120.0f, 105.5f) - 9.75f) < 0.05f && ground.GetHeight(120.0f, 107.0f) == 10.0f, "above the water the bank rises 1 in 2 to the land");
+    }
     // --- Banks above the water, a curved axis, a river's bed going on into a lake ---
     {
         const char* text = "poligon-water 1\nwater\nbank 0.3\nbank_slope 8\npoint 1 2\npoint 3 4\npoint 5 6\nriver\nbank 0.5\nbank_slope 2\npoint 0 0 4\npoint 10 0 4\n";
