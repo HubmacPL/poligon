@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -143,6 +144,28 @@ float Smooth(float t) {
     return t * t * (3.0f - 2.0f * t);
 }
 
+// The lower of two heights with the crease between them rounded over `round` meters of height (a polynomial smooth
+// minimum): where a bank's slope meets the hillside the edge is soft, not a line on the steps of the height grid.
+float SoftMin(float a, float b, float round) {
+    if (!(round > 0.0f)) {
+        return std::min(a, b);
+    }
+    const float h = std::max(round - std::fabs(a - b), 0.0f) / round;
+    return std::min(a, b) - h * h * round * 0.25f;
+}
+
+// A bank's height over the water at `away` meters from it: by its slope (`slope` meters across per meter up) up to 1 m
+// over its top (`bank`), then cut back no gentler than loose earth stands, 1 in 1.5: a lake or river dug into a
+// hillside steeper than its bank's slope does not shave the hillside away.
+float BankRise(float away, float slope, float bank) {
+    const float gentle = std::max(bank, 0.0f) + 1.0f;
+    const float run = gentle * slope;
+    return away <= run ? away / slope : gentle + (away - run) / std::min(slope, 1.5f);
+}
+
+// How far from its water a bank may reach at most.
+constexpr float kBankReach = 200.0f;
+
 // Three passes of a box `reach` points to each side over a grid of `width` x `depth` (outside it: 0): near a
 // Gaussian, so the distance to the shore loses the ridge it has along the middle of a lake.
 void Blur(std::vector<float>& values, int width, int depth, int reach) {
@@ -280,9 +303,13 @@ void NearestOnRiver(const std::vector<LaidStation>& stations, glm::vec2 point, f
 }
 
 // Levels never rising downstream, ending at `mouth` when the river ends in another water, smoothed. Gives how far the
-// mouth lifted it most: water it ends in standing higher than the river would have it flow uphill.
-float SettleLevels(std::vector<LaidStation>& stations, const float* source, const float* mouth) {
+// mouth lifted it most: water it ends in standing higher than the river would have it flow uphill. Water it ends in
+// standing lower takes it down gently: the drop is spread over the stretch before it, about 1 in 100 (30 to 500 m, not
+// past a level given upstream), not a step at its mouth. Its stations from `inside` on lie in the water it ends in and
+// take that water's level.
+float SettleLevels(std::vector<LaidStation>& stations, const float* source, const float* mouth, size_t inside) {
     float raised = 0.0f;
+    float free_end = 0.0f;  // its level at its mouth before the water it ends in was taken
     const auto pin = [&]() {
         for (LaidStation& station : stations) {
             station.level = station.given ? station.given_level : std::min(station.level, station.cap);
@@ -294,8 +321,12 @@ float SettleLevels(std::vector<LaidStation>& stations, const float* source, cons
             stations[i].level = std::min(stations[i].level, stations[i - 1].level);
         }
         if (mouth != nullptr) {
-            raised = std::max(raised, *mouth - stations.back().level);
-            stations.back().level = *mouth;
+            const size_t first_in = std::min(inside, stations.size() - 1);
+            free_end = stations[first_in].level;
+            raised = std::max(raised, *mouth - stations[first_in].level);
+            for (size_t k = first_in; k < stations.size(); ++k) {
+                stations[k].level = *mouth;
+            }
             for (size_t i = stations.size() - 1; i-- > 0;) {
                 raised = std::max(raised, stations[i + 1].level - stations[i].level);
                 stations[i].level = std::max(stations[i].level, stations[i + 1].level);
@@ -318,6 +349,24 @@ float SettleLevels(std::vector<LaidStation>& stations, const float* source, cons
         stations[i].level = smoothed[i];
     }
     pin();
+    if (mouth != nullptr && free_end > *mouth + 0.01f && stations.size() >= 2) {
+        const size_t first_in = std::min(inside, stations.size() - 1);
+        const float drop = free_end - *mouth;
+        const float end = stations[first_in].along;
+        float length = std::clamp(drop / 0.01f, 30.0f, 500.0f);
+        for (size_t i = first_in; i-- > 0;) {
+            if (stations[i].given) {
+                length = std::min(length, end - stations[i].along);
+                break;
+            }
+        }
+        for (size_t i = 0; i < first_in; ++i) {
+            const float from_end = end - stations[i].along;
+            if (from_end < length && !stations[i].given) {
+                stations[i].level -= drop * (1.0f - from_end / length);
+            }
+        }
+    }
     return raised;
 }
 
@@ -376,22 +425,46 @@ void LayRivers(HeightMap& height, const HeightMap& source, const std::vector<int
             }
         }
     }
-    // The nearest river's edge for every point near one: inside it (below zero) its water, outside its bank.
+    // The nearest river's edge for every point near one: inside it (below zero) its water, outside its bank. How far
+    // from its water its bank reaches at each station: across the valley on both sides, as far as the ground stands
+    // above the bank's slope from its level (then 10 m more without it, and 2 m to spare; at most 400 m).
     river_of.assign(height.heights.size(), -1);
     river_level.assign(height.heights.size(), 0.0f);
-    std::vector<float> edge(height.heights.size(), std::numeric_limits<float>::infinity());
-    std::vector<float> along_of(height.heights.size(), 0.0f);
-    std::vector<int> nearest(height.heights.size(), -1);
-    std::vector<float> half_of(height.heights.size(), 0.0f);
+    std::vector<float> edge;
+    std::vector<float> along_of;
+    std::vector<int> nearest;
+    std::vector<float> half_of;
+    // The lowest bank over a point from all the rivers' stretches near it (not only the nearest: where two stretches at
+    // different levels meet, as the arms of a bend, the bank has no step).
+    std::vector<float> bank_line;
+    const auto measure = [&]() {
+    edge.assign(height.heights.size(), std::numeric_limits<float>::infinity());
+    bank_line.assign(height.heights.size(), std::numeric_limits<float>::infinity());
+    along_of.assign(height.heights.size(), 0.0f);
+    nearest.assign(height.heights.size(), -1);
+    half_of.assign(height.heights.size(), 0.0f);
     for (size_t r = 0; r < laid.size(); ++r) {
         const std::vector<LaidStation>& stations = laid[r].stations;
+        const float slope = std::max(laid[r].settings.bank_slope, 0.05f);
+        std::vector<float> bank_reach(stations.size(), 2.0f * spacing);
+        for (size_t k = 0; k < stations.size(); ++k) {
+            const LaidStation& station = stations[k];
+            for (const float side : {1.0f, -1.0f}) {
+                float last = 0.0f;
+                const float step = std::max(spacing, 1.0f);
+                for (float d = 0.0f; d <= kBankReach && d <= last + 10.0f; d += step) {
+                    const glm::vec2 point = station.position + station.left * (side * (0.5f * station.width + d));
+                    if (height.GetHeight(point.x, point.y) > station.level + BankRise(d, slope, laid[r].settings.bank) - 0.5f) {
+                        last = d;
+                    }
+                }
+                bank_reach[k] = std::max(bank_reach[k], last + 2.0f * spacing + 2.0f);
+            }
+        }
         for (size_t i = 0; i + 1 < stations.size(); ++i) {
             const LaidStation& a = stations[i];
             const LaidStation& b = stations[i + 1];
-            // The bank is cut down only as far as the ground stands above the water: 1 in 2.
-            const float cut = std::max(0.0f, std::max(source.GetHeight(a.position.x, a.position.y) - a.level, source.GetHeight(b.position.x, b.position.y) - b.level));
-            const float slope = laid[r].settings.bank_slope;
-            const float reach = 0.5f * std::max(a.width, b.width) + std::min(kRiverBankReach, slope * cut + 2.0f * spacing);
+            const float reach = 0.5f * std::max(a.width, b.width) + std::max(bank_reach[i], bank_reach[i + 1]);
             const glm::vec2 low = glm::min(a.position, b.position) - glm::vec2(reach);
             const glm::vec2 high = glm::max(a.position, b.position) + glm::vec2(reach);
             const int x0 = std::max(0, static_cast<int>(std::floor(low.x / spacing)));
@@ -409,6 +482,9 @@ void LayRivers(HeightMap& height, const HeightMap& source, const std::vector<int
                         continue;
                     }
                     const size_t c = at(x, z);
+                    if (away >= 0.0f) {
+                        bank_line[c] = std::min(bank_line[c], glm::mix(a.level, b.level, t) + BankRise(away, slope, laid[r].settings.bank));
+                    }
                     if (away < edge[c]) {
                         edge[c] = away;
                         nearest[c] = static_cast<int>(r);
@@ -419,6 +495,8 @@ void LayRivers(HeightMap& height, const HeightMap& source, const std::vector<int
             }
         }
     }
+    };
+    measure();  // with the levels from the banks, for the ring around their water
     // Its level where it comes from its banks: the lowest ground just past its water near each station (the points
     // beside its water, as a lake's shore), so that it does not spill over a bank lower than the two beside its axis.
     std::vector<std::vector<float>> ring(laid.size());
@@ -519,8 +597,32 @@ void LayRivers(HeightMap& height, const HeightMap& source, const std::vector<int
         float source_level = 0.0f;
         const bool has_mouth = level_in(river.mouth_in, river.mouth_at, mouth);
         const bool has_source = level_in(river.source_in, river.source_at, source_level);
-        river.raised = SettleLevels(river.stations, has_source ? &source_level : nullptr, has_mouth ? &mouth : nullptr);
+        // Its first station in the water it ends in: from there on it is that water.
+        size_t inside = river.stations.size() - 1;
+        if (has_mouth) {
+            while (inside > 0) {
+                const glm::vec2 point = river.stations[inside - 1].position;
+                int x = 0;
+                int z = 0;
+                bool in = false;
+                if (river.mouth_in < lake_count) {
+                    in = cell_of(point, x, z) && piece[at(x, z)] == river.mouth_in;
+                } else {
+                    float along = 0.0f;
+                    float distance = 0.0f;
+                    float half = 0.0f;
+                    NearestOnRiver(laid[static_cast<size_t>(river.mouth_in - lake_count)].stations, point, along, distance, half);
+                    in = distance < half;
+                }
+                if (!in) {
+                    break;
+                }
+                --inside;
+            }
+        }
+        river.raised = SettleLevels(river.stations, has_source ? &source_level : nullptr, has_mouth ? &mouth : nullptr, inside);
     }
+    measure();  // again with the settled levels: a lower river reaches farther up its banks
     near_river = nearest;
     near_level.assign(edge.size(), 0.0f);
     for (size_t c = 0; c < edge.size(); ++c) {
@@ -558,7 +660,9 @@ void LayRivers(HeightMap& height, const HeightMap& source, const std::vector<int
             river_of[c] = nearest[c];
             river_level[c] = level;
         } else {
-            height.heights[c] = std::min(height.heights[c], level + edge[c] / river.settings.bank_slope);  // its bank; never raised
+            // Its bank, rounded where it meets the ground (never at the water's edge); never raised.
+            const float slope = std::max(river.settings.bank_slope, 0.05f);
+            height.heights[c] = SoftMin(height.heights[c], std::min(bank_line[c], level + BankRise(edge[c], slope, river.settings.bank)), std::min(0.5f, 0.5f * edge[c] / slope));
         }
     }
     // Where it leaves or ends in another water, its water is drawn up to that water's edge: along each of its edges,
@@ -723,6 +827,7 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
         float level = 0.0f;
         WaterSettings settings;
         int shape = -1;  // its first shape, whose outline its bank is measured from
+        bool given = false;  // its level was given (it may stand over the ground: a dam holds it)
         int x0 = 0;
         int z0 = 0;
         int x1 = 0;
@@ -784,6 +889,7 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
             made.settings = shape >= 0 && static_cast<size_t>(shape) < input.shape_settings.size() ? input.shape_settings[static_cast<size_t>(shape)] : input.settings;
             made.shape = shape;
             made.level = std::isfinite(given) ? given : std::isfinite(shore) ? shore : lowest;
+            made.given = std::isfinite(given);
             if (!std::isfinite(given) && made.settings.bank > 0.0f) {
                 made.level -= made.settings.bank;  // its banks stand above its water
             }
@@ -838,6 +944,28 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
         }
         reach_of[p] = highest;
     }
+    // How deep a lake's bed is dug at meters from its shore (for a natural bed, the blurred meters).
+    const auto dig_at = [&](size_t p, float away) {
+        const Piece& one = pieces[p];
+        const WaterSettings& own = one.settings;
+        if (own.bed == WaterBed::Natural) {
+            // A shelf `shore` meters wide down to a fifth of the depth, then down to the depth in the middle;
+            // never deeper than a fifth of the way from the shore to the middle, so a small pond is shallow.
+            const float reach = reach_of[p];
+            const float deepest = std::min(own.depth, reach * 0.2f);
+            const float shelf = std::min(own.shore, reach * 0.5f);
+            const float profile = shelf > 0.0f ? 0.2f * Smooth(away / shelf) + 0.8f * Smooth((away - shelf) / std::max(reach - shelf, 1e-3f))
+                                               : Smooth(away / std::max(reach, 1e-3f));
+            return std::max(deepest * profile, 0.02f);
+        }
+        if (own.bed == WaterBed::Channel) {
+            // Its bank's slope goes on under the water, flat at `depth`.
+            return std::max(std::min(own.depth, away / std::max(own.bank_slope, 1e-3f)), 0.02f);
+        }
+        const float t = std::clamp(away / std::max(own.shore, 1e-3f), 0.0f, 1.0f);
+        return std::max(own.depth * t * t * (3.0f - 2.0f * t), 0.02f);
+    };
+    std::vector<std::uint8_t> under(water.size(), 0);
     for (int z = 0; z < depth; ++z) {
         for (int x = 0; x < width; ++x) {
             const size_t i = at(x, z);
@@ -845,33 +973,20 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
                 continue;
             }
             const Piece& one = pieces[static_cast<size_t>(piece[i])];
-            const WaterSettings& own = one.settings;
-            float dig = 0.0f;
-            if (own.bed == WaterBed::Natural) {
-                // A shelf `shore` meters wide down to a fifth of the depth, then down to the depth in the middle;
-                // never deeper than a fifth of the way from the shore to the middle, so a small pond is shallow.
-                const float reach = reach_of[static_cast<size_t>(piece[i])];
-                const float deepest = std::min(own.depth, reach * 0.2f);
-                const float shelf = std::min(own.shore, reach * 0.5f);
-                const float away = share[i];
-                const float profile = shelf > 0.0f ? 0.2f * Smooth(away / shelf) + 0.8f * Smooth((away - shelf) / std::max(reach - shelf, 1e-3f))
-                                                   : Smooth(away / std::max(reach, 1e-3f));
-                dig = std::max(deepest * profile, 0.02f);
-            } else if (own.bed == WaterBed::Channel) {
-                // Its bank's slope goes on under the water, flat at `depth`.
-                dig = std::max(std::min(own.depth, to_shore[i] * height.spacing / std::max(own.bank_slope, 1e-3f)), 0.02f);
-            } else {
-                const float t = std::clamp(to_shore[i] * height.spacing / std::max(own.shore, 1e-3f), 0.0f, 1.0f);
-                dig = std::max(own.depth * t * t * (3.0f - 2.0f * t), 0.02f);
+            const float dig = dig_at(static_cast<size_t>(piece[i]), one.settings.bed == WaterBed::Natural ? share[i] : to_shore[i] * height.spacing);
+            if (height.heights[i] < one.level - dig) {
+                under[i] = 1;  // the ground lies under its bed already: a dam's lake, not dug
             }
             height.heights[i] = std::min(height.heights[i], one.level - dig);
         }
     }
-    // Banks: the ground beside a lake with a bank comes down to its water by its slope (never raised).
-    // A lake drawn as a shape is measured from its outline itself, on both sides: above its water the bank rises from
-    // the outline, under it the bank's slope goes on, so the water's edge lies on the outline (not on the steps of the
-    // height grid); a lake from a mask from its points.
-    if (std::any_of(pieces.begin(), pieces.end(), [](const Piece& one) { return one.settings.bank > 0.0f; })) {
+    // Banks: the ground beside a lake comes down to its water by its bank's slope, as far up the hillside as it takes to
+    // meet the ground (no wall where a lake is dug into a slope), the crease where it meets the ground rounded. Where the
+    // ground around it is lower than its water, a dam: a crest `bank` (at least 0.2 m) above the water, 2 m wide, its
+    // outer side going down by the same slope. A lake drawn as a shape is measured from its outline itself, on both
+    // sides (above its water the bank rises from the outline, under it the slope goes on in a band at the edge), so the
+    // water's edge lies on the outline and not on the steps of the height grid; a lake from a mask from its points.
+    {
         const auto outline_distance = [&](const Piece& one, size_t i) {
             const std::vector<glm::vec2>& outline = input.shape_points[static_cast<size_t>(one.shape)];
             const glm::vec2 point(static_cast<float>(i % static_cast<size_t>(width)) * height.spacing, static_cast<float>(i / static_cast<size_t>(width)) * height.spacing);
@@ -886,25 +1001,125 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
         const auto has_outline = [&](const Piece& one) {
             return one.shape >= 0 && static_cast<size_t>(one.shape) < input.shape_points.size() && input.shape_points[static_cast<size_t>(one.shape)].size() >= 3;
         };
-        std::vector<int> nearest_piece;
-        const std::vector<float> to_water = ChamferDistanceFrom(width, depth, piece, nearest_piece);
-        for (size_t i = 0; i < to_water.size(); ++i) {
-            if (nearest_piece[i] < 0) {
-                continue;
-            }
-            const Piece& one = pieces[static_cast<size_t>(nearest_piece[i])];
-            if (!(one.settings.bank > 0.0f) || to_water[i] * height.spacing > kRiverBankReach + 2.0f * height.spacing) {
-                continue;
-            }
-            if (piece[i] >= 0) {
-                if (has_outline(one) && to_shore[i] * height.spacing <= kRiverBankReach) {
-                    height.heights[i] = std::min(height.heights[i], one.level - outline_distance(one, i) / one.settings.bank_slope);
+        const auto slope_of = [](const Piece& one) { return std::max(one.settings.bank_slope, 0.05f); };
+        const auto dam_slope = [&](const Piece& one) { return std::min(slope_of(one), 3.0f); };  // a dam's faces
+        // Each lake on its own, in a window around it as far as a bank reaches: its distance from its water, meters
+        // from its outline near it (exact) and from its points farther (the chamfer distance), blended between 8 and 12
+        // m. Lakes near each other each cut their banks, the lower cut stays: no step where their banks meet.
+        const int reach = static_cast<int>(std::ceil(kBankReach / height.spacing)) + 2;
+        struct Window {
+            int x0 = 0;
+            int z0 = 0;
+            int width = 0;
+            int depth = 0;
+            std::vector<float> points;  // chamfer distance from the lake's water, in points
+        };
+        const auto window_of = [&](size_t p) {
+            const Piece& one = pieces[p];
+            Window window;
+            window.x0 = std::max(one.x0 - reach, 0);
+            window.z0 = std::max(one.z0 - reach, 0);
+            window.width = std::min(one.x1 + reach, width - 1) - window.x0 + 1;
+            window.depth = std::min(one.z1 + reach, depth - 1) - window.z0 + 1;
+            std::vector<std::uint8_t> source(static_cast<size_t>(window.width) * static_cast<size_t>(window.depth), 0);
+            for (int z = 0; z < window.depth; ++z) {
+                for (int x = 0; x < window.width; ++x) {
+                    source[static_cast<size_t>(z) * static_cast<size_t>(window.width) + static_cast<size_t>(x)] = piece[at(window.x0 + x, window.z0 + z)] == static_cast<int>(p) ? 1 : 0;
                 }
+            }
+            window.points = ChamferDistance(window.width, window.depth, source, 1.0e9f);
+            return window;
+        };
+        const auto away_of = [&](const Piece& one, float points, size_t i) {
+            const float meters = points * height.spacing;
+            if (!has_outline(one) || meters > 12.0f) {
+                return meters;
+            }
+            const float exact = outline_distance(one, i);
+            return meters < 8.0f ? exact : glm::mix(exact, meters, Smooth((meters - 8.0f) / 4.0f));
+        };
+        // The banks: from the points beside each lake's water, up the ground as long as it stands above the bank.
+        for (size_t p = 0; p < pieces.size(); ++p) {
+            const Piece& one = pieces[p];
+            const float slope = slope_of(one);
+            const Window window = window_of(p);
+            const auto global = [&](size_t l) {
+                return at(window.x0 + static_cast<int>(l % static_cast<size_t>(window.width)), window.z0 + static_cast<int>(l / static_cast<size_t>(window.width)));
+            };
+            std::vector<std::uint8_t> cut(window.points.size(), 0);
+            std::vector<size_t> grow;
+            for (size_t l = 0; l < window.points.size(); ++l) {
+                if (window.points[l] <= 1.5f && piece[global(l)] < 0) {
+                    cut[l] = 1;
+                    grow.push_back(l);
+                }
+            }
+            while (!grow.empty()) {
+                const size_t l = grow.back();
+                grow.pop_back();
+                const size_t i = global(l);
+                const float meters = away_of(one, window.points[l], i);
+                const float line = one.level + BankRise(meters, slope, one.settings.bank);
+                if (height.heights[i] > line - 0.5f && meters <= kBankReach) {
+                    const int lx = static_cast<int>(l % static_cast<size_t>(window.width));
+                    const int lz = static_cast<int>(l / static_cast<size_t>(window.width));
+                    for (int dz = -1; dz <= 1; ++dz) {
+                        for (int dx = -1; dx <= 1; ++dx) {
+                            const int nx = lx + dx;
+                            const int nz = lz + dz;
+                            if (nx < 0 || nz < 0 || nx >= window.width || nz >= window.depth) {
+                                continue;
+                            }
+                            const size_t n = static_cast<size_t>(nz) * static_cast<size_t>(window.width) + static_cast<size_t>(nx);
+                            if (cut[n] == 0 && piece[global(n)] < 0) {
+                                cut[n] = 1;
+                                grow.push_back(n);
+                            }
+                        }
+                    }
+                }
+                // Rounded where it meets the ground, never at the water's edge (that would move the water).
+                height.heights[i] = SoftMin(height.heights[i], line, std::min(0.5f, 0.5f * meters / slope));
+            }
+        }
+        // The dams where the ground is lower than a lake's crest, after all the banks are cut.
+        for (size_t p = 0; p < pieces.size(); ++p) {
+            const Piece& one = pieces[p];
+            const float slope = slope_of(one);
+            const float crest = one.level + std::max(one.settings.bank, 0.2f);
+            const float crest_from = (crest - one.level) * slope;  // where the bank's slope reaches the crest
+            const Window window = window_of(p);
+            for (size_t l = 0; l < window.points.size(); ++l) {
+                const size_t i = at(window.x0 + static_cast<int>(l % static_cast<size_t>(window.width)), window.z0 + static_cast<int>(l / static_cast<size_t>(window.width)));
+                if (piece[i] >= 0 || window.points[l] * height.spacing > crest_from + 2.0f + (crest - height.heights[i]) * dam_slope(one) + 2.0f * height.spacing) {
+                    continue;
+                }
+                const float meters = away_of(one, window.points[l], i);
+                const float dam = meters <= crest_from + 2.0f ? std::min(one.level + meters / slope, crest) : crest - (meters - crest_from - 2.0f) / dam_slope(one);
+                height.heights[i] = std::max(height.heights[i], dam);
+            }
+        }
+        for (size_t i = 0; i < piece.size(); ++i) {
+            if (piece[i] < 0) {
                 continue;
             }
-            const float away = has_outline(one) ? outline_distance(one, i) : to_water[i] * height.spacing;
-            if (away <= kRiverBankReach) {
-                height.heights[i] = std::min(height.heights[i], one.level + away / one.settings.bank_slope);
+            const Piece& one = pieces[static_cast<size_t>(piece[i])];
+            {
+                // Under the water the bank's slope goes on in a band of a few points at the edge, no deeper than the bed
+                // is where the band ends: enough for the water's edge to lie on the outline, and the bed still only
+                // deepens from the shore (no trench along it, no pit).
+                const float band = 4.0f * height.spacing;
+                if (has_outline(one) && to_shore[i] * height.spacing <= band + 2.0f * height.spacing) {
+                    const float inside = outline_distance(one, i);
+                    const float deepest = dig_at(static_cast<size_t>(piece[i]), band);
+                    height.heights[i] = std::min(height.heights[i], one.level - std::min(inside / slope_of(one), deepest));
+                }
+                // A lake with its level given, over ground lower than its bed: the dam's face goes on under the water
+                // (1 in 3 at the gentlest) until it meets the ground, no wall under the water.
+                if (one.given && under[i] != 0 && has_outline(one) &&
+                    to_shore[i] * height.spacing <= (one.level - height.heights[i]) * dam_slope(one) + 2.0f * height.spacing) {
+                    height.heights[i] = std::max(height.heights[i], one.level - outline_distance(one, i) / dam_slope(one));
+                }
             }
         }
     }
@@ -924,7 +1139,9 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
     }
     // The water lies on the ground as the strokes leave it: what is lower than a lake's level and joined to it
     // is its water (four neighbors), what rises above it is dry. Without strokes and with levels from the
-    // shores that is the pieces themselves.
+    // shores that is the pieces themselves. Into a river's water and banks only where the river stands as high as the lake
+    // (a river the lake lifts: the lake backs up its valley, as above a dam), never where it runs lower (a river leaving
+    // a lake through its dam cuts its banks under the lake's level; the lake does not run out over them).
     HeightMap stroked;
     const HeightMap* ground = &height;
     if (std::any_of(input.strokes.begin(), input.strokes.end(), [](const std::shared_ptr<const LandStroke>& stroke) { return stroke->IsHeight(); })) {
@@ -957,7 +1174,7 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
                     continue;
                 }
                 const size_t n = at(nx, nz);
-                if (owner[n] < 0 && piece[n] < 0 && (river_of.empty() || river_of[n] < 0) && ground->heights[n] < level) {
+                if (owner[n] < 0 && piece[n] < 0 && (near_river.empty() || near_river[n] < 0 || near_level[n] >= level - 0.01f) && ground->heights[n] < level) {
                     owner[n] = static_cast<int>(p);
                     stack.push_back(n);
                 }
@@ -965,8 +1182,8 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
         }
     }
     // A river's water the same way, each point at the river's level beside it (the nearest place of its axis: a river
-    // falls, and water reached from upstream must not carry its level down a slope), or, past its banks, at the level
-    // of where it was reached from.
+    // falls, and water reached from upstream must not carry its level down a slope), and never past the reach of its
+    // own banks: its water does not run off over the land beyond (a river does not end in a flood).
     const int lake_count = static_cast<int>(pieces.size());
     std::vector<float> cell_level;
     if (!river_of.empty()) {
@@ -989,7 +1206,10 @@ void AddWater(TerrainMaps& maps, const WaterInput& input) {
                     continue;
                 }
                 const size_t n = at(nx, nz);
-                const float there = near_river[n] == owner[i] - lake_count ? near_level[n] : cell_level[i];
+                if (near_river[n] != owner[i] - lake_count) {
+                    continue;
+                }
+                const float there = near_level[n];
                 if (owner[n] < 0 && piece[n] < 0 && river_of[n] < 0 && ground->heights[n] < there) {
                     owner[n] = owner[i];
                     cell_level[n] = there;
@@ -1183,7 +1403,9 @@ bool LoadLevelLandHeights(const Level& level, TerrainMaps& maps, std::string& er
                 own.bank = shape.has_bank ? shape.bank : own.bank;
                 own.bank_slope = shape.has_bank_slope ? shape.bank_slope : own.bank_slope;
                 input.shape_settings.push_back(own);
-                input.shape_points.push_back(shape.kind == WaterKind::Lake ? shape.points : std::vector<glm::vec2>());
+                // A lake's outline as it is laid: its points, or the curve through them about every meter.
+                const std::vector<glm::vec2> outline = shape.kind == WaterKind::Lake ? GetLakeOutline(shape, std::max(height.spacing, 1.0f)) : std::vector<glm::vec2>();
+                input.shape_points.push_back(outline);
                 if (shape.kind == WaterKind::River) {
                     RiverInput river;
                     river.points = shape.points;
@@ -1193,9 +1415,9 @@ bool LoadLevelLandHeights(const Level& level, TerrainMaps& maps, std::string& er
                     input.rivers.push_back(river);
                     continue;
                 }
-                glm::vec2 low = shape.points[0];
-                glm::vec2 high = shape.points[0];
-                for (const glm::vec2& point : shape.points) {
+                glm::vec2 low = outline[0];
+                glm::vec2 high = outline[0];
+                for (const glm::vec2& point : outline) {
                     low = glm::min(low, point);
                     high = glm::max(high, point);
                 }
@@ -1208,9 +1430,9 @@ bool LoadLevelLandHeights(const Level& level, TerrainMaps& maps, std::string& er
                     for (int x = x0; x <= x1; ++x) {
                         const float px = static_cast<float>(x) * height.spacing;
                         bool inside = false;
-                        for (size_t a = 0, b = shape.points.size() - 1; a < shape.points.size(); b = a++) {
-                            const glm::vec2& p = shape.points[a];
-                            const glm::vec2& q = shape.points[b];
+                        for (size_t a = 0, b = outline.size() - 1; a < outline.size(); b = a++) {
+                            const glm::vec2& p = outline[a];
+                            const glm::vec2& q = outline[b];
                             if ((p.y > pz) != (q.y > pz) && px < (q.x - p.x) * (pz - p.y) / (q.y - p.y) + p.x) {
                                 inside = !inside;
                             }

@@ -21,20 +21,34 @@ struct LakeMesh {
     std::vector<std::uint32_t> indices;
 };
 
-// The squares of water (`square_points` map points on a side) with indices [first_column,
-// end_column) x [first_row, end_row) of the whole map's squares, one mesh per lake. Vertices
-// are relative to map point (corner_x, corner_z). `maps` may be a window that covers the squares.
+// The water of the lakes in the squares (`square_points` map points on a side) with indices [first_column, end_column)
+// x [first_row, end_row) of the whole map's squares, one mesh per lake. Vertices are relative to map point (corner_x,
+// corner_z). `maps` may be a window that covers the squares. A lake's water is drawn over each cell of the map whose
+// four points hold its level (its water and the points just past its shore, where the ground stands over it): it
+// reaches one point past the shore, under the bank, and never farther, so it does not hang over lower ground beyond
+// (2026-12-04; it was drawn by whole squares). The cells of a row are joined into strips.
 std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column, int first_row, int end_column, int end_row,
                                       int square_points, int corner_x, int corner_z) {
     std::vector<LakeMesh> meshes;
-    const float square_size = static_cast<float>(square_points) * maps.map_spacing;
     const int last_x = maps.map_first_x + maps.map_width - 1;
     const int last_z = maps.map_first_z + maps.map_depth - 1;
-    // A river's water is drawn by its ribbon (BuildRiverMesh), not by the lakes' squares.
+    // A river's water is drawn by its ribbon (BuildRiverMesh), not by the lakes' cells.
     const std::vector<float>* river = maps.FindMap("river");
+    const auto holds = [&](int x, int z, float level) {
+        if (x < maps.map_first_x || z < maps.map_first_z || x > last_x || z > last_z) {
+            return false;
+        }
+        const size_t m = static_cast<size_t>(z - maps.map_first_z) * static_cast<size_t>(maps.map_width) + static_cast<size_t>(x - maps.map_first_x);
+        const float there = maps.water_level[m];
+        return there != TerrainMaps::kNoWater && std::fabs(there - level) < 0.001f && (river == nullptr || (*river)[m] < 0.5f);
+    };
+    const int x_begin = first_column * square_points;
+    const int x_end = std::min(end_column * square_points, last_x);  // cells [x, x + 1)
+    const int z_begin = first_row * square_points;
+    const int z_end = std::min(end_row * square_points, last_z);
     for (size_t lake_index = 0; lake_index < maps.lakes.size(); ++lake_index) {
         const Lake& lake = maps.lakes[lake_index];
-        // Lakes at one level (two drawn on flat land) share the squares of that level: the first draws them.
+        // Lakes at one level (two drawn on flat land) share the cells of that level: the first draws them.
         bool drawn = false;
         for (size_t before = 0; before < lake_index && !drawn; ++before) {
             drawn = std::fabs(maps.lakes[before].level - lake.level) < 0.001f;
@@ -44,39 +58,35 @@ std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column,
         }
         LakeMesh mesh;
         mesh.lake = static_cast<int>(lake_index);
-        for (int row = first_row; row < end_row; ++row) {
-            for (int column = first_column; column < end_column; ++column) {
-                // The square holds this lake's water (its level, give or take a millimeter).
-                bool wet = false;
-                for (int z = row * square_points; z <= (row + 1) * square_points && z <= last_z && !wet; ++z) {
-                    for (int x = column * square_points; x <= (column + 1) * square_points && x <= last_x && !wet; ++x) {
-                        if (x < maps.map_first_x || z < maps.map_first_z) {
-                            continue;
-                        }
-                        const float level = maps.water_level[static_cast<size_t>(z - maps.map_first_z) * static_cast<size_t>(maps.map_width) +
-                                                             static_cast<size_t>(x - maps.map_first_x)];
-                        wet = level != TerrainMaps::kNoWater && std::fabs(level - lake.level) < 0.001f &&
-                              (river == nullptr || (*river)[static_cast<size_t>(z - maps.map_first_z) * static_cast<size_t>(maps.map_width) +
-                                                            static_cast<size_t>(x - maps.map_first_x)] < 0.5f);
-                    }
-                }
-                if (!wet) {
-                    continue;
-                }
-                const float x0 = static_cast<float>(column * square_points - corner_x) * maps.map_spacing;
-                const float z0 = static_cast<float>(row * square_points - corner_z) * maps.map_spacing;
-                const std::uint32_t first = static_cast<std::uint32_t>(mesh.vertices.size());
-                for (int corner = 0; corner < 4; ++corner) {
-                    MeshVertex vertex;
-                    vertex.position = {x0 + (corner & 1 ? square_size : 0.0f), 0.0f, z0 + (corner & 2 ? square_size : 0.0f)};
-                    vertex.normal = {0.0f, 1.0f, 0.0f};
-                    vertex.uv = {vertex.position.x, vertex.position.z};
-                    vertex.uv1 = vertex.uv;
-                    mesh.vertices.push_back(vertex);
-                }
-                // Counter-clockwise seen from above (+Y).
-                for (const std::uint32_t corner : {0u, 2u, 1u, 1u, 2u, 3u}) {
-                    mesh.indices.push_back(first + corner);
+        const auto strip = [&](int x0, int x1, int z) {
+            const float left = static_cast<float>(x0 - corner_x) * maps.map_spacing;
+            const float right = static_cast<float>(x1 - corner_x) * maps.map_spacing;
+            const float near_z = static_cast<float>(z - corner_z) * maps.map_spacing;
+            const float far_z = near_z + maps.map_spacing;
+            const std::uint32_t first = static_cast<std::uint32_t>(mesh.vertices.size());
+            for (int corner = 0; corner < 4; ++corner) {
+                MeshVertex vertex;
+                vertex.position = {corner & 1 ? right : left, 0.0f, corner & 2 ? far_z : near_z};
+                vertex.normal = {0.0f, 1.0f, 0.0f};
+                vertex.uv = {vertex.position.x, vertex.position.z};
+                vertex.uv1 = vertex.uv;
+                mesh.vertices.push_back(vertex);
+            }
+            // Counter-clockwise seen from above (+Y).
+            for (const std::uint32_t corner : {0u, 2u, 1u, 1u, 2u, 3u}) {
+                mesh.indices.push_back(first + corner);
+            }
+        };
+        for (int z = z_begin; z < z_end; ++z) {
+            int run = -1;
+            for (int x = x_begin; x <= x_end; ++x) {
+                const bool wet = x < x_end && holds(x, z, lake.level) && holds(x + 1, z, lake.level) && holds(x, z + 1, lake.level) &&
+                                 holds(x + 1, z + 1, lake.level);
+                if (wet && run < 0) {
+                    run = x;
+                } else if (!wet && run >= 0) {
+                    strip(run, x, z);
+                    run = -1;
                 }
             }
         }
@@ -159,6 +169,45 @@ LakeMesh BuildRiverMesh(const std::vector<River>& rivers, glm::vec2 low, glm::ve
         if (box_high.x < low.x || box_high.y < low.y || box_low.x > high.x || box_low.y > high.y) {
             continue;
         }
+        // How far each edge may lie from the axis: on the inside of a bend tighter than half the river's width no
+        // farther than nine tenths of the bend's radius, so the ribbon does not fold over itself there.
+        std::vector<glm::vec2> reach(stations.size());  // x: the left edge, y: the right edge
+        for (size_t i = 0; i < stations.size(); ++i) {
+            const float full = 0.5f * stations[i].width + 1.0f;
+            reach[i] = glm::vec2(full);
+            if (i == 0 || i + 1 == stations.size()) {
+                continue;
+            }
+            const glm::vec2 before = stations[i].position - stations[i - 1].position;
+            const glm::vec2 after = stations[i + 1].position - stations[i].position;
+            if (glm::length(before) < 1e-6f || glm::length(after) < 1e-6f) {
+                continue;
+            }
+            const float turn = std::acos(std::clamp(glm::dot(glm::normalize(before), glm::normalize(after)), -1.0f, 1.0f));
+            const float radius = 0.5f * (glm::length(before) + glm::length(after)) / std::max(turn, 1e-4f);
+            const float inner = std::min(full, std::max(0.9f * radius, 0.25f));
+            if (glm::dot(after, glm::vec2(-before.y, before.x)) > 0.0f) {
+                reach[i].x = inner;  // it turns to its left
+            } else {
+                reach[i].y = inner;
+            }
+        }
+        // The edges' points at the stations; an edge never goes back against the way the river runs (on the inside of
+        // a bend its points are held where they were until the axis has moved on past them).
+        std::vector<glm::vec2> left_edge(stations.size());
+        std::vector<glm::vec2> right_edge(stations.size());
+        for (size_t i = 0; i < stations.size(); ++i) {
+            left_edge[i] = stations[i].position + left[i] * reach[i].x;
+            right_edge[i] = stations[i].position - left[i] * reach[i].y;
+            if (i > 0) {
+                const glm::vec2 way = stations[i].position - stations[i - 1].position;
+                for (std::vector<glm::vec2>* side : {&left_edge, &right_edge}) {
+                    if (glm::dot((*side)[i] - (*side)[i - 1], way) < 0.0f) {
+                        (*side)[i] = (*side)[i - 1];
+                    }
+                }
+            }
+        }
         for (size_t i = 0; i + 1 < stations.size(); ++i) {
             const float a0 = along[i];
             const float a1 = along[i + 1];
@@ -171,7 +220,7 @@ LakeMesh BuildRiverMesh(const std::vector<River>& rivers, glm::vec2 low, glm::ve
                 RibbonPoint point;
                 point.half = 0.5f * glm::mix(stations[i].width, stations[i + 1].width, t);
                 point.left = glm::mix(left[i], left[i + 1], t);
-                point.position = glm::mix(stations[i].position, stations[i + 1].position, t) + point.left * (side * (point.half + 1.0f));
+                point.position = side > 0.0f ? glm::mix(left_edge[i], left_edge[i + 1], t) : glm::mix(right_edge[i], right_edge[i + 1], t);
                 point.level = glm::mix(stations[i].level, stations[i + 1].level, t);
                 point.across = side;
                 return point;

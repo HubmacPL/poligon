@@ -481,8 +481,10 @@ bool CookLand(const LandFromHeightMap& land, const std::string& name, std::uint6
 std::uint64_t HashLevelWorld(const Level& level, const std::vector<GroundLayer>& layers) {
     std::uint64_t hash = 1469598103934665603ull;
     // 2: the lake viewpoint, 3: the occlusion floor, 4: named maps and the land's source, 5: lakes of their
-    // own (the shapes' text, the bed) lying on the land with its height strokes.
-    const int format = 5;
+    // own (the shapes' text, the bed) lying on the land with its height strokes, 6: banks cut back up slopes, dams,
+    // rivers kept by their banks and coming down gently into the water they end in, 7: a lake backing up a river it
+    // lifts, not running out along one leaving it (2026-12-04).
+    const int format = 7;
     hash = HashBytes(hash, &format, sizeof(format));
     if (level.land_source == LevelLandSource::Generator) {
         const std::uint64_t generator = HashTerrainGeneratorSettings(level.terrain);

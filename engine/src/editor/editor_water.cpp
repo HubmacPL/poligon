@@ -190,8 +190,8 @@ bool FindPoint(const CommandCall& call, const char* argument, const WaterShape& 
     return true;
 }
 
-// level, depth, shore, bank, bank_slope and bed of a call; an empty value takes one away (the land's, or the level from
-// the shore).
+// level, depth, shore, bank, bank_slope, bed and outline of a call; an empty value takes one away (the land's, or the
+// level from the shore).
 bool SetLakeSettings(const CommandCall& call, WaterShape& shape, R& result) {
     for (const char* name : {"bank", "bank_slope"}) {
         if (!call.Has(name)) {
@@ -241,6 +241,11 @@ bool SetLakeSettings(const CommandCall& call, WaterShape& shape, R& result) {
         result.error.argument = "bed";
         return false;
     }
+    if (call.Has("outline") && !FindWaterOutline(call.Get("outline"), shape.outline)) {
+        result.Fail("an outline is straight or curved", {"straight", "curved"});
+        result.error.argument = "outline";
+        return false;
+    }
     return true;
 }
 
@@ -256,6 +261,8 @@ void EditorApp::AddWaterCommands() {
     bed.choices = {"default", "dish", "natural", "channel"};
     const CommandParameter bank = Argument("bank", "number", "meters its banks stand above its water; empty: the land's (land.water_bank)", false, "as it is");
     const CommandParameter bank_slope = Argument("bank_slope", "number", "meters across per meter down from its banks to the water; empty: the land's", false, "as it is");
+    CommandParameter outline = Argument("outline", "text", "straight (from point to point) or curved (a smooth curve through its points)", false, "as it is");
+    outline.choices = {"straight", "curved"};
     commands_.Add({"water.lakes", "Lakes", "The lakes drawn on the land, as their file's text, and the water the land has now (after land.build).", CommandKind::Query, {}, "",
                    [this](CommandCall&, R& result) {
                        std::vector<WaterShape> shapes;
@@ -274,9 +281,10 @@ void EditorApp::AddWaterCommands() {
                            json.Key("level").Text(shape.has_level ? FormatNumber(shape.level) : "");
                            json.Key("depth").Text(shape.has_depth ? FormatNumber(shape.depth) : "").Key("shore").Text(shape.has_shore ? FormatNumber(shape.shore) : "");
                            json.Key("bank").Text(shape.has_bank ? FormatNumber(shape.bank) : "").Key("bank_slope").Text(shape.has_bank_slope ? FormatNumber(shape.bank_slope) : "");
-                           json.Key("bed").Text(GetWaterBedName(shape.bed)).Key("area").Number(static_cast<double>(area)).EndObject();
+                           json.Key("bed").Text(GetWaterBedName(shape.bed)).Key("outline").Text(GetWaterOutlineName(shape.outline));
+                           json.Key("area").Number(static_cast<double>(area)).EndObject();
                            result.message += (i > 0 ? "\n" : "") + std::string("lake ") + std::to_string(i) + ": " + std::to_string(shape.points.size()) + " points, " +
-                                             FormatNumber(area / 10000.0f) + " ha drawn, bed " + GetWaterBedName(shape.bed);
+                                             FormatNumber(area / 10000.0f) + " ha drawn, bed " + GetWaterBedName(shape.bed) + ", " + GetWaterOutlineName(shape.outline);
                        }
                        json.EndArray().Key("text").Text(document_.GetWaterText());
                        // The water there is: it fills ground lower than its level joined to it.
@@ -305,11 +313,17 @@ void EditorApp::AddWaterCommands() {
                         natural.initial = "natural";
                         return natural;
                     }(),
-                    Argument("bank", "number", "meters its banks stand above its water", false, "0.3"), Argument("bank_slope", "number", "meters across per meter down", false, "8")},
+                    Argument("bank", "number", "meters its banks stand above its water", false, "0.3"), Argument("bank_slope", "number", "meters across per meter down", false, "8"),
+                    [&outline]() {
+                        CommandParameter curved = outline;
+                        curved.initial = "curved";
+                        return curved;
+                    }()},
                    "", [this](CommandCall& call, R& result) {
                        std::vector<WaterShape> shapes;
                        WaterShape shape;
                        shape.bed = WaterBed::Natural;
+                       shape.outline = WaterOutline::Curved;  // a natural shore from the points clicked
                        // A gentle way down to a lake drawn here, its water a little under the land.
                        shape.has_bank = shape.has_bank_slope = true;
                        shape.bank = 0.3f;
@@ -333,8 +347,8 @@ void EditorApp::AddWaterCommands() {
                                         FormatNumber(GetWaterShapeArea(shape) / 10000.0f) + " ha";
                        result.data = JsonWriter().BeginObject().Key("index").Integer(index).EndObject().GetText();
                    }});
-    commands_.Add({"water.set_lake", "Lake's settings", "A lake's level, depth, shore and bed; an empty value gives it back to the land's (the level: from its shore).",
-                   CommandKind::Change, {lake, level, depth, shore, bed, bank, bank_slope}, "", [this](CommandCall& call, R& result) {
+    commands_.Add({"water.set_lake", "Lake's settings", "A lake's level, depth, shore, bed, banks and outline; an empty value gives it back to the land's (the level: from its shore).",
+                   CommandKind::Change, {lake, level, depth, shore, bed, bank, bank_slope, outline}, "", [this](CommandCall& call, R& result) {
                        std::vector<WaterShape> shapes;
                        size_t index = 0;
                        if (!ReadLakes(document_, shapes, result) || !FindLake(call, shapes, index, result) || !SetLakeSettings(call, shapes[index], result)) {
@@ -513,6 +527,9 @@ void EditorApp::AddRiverCommands() {
                                if (made.raised > 0.05f) {
                                    result.message += "\n  the water it ends in stands higher than its banks would have it: lifted up to " + FormatNumber(made.raised) +
                                                      " m (it would flow uphill; give it levels, or lower that water)";
+                               }
+                               if (GetTightestBend(made) < 1.0f) {
+                                   result.message += "\n  a bend tighter than half its width (its inner bank is pinched there): more points, or a wider curve";
                                }
                                if (drawn > 0.0f && made.area > 2.0f * drawn) {
                                    result.message += "\n  its water spread past its banks: " + FormatNumber(made.area / 10000.0f) + " ha in place of " + FormatNumber(drawn / 10000.0f) +
@@ -771,8 +788,12 @@ bool EditorApp::WaterInScene(const Camera& camera, const ImVec2& corner, const I
         if (shapes[i].kind == WaterKind::River) {
             river_lines(points, widths, is_selected ? chosen : outline, is_selected ? IM_COL32(255, 220, 80, 140) : IM_COL32(80, 170, 255, 120), is_selected ? 2.5f : 1.5f);
         } else {
-            for (size_t a = 0; a < points.size(); ++a) {
-                line(points[a], points[(a + 1) % points.size()], is_selected ? chosen : outline, is_selected ? 2.5f : 1.5f);
+            // The outline as the land lays it: straight, or the curve through its points.
+            WaterShape shown = shapes[i];
+            shown.points = points;
+            const std::vector<glm::vec2> path = GetLakeOutline(shown, 3.0f);
+            for (size_t a = 0; a < path.size(); ++a) {
+                line(path[a], path[(a + 1) % path.size()], is_selected ? chosen : outline, is_selected ? 2.5f : 1.5f);
             }
         }
     }
@@ -794,13 +815,24 @@ bool EditorApp::WaterInScene(const Camera& camera, const ImVec2& corner, const I
             }
             river_lines(shown, std::vector<float>(shown.size(), width), chosen, IM_COL32(255, 220, 80, 140), 2.5f);
         } else {
-            for (size_t a = 0; a + 1 < points.size(); ++a) {
-                line(points[a], points[a + 1], chosen, 2.5f);
+            // A new lake's outline is curved (water.add_lake): the curve through the points and the mouse, closed faintly.
+            std::vector<glm::vec2> shown = points;
+            if (over && !points.empty()) {
+                shown.push_back(at);
             }
-            if (!points.empty() && over) {
-                line(points.back(), at, chosen, 1.5f);
-                if (points.size() >= 2) {
-                    line(at, points.front(), IM_COL32(255, 220, 80, 110), 1.0f);
+            if (shown.size() >= 3) {
+                WaterShape lake;
+                lake.outline = WaterOutline::Curved;
+                lake.points = shown;
+                std::vector<int> segments;
+                const std::vector<glm::vec2> path = GetLakeOutline(lake, 3.0f, &segments);
+                for (size_t a = 0; a < path.size(); ++a) {
+                    const bool closing = segments[a] + 1 >= static_cast<int>(shown.size());
+                    line(path[a], path[(a + 1) % path.size()], closing ? IM_COL32(255, 220, 80, 110) : chosen, closing ? 1.0f : 2.5f);
+                }
+            } else {
+                for (size_t a = 0; a + 1 < shown.size(); ++a) {
+                    line(shown[a], shown[a + 1], chosen, 2.5f);
                 }
             }
         }
@@ -901,10 +933,9 @@ bool EditorApp::WaterInScene(const Camera& camera, const ImVec2& corner, const I
                 std::vector<float> widths;
                 curve(points, shape.widths, path, widths, segment_of);
             } else {
-                path.push_back(points.front());
-                for (size_t a = 0; a < points.size(); ++a) {
-                    segment_of.push_back(static_cast<int>(a));
-                }
+                path = GetLakeOutline(shape, 3.0f, &segment_of);
+                path.push_back(path.front());
+                segment_of.push_back(segment_of.back());
             }
             for (size_t a = 0; a + 1 < path.size() && hovered_line < 0; ++a) {
                 ImVec2 p;

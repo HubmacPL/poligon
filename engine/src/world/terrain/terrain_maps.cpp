@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 
 namespace poligon {
 
@@ -165,6 +166,23 @@ float GetRiverLength(const River& river) {
         length += glm::length(river.stations[i].position - river.stations[i - 1].position);
     }
     return length;
+}
+
+float GetTightestBend(const River& river) {
+    float tightest = std::numeric_limits<float>::infinity();
+    for (size_t i = 1; i + 1 < river.stations.size(); ++i) {
+        const glm::vec2 before = river.stations[i].position - river.stations[i - 1].position;
+        const glm::vec2 after = river.stations[i + 1].position - river.stations[i].position;
+        if (glm::length(before) < 1e-6f || glm::length(after) < 1e-6f) {
+            continue;
+        }
+        const float turn = std::acos(std::clamp(glm::dot(glm::normalize(before), glm::normalize(after)), -1.0f, 1.0f));
+        if (turn > 1e-4f) {
+            const float radius = 0.5f * (glm::length(before) + glm::length(after)) / turn;
+            tightest = std::min(tightest, radius / std::max(0.5f * river.stations[i].width, 1e-3f));
+        }
+    }
+    return tightest;
 }
 
 std::uint64_t HashTerrainMaps(const TerrainMaps& maps) {

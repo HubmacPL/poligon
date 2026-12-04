@@ -657,10 +657,15 @@ void EditorLand::FinishQuickBuild(const glm::dvec3& camera_position, const Graph
     shown_strokes_ = next_strokes_;
     shown_live_ = false;
     build_ = Build::None;
+    // All of it: the world file and its patches' folder (copying the world file alone left the land's folder with new
+    // water over old heights, read by the next opening and by Play).
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(quick_folder_, ec)) {
+        const std::filesystem::path target = std::filesystem::path(folder_) / entry.path().filename();
         if (entry.is_regular_file(ec)) {
-            std::filesystem::copy_file(entry.path(), std::filesystem::path(folder_) / entry.path().filename(), std::filesystem::copy_options::overwrite_existing, ec);
+            std::filesystem::copy_file(entry.path(), target, std::filesystem::copy_options::overwrite_existing, ec);
+        } else if (entry.is_directory(ec)) {
+            std::filesystem::copy(entry.path(), target, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
         }
     }
 }
@@ -1105,6 +1110,9 @@ void EditorLand::RiversInTab(const std::vector<WaterShape>& shapes, const std::v
             if (made.raised > 0.05f) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "the water it ends in stands higher: lifted up to %.2f m (it would flow uphill)", static_cast<double>(made.raised));
             }
+            if (GetTightestBend(made) < 1.0f) {
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "a bend tighter than half its width: its inner bank is pinched there");
+            }
             if (made.area > 2.0f * GetWaterShapeArea(shape)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "its water spread past its banks: a level above them fills the ground lower than it");
             }
@@ -1143,8 +1151,8 @@ void EditorLand::WaterTab() {
             const WaterShape& shape = shapes[lake_shapes[i]];
             const std::string index = std::to_string(i);
             char label[96];
-            std::snprintf(label, sizeof(label), "lake %d: %d points, %.2f ha, %s bed", static_cast<int>(i), static_cast<int>(shape.points.size()),
-                          static_cast<double>(GetWaterShapeArea(shape) / 10000.0f), GetWaterBedName(shape.bed));
+            std::snprintf(label, sizeof(label), "lake %d: %d points, %.2f ha, %s bed, %s", static_cast<int>(i), static_cast<int>(shape.points.size()),
+                          static_cast<double>(GetWaterShapeArea(shape) / 10000.0f), GetWaterBedName(shape.bed), GetWaterOutlineName(shape.outline));
             ImGui::PushID(static_cast<int>(i));
             ui_.Selectable("water.select", {{"lake", selected_lake_ == static_cast<int>(i) ? "-1" : index}}, label, selected_lake_ == static_cast<int>(i));
             if (selected_lake_ == static_cast<int>(i)) {
@@ -1172,6 +1180,12 @@ void EditorLand::WaterTab() {
                 if (ImGui::BeginCombo("bed", GetWaterBedName(shape.bed))) {
                     for (const char* bed : {"default", "dish", "natural", "channel"}) {
                         ui_.Selectable("water.set_lake", {{"lake", index}, {"bed", bed}}, bed, std::string(bed) == GetWaterBedName(shape.bed));
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::BeginCombo("outline", GetWaterOutlineName(shape.outline))) {
+                    for (const char* outline : {"straight", "curved"}) {
+                        ui_.Selectable("water.set_lake", {{"lake", index}, {"outline", outline}}, outline, std::string(outline) == GetWaterOutlineName(shape.outline));
                     }
                     ImGui::EndCombo();
                 }

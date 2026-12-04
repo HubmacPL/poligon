@@ -128,6 +128,13 @@ bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, 
             }
             (key == "depth" ? parsed.back().has_depth : parsed.back().has_shore) = true;
             (key == "depth" ? parsed.back().depth : parsed.back().shore) = value;
+        } else if (key == "outline") {
+            if (parsed.empty() || parsed.back().kind != WaterKind::Lake) {
+                return fail("\"outline\" belongs to a \"water\" (a river's axis is always a curve)");
+            }
+            if (values.size() != 1 || !FindWaterOutline(values[0], parsed.back().outline)) {
+                return fail("\"outline\" is straight or curved");
+            }
         } else if (key == "bed") {
             if (parsed.empty()) {
                 return fail("\"bed\" before any \"water\"");
@@ -175,6 +182,20 @@ const char* GetWaterBedName(WaterBed bed) {
     return bed == WaterBed::Dish ? "dish" : bed == WaterBed::Natural ? "natural" : bed == WaterBed::Channel ? "channel" : "default";
 }
 
+const char* GetWaterOutlineName(WaterOutline outline) {
+    return outline == WaterOutline::Curved ? "curved" : "straight";
+}
+
+bool FindWaterOutline(const std::string& name, WaterOutline& outline) {
+    for (const WaterOutline each : {WaterOutline::Straight, WaterOutline::Curved}) {
+        if (name == GetWaterOutlineName(each)) {
+            outline = each;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool FindWaterBed(const std::string& name, WaterBed& bed) {
     for (const WaterBed each : {WaterBed::Default, WaterBed::Dish, WaterBed::Natural, WaterBed::Channel}) {
         if (name == GetWaterBedName(each)) {
@@ -205,6 +226,9 @@ std::string WriteWaterShapes(const std::vector<WaterShape>& shapes) {
         if (shape.bed != WaterBed::Default) {
             text += std::string("bed ") + GetWaterBedName(shape.bed) + "\n";
         }
+        if (!river && shape.outline == WaterOutline::Curved) {
+            text += "outline curved\n";
+        }
         for (size_t i = 0; i < shape.points.size(); ++i) {
             text += "point " + FormatNumber(shape.points[i].x) + " " + FormatNumber(shape.points[i].y);
             text += river && i < shape.widths.size() ? " " + FormatNumber(shape.widths[i]) + "\n" : std::string("\n");
@@ -227,10 +251,10 @@ float GetWaterShapeArea(const WaterShape& shape) {
     if (shape.points.size() < 3) {
         return 0.0f;
     }
+    const std::vector<glm::vec2> outline = GetLakeOutline(shape);
     double twice = 0.0;
-    for (size_t a = 0, b = shape.points.size() - 1; a < shape.points.size(); b = a++) {
-        twice += static_cast<double>(shape.points[b].x) * static_cast<double>(shape.points[a].y) -
-                 static_cast<double>(shape.points[a].x) * static_cast<double>(shape.points[b].y);
+    for (size_t a = 0, b = outline.size() - 1; a < outline.size(); b = a++) {
+        twice += static_cast<double>(outline[b].x) * static_cast<double>(outline[a].y) - static_cast<double>(outline[a].x) * static_cast<double>(outline[b].y);
     }
     return static_cast<float>(std::fabs(twice) * 0.5);
 }
@@ -248,19 +272,10 @@ bool LoadWaterShapes(const std::string& path, std::vector<WaterShape>& shapes, s
     return true;
 }
 
-glm::vec2 RiverCurvePoint(const std::vector<glm::vec2>& points, size_t segment, float t) {
-    const size_t count = points.size();
-    if (count == 0) {
-        return glm::vec2(0.0f);
-    }
-    if (count == 1 || segment + 1 >= count) {
-        return points[std::min(segment, count - 1)];
-    }
-    const glm::vec2 p1 = points[segment];
-    const glm::vec2 p2 = points[segment + 1];
-    // Past the ends, the curve goes on straight: the point mirrored.
-    const glm::vec2 p0 = segment > 0 ? points[segment - 1] : 2.0f * p1 - p2;
-    const glm::vec2 p3 = segment + 2 < count ? points[segment + 2] : 2.0f * p2 - p1;
+namespace {
+
+// The centripetal Catmull-Rom curve from p1 to p2, `t` from 0 to 1, with p0 before and p3 after.
+glm::vec2 CurveBetween(glm::vec2 p0, glm::vec2 p1, glm::vec2 p2, glm::vec2 p3, float t) {
     // Centripetal: knots by the square root of the distance (Barry and Goldman's pyramid).
     const auto knot = [](glm::vec2 a, glm::vec2 b) { return std::max(std::sqrt(glm::length(b - a)), 1e-4f); };
     const float t0 = 0.0f;
@@ -276,6 +291,60 @@ glm::vec2 RiverCurvePoint(const std::vector<glm::vec2>& points, size_t segment, 
     return (t2 - u) / (t2 - t1) * b1 + (u - t1) / (t2 - t1) * b2;
 }
 
+} // namespace
+
+glm::vec2 RiverCurvePoint(const std::vector<glm::vec2>& points, size_t segment, float t) {
+    const size_t count = points.size();
+    if (count == 0) {
+        return glm::vec2(0.0f);
+    }
+    if (count == 1 || segment + 1 >= count) {
+        return points[std::min(segment, count - 1)];
+    }
+    const glm::vec2 p1 = points[segment];
+    const glm::vec2 p2 = points[segment + 1];
+    // Past the ends, the curve goes on straight: the point mirrored.
+    const glm::vec2 p0 = segment > 0 ? points[segment - 1] : 2.0f * p1 - p2;
+    const glm::vec2 p3 = segment + 2 < count ? points[segment + 2] : 2.0f * p2 - p1;
+    return CurveBetween(p0, p1, p2, p3, t);
+}
+
+glm::vec2 LakeCurvePoint(const std::vector<glm::vec2>& points, size_t segment, float t) {
+    const size_t count = points.size();
+    if (count < 3) {
+        return count == 0 ? glm::vec2(0.0f) : points[std::min(segment, count - 1)];
+    }
+    const size_t i = segment % count;
+    return CurveBetween(points[(i + count - 1) % count], points[i], points[(i + 1) % count], points[(i + 2) % count], t);
+}
+
+std::vector<glm::vec2> GetLakeOutline(const WaterShape& shape, float step, std::vector<int>* segments) {
+    if (segments != nullptr) {
+        segments->clear();
+    }
+    if (shape.outline != WaterOutline::Curved || shape.points.size() < 3) {
+        if (segments != nullptr) {
+            for (size_t a = 0; a < shape.points.size(); ++a) {
+                segments->push_back(static_cast<int>(a));
+            }
+        }
+        return shape.points;
+    }
+    std::vector<glm::vec2> outline;
+    const size_t count = shape.points.size();
+    for (size_t a = 0; a < count; ++a) {
+        const float chord = glm::length(shape.points[(a + 1) % count] - shape.points[a]);
+        const int samples = std::clamp(static_cast<int>(std::ceil(chord / std::max(step, 0.1f))), 4, 64);
+        for (int k = 0; k < samples; ++k) {
+            outline.push_back(LakeCurvePoint(shape.points, a, static_cast<float>(k) / static_cast<float>(samples)));
+            if (segments != nullptr) {
+                segments->push_back(static_cast<int>(a));
+            }
+        }
+    }
+    return outline;
+}
+
 LandStrokes FindWaterStrokes(const std::vector<WaterShape>& shapes, bool has_mask, const LandStrokes& strokes, float margin) {
     LandStrokes found;
     std::vector<std::pair<glm::vec2, glm::vec2>> boxes;
@@ -283,10 +352,14 @@ LandStrokes FindWaterStrokes(const std::vector<WaterShape>& shapes, bool has_mas
         glm::vec2 low(1.0e30f);
         glm::vec2 high(-1.0e30f);
         float widest = 0.0f;
-        for (size_t i = 0; i < shape.points.size(); ++i) {
-            low = glm::min(low, shape.points[i]);
-            high = glm::max(high, shape.points[i]);
-            widest = std::max(widest, i < shape.widths.size() ? shape.widths[i] : 0.0f);
+        // A curved outline bows out past its points.
+        const std::vector<glm::vec2> outline = shape.kind == WaterKind::Lake ? GetLakeOutline(shape) : shape.points;
+        for (const glm::vec2& point : outline) {
+            low = glm::min(low, point);
+            high = glm::max(high, point);
+        }
+        for (size_t i = 0; i < shape.widths.size(); ++i) {
+            widest = std::max(widest, shape.widths[i]);
         }
         // A river's water and its banks reach beyond its axis.
         const float reach = margin + (shape.kind == WaterKind::River ? 0.5f * widest + kRiverBankReach : 0.0f);

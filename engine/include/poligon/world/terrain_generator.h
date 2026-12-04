@@ -120,6 +120,9 @@ struct River {
 };
 // Its length along the axis, meters.
 float GetRiverLength(const River& river);
+// The radius of a river's tightest bend over its half width there (infinity when straight): below 1 the bend is
+// tighter than the river is wide, its inner bank is pinched and its water drawn narrower there.
+float GetTightestBend(const River& river);
 
 // A map of the land under a name of its own, on TerrainMaps' map grid: what an import gives
 // ("forest", "field", 0 to 1 from a mask), next to the generator's maps.

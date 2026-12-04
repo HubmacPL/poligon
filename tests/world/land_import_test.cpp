@@ -156,6 +156,119 @@ bool SameMaps(const poligon::TerrainMaps& a, const poligon::TerrainMaps& b) {
 
 } // namespace
 
+// Water on sloping land (2026-12-04): a lake dug into a hillside has slopes, not walls, as far as they take; a lake
+// with a level over its low side is held by a dam; a river ending on a slope does not flood the land below it; a river
+// comes down into the lake it ends in gently; nowhere a step between neighbouring points.
+void CheckSlopes(const fs::path& folder) {
+    using test::Expect;
+    std::string error;
+    const int side = 513;
+    std::vector<std::uint16_t> heights(static_cast<size_t>(side) * side);
+    const auto ground_at = [](float x, float z) {
+        return z < 256.0f ? 5.0f + 0.15f * x : 10.0f + 0.01f * (512.0f - x) + 0.08f * std::fabs(z - 384.0f);
+    };
+    for (int z = 0; z < side; ++z) {
+        for (int x = 0; x < side; ++x) {
+            heights[static_cast<size_t>(z) * side + static_cast<size_t>(x)] = static_cast<std::uint16_t>(std::lround(ground_at(static_cast<float>(x), static_cast<float>(z)) * 100.0f));
+        }
+    }
+    WritePng16(folder / "slopes.png", side, side, heights);
+    std::ofstream(folder / "slopes.txt", std::ios::binary)
+        << "poligon-water 1\n"
+           "water\nbank 0.3\nbank_slope 8\nbed natural\npoint 150 60\npoint 250 60\npoint 250 180\npoint 150 180\n"  // into the hillside, a bank
+           "water\npoint 320 60\npoint 420 60\npoint 420 180\npoint 320 180\n"                                         // into the hillside, no bank
+           "water 20\nbank 0.5\nbank_slope 3\npoint 40 120\npoint 100 120\npoint 100 200\npoint 40 200\n"        // a level over its low side
+           "water\nbank 0.3\nbank_slope 8\nbed natural\npoint 440 340\npoint 510 340\npoint 510 430\npoint 440 430\n"  // in the valley
+           "river\nbank 0.5\nbank_slope 2\nbed channel\ndepth 1.5\npoint 20 384 20\npoint 150 384 20\npoint 260 384 20\npoint 460 384 20\n"
+           "river\nbank 0.5\nbank_slope 2\nbed channel\ndepth 1.5\npoint 300 470 6\npoint 400 470 6\n"  // ends on a slope
+           "river\nbank 0.5\nbank_slope 2\nbed channel\ndepth 1.5\npoint 40 470 16\npoint 120 470 16\npoint 150 455 16\npoint 120 440 16\npoint 40 440 16\n";  // a hairpin
+    poligon::Level level;
+    Expect(poligon::ParseLevel("poligon-level 1\nland heights\nland.heights slopes.png\nland.scale 0.01\nland.water slopes.txt\nworld tests/slopes\n"
+                               "world.patch_size 256\nworld.background_spacing 32\nplayer_start 10 10 0\n",
+                               level, error, poligon::GetLevelLandWords()),
+           "a level on sloping land is read");
+    level.folder = folder.string();
+    poligon::TerrainMaps maps;
+    const bool loaded = poligon::LoadLevelLandHeights(level, maps, error);
+    Expect(loaded && maps.lakes.size() == 4 && maps.rivers.size() == 3,
+           ("its land is read: " + std::to_string(loaded) + ", " + std::to_string(maps.height.width) + " wide, " + std::to_string(maps.lakes.size()) + " lakes, " + std::to_string(maps.rivers.size()) + " rivers " + error).c_str());
+    if (maps.lakes.size() != 4 || maps.rivers.size() != 3) {
+        return;
+    }
+    const poligon::HeightMap& ground = maps.height;
+    float step = 0.0f;
+    int step_x = 0;
+    int step_z = 0;
+    for (int z = 0; z + 1 < side; ++z) {
+        for (int x = 0; x + 1 < side; ++x) {
+            if ((z >= 250 && z <= 262) || (x >= 125 && x <= 155 && z >= 445 && z <= 465)) {
+                continue;  // where the two lands of the test meet; the inside of the hairpin, pinched (it is told)
+            }
+            const float here = ground.heights[static_cast<size_t>(z) * side + static_cast<size_t>(x)];
+            for (const float there : {ground.heights[static_cast<size_t>(z) * side + static_cast<size_t>(x + 1)], ground.heights[static_cast<size_t>(z + 1) * side + static_cast<size_t>(x)]}) {
+                if (std::fabs(there - here) > step) {
+                    step = std::fabs(there - here);
+                    step_x = x;
+                    step_z = z;
+                }
+            }
+        }
+    }
+    std::printf("  slopes: largest step %.3f m at %d %d\n", static_cast<double>(step), step_x, step_z);
+    for (size_t i = 0; i < maps.lakes.size(); ++i) {
+        std::printf("  lake %zu: level %.2f, %.0f m2, deepest %.2f\n", i, static_cast<double>(maps.lakes[i].level), static_cast<double>(maps.lakes[i].area), static_cast<double>(maps.lakes[i].max_depth));
+    }
+    for (size_t r = 0; r < maps.rivers.size(); ++r) {
+        const poligon::River& river = maps.rivers[r];
+        float fall = 0.0f;
+        for (size_t k = 1; k < river.stations.size(); ++k) {
+            const float run = glm::length(river.stations[k].position - river.stations[k - 1].position);
+            fall = std::max(fall, (river.stations[k - 1].level - river.stations[k].level) / std::max(run, 1e-3f));
+        }
+        std::printf("  river %zu: %.2f to %.2f, %.0f m2, steepest fall %.3f\n", r, static_cast<double>(river.stations.front().level), static_cast<double>(river.stations.back().level),
+                    static_cast<double>(river.area), static_cast<double>(fall));
+        if (r == 0) {
+            Expect(fall < 0.04f, "the river comes down into the lake it ends in gently (its drop spread out, no step at its mouth)");
+        } else if (r == 2) {
+            std::printf("  hairpin: tightest bend %.2f, ground at its axis %.2f under its level %.2f\n", static_cast<double>(poligon::GetTightestBend(river)),
+                        static_cast<double>(ground.GetHeight(100.0f, 470.0f)), static_cast<double>(river.stations[river.stations.size() / 4].level));
+            Expect(poligon::GetTightestBend(river) < 1.0f && ground.GetHeight(100.0f, 470.0f) < river.stations[river.stations.size() / 4].level - 1.0f,
+                   "a hairpin is laid: its channel dug, its bend told as tighter than half its width");
+        } else {
+            Expect(river.area < 3.0f * 6.0f * 100.0f, "a river ending on a slope does not flood the land below it");
+        }
+    }
+    Expect(step < 1.2f, "nowhere a step between neighbouring points: banks cut back up the hillside (at most 1 in 1.5), no walls");
+    const poligon::Lake& no_bank = maps.lakes[1];
+    Expect(ground.GetHeight(423.0f, 120.0f) < no_bank.level + 2.0f && ground.GetHeight(380.0f, 179.0f) < no_bank.level,
+           "a lake dug into the hillside without a bank: the ground beside it comes down to its water, no wall");
+    const poligon::Lake& dammed = maps.lakes[2];
+    Expect(dammed.level == 20.0f && dammed.area > 0.9f * 60.0f * 80.0f && ground.GetHeight(38.0f, 160.0f) > 20.2f && ground.GetHeight(30.0f, 160.0f) < 20.0f,
+           "a lake with its level over its low side is held by a dam: its crest over the water, its outer side going down");
+
+    // A reservoir: a lake in the valley with its level over the valley's floor lifts the river ending in it, and backs up
+    // its valley beside the river (no river standing over its banks); a river leaving a dammed lake does not drain it.
+    std::ofstream(folder / "reservoir.txt", std::ios::binary)
+        << "poligon-water 1\n"
+           "water 13\nbank 0.5\nbank_slope 3\npoint 440 340\npoint 510 340\npoint 510 430\npoint 440 430\n"
+           "river\nbank 0.5\nbank_slope 2\nbed channel\ndepth 1.5\npoint 200 384 10\npoint 470 384 10\n"
+           "water 20\nbank 0.5\nbank_slope 3\npoint 40 120\npoint 100 120\npoint 100 200\npoint 40 200\n"
+           "river\nbank 0.5\nbank_slope 2\nbed channel\ndepth 1\npoint 80 160 6\npoint 160 160 6\n";
+    poligon::Level reservoir_level = level;
+    reservoir_level.land.water = "reservoir.txt";
+    poligon::TerrainMaps reservoir;
+    Expect(poligon::LoadLevelLandHeights(reservoir_level, reservoir, error) && reservoir.lakes.size() == 2 && reservoir.rivers.size() == 2, "a reservoir's land is read");
+    if (reservoir.lakes.size() == 2 && reservoir.rivers.size() == 2) {
+        const poligon::Lake& backed = reservoir.lakes[0].level == 13.0f ? reservoir.lakes[0] : reservoir.lakes[1];
+        const poligon::Lake& held = reservoir.lakes[0].level == 13.0f ? reservoir.lakes[1] : reservoir.lakes[0];
+        std::printf("  reservoir: %.0f m2 (drawn 6300), river lifted %.2f, depth beside the river at x 420 %.2f; dammed lake %.0f m2\n", static_cast<double>(backed.area),
+                    static_cast<double>(reservoir.rivers[0].raised), static_cast<double>(reservoir.GetWaterDepth(420.0f, 392.0f)), static_cast<double>(held.area));
+        Expect(reservoir.rivers[0].raised > 0.5f && backed.area > 6300.0f && reservoir.GetWaterDepth(420.0f, 392.0f) > 0.0f,
+               "the reservoir lifts the river and backs up its valley beside it");
+        Expect(held.area < 1.1f * 60.0f * 80.0f, "a river leaving a dammed lake does not drain it over the land");
+    }
+}
+
 // Rivers: their lines, levels on sloping land, joins, given levels on flat land, banks, a curved axis, a mouth in a lake.
 void CheckRivers(const fs::path& folder) {
     using test::Expect;
@@ -299,6 +412,40 @@ void CheckRivers(const fs::path& folder) {
                    off_chord > 1.0f,
                "a river's axis is a curve through its points, bowing off the straight line between them");
     }
+    // --- A lake's outline straight or curved (2026-12-04) ---
+    {
+        const char* text = "poligon-water 1\nwater\noutline curved\npoint 300 100\npoint 400 100\npoint 400 200\npoint 300 200\nwater\npoint 100 100\npoint 200 100\npoint 200 200\npoint 100 200\n";
+        std::vector<poligon::WaterShape> shapes;
+        Expect(poligon::ParseWaterShapes(text, shapes, error) && shapes.size() == 2 && shapes[0].outline == poligon::WaterOutline::Curved &&
+                   shapes[1].outline == poligon::WaterOutline::Straight && poligon::WriteWaterShapes(shapes) == text,
+               "a lake's outline, curved or straight (the default, not written), is read and written back");
+        std::vector<poligon::WaterShape> wrong;
+        Expect(!poligon::ParseWaterShapes("poligon-water 1\nriver\noutline curved\npoint 0 0 4\npoint 10 0 4\n", wrong, error) &&
+                   !poligon::ParseWaterShapes("poligon-water 1\nwater\noutline round\npoint 0 0\npoint 10 0\npoint 0 10\n", wrong, error),
+               "an outline for a river, or one that is neither, is refused");
+        if (shapes.size() == 2) {
+            const std::vector<glm::vec2> curve = poligon::GetLakeOutline(shapes[0]);
+            bool through = true;
+            for (const glm::vec2& corner : shapes[0].points) {
+                through = through && std::any_of(curve.begin(), curve.end(), [corner](const glm::vec2& at) { return glm::length(at - corner) < 1e-3f; });
+            }
+            std::printf("  curved square: %.0f m2 (straight %.0f), %zu points on its curve\n", static_cast<double>(poligon::GetWaterShapeArea(shapes[0])),
+                        static_cast<double>(poligon::GetWaterShapeArea(shapes[1])), curve.size());
+            Expect(through && poligon::GetWaterShapeArea(shapes[0]) > 1.1f * poligon::GetWaterShapeArea(shapes[1]) && poligon::GetLakeOutline(shapes[1]) == shapes[1].points,
+                   "a curved outline goes through its points and bows out between them; a straight one is its points");
+        }
+        std::ofstream(folder / "outlines.txt", std::ios::binary) << text;
+        poligon::Level outline_level;
+        Expect(poligon::ParseLevel("poligon-level 1\nland heights\nland.size 512\nland.height 10\nland.water outlines.txt\nworld tests/outlines\nworld.patch_size 256\n"
+                                   "world.background_spacing 32\nplayer_start 10 10 0\n",
+                                   outline_level, error, poligon::GetLevelLandWords()),
+               "a level with a curved and a straight lake is read");
+        outline_level.folder = folder.string();
+        poligon::TerrainMaps outlines;
+        Expect(poligon::LoadLevelLandHeights(outline_level, outlines, error) && outlines.lakes.size() == 2, "its land is read");
+        Expect(outlines.GetWaterDepth(350.0f, 95.0f) > 0.0f && outlines.GetWaterDepth(150.0f, 95.0f) == 0.0f && outlines.GetWaterDepth(150.0f, 105.0f) > 0.0f,
+               "the land lays the curve: water 5 m past the middle of the curved square's side, none past the straight one's");
+    }
     // Flat land at 10 m: a lake with a gentle bank, a river with banks 1 in 2 curving into it.
     std::ofstream(folder / "banks.txt", std::ios::binary) << "poligon-water 1\n"
                                                              "water\nbank 0.3\nbank_slope 8\nbed natural\ndepth 3\npoint 300 100\npoint 400 100\npoint 400 200\npoint 300 200\n"
@@ -317,8 +464,22 @@ void CheckRivers(const fs::path& folder) {
                     static_cast<double>(ground.GetHeight(401.0f, 120.0f)), static_cast<double>(ground.GetHeight(402.0f, 120.0f)), static_cast<double>(ground.GetHeight(406.0f, 120.0f)),
                     static_cast<double>(banks.rivers[0].raised), static_cast<double>(banks.rivers[0].stations.front().level), static_cast<double>(banks.rivers[0].stations.back().level));
         Expect(std::fabs(banks.lakes[0].level - 9.7f) < 1e-4f, "the lake's water stands its bank, 0.3 m, under the land");
-        Expect(std::fabs(ground.GetHeight(400.0f, 120.0f) - 9.7f) < 0.01f && std::fabs(ground.GetHeight(401.0f, 120.0f) - (9.7f + 1.0f / 8.0f)) < 0.01f && std::fabs(ground.GetHeight(400.5f, 120.0f) - (9.7f + 0.5f / 8.0f)) < 0.01f && ground.GetHeight(398.0f, 120.0f) <= 9.7f - 2.0f / 8.0f + 1e-4f && ground.GetHeight(406.0f, 120.0f) == 10.0f,
+        Expect(std::fabs(ground.GetHeight(400.0f, 120.0f) - 9.7f) < 0.01f && std::fabs(ground.GetHeight(401.0f, 120.0f) - (9.7f + 1.0f / 8.0f)) < 0.01f && std::fabs(ground.GetHeight(400.5f, 120.0f) - (9.7f + 0.5f / 8.0f)) < 0.01f && ground.GetHeight(399.5f, 120.0f) < 9.7f - 0.05f && ground.GetHeight(406.0f, 120.0f) == 10.0f,
                "the land comes down to it gently, 1 in 8 from its outline (x 400) on both sides, so its water ends on the outline, and is as it was beyond");
+        float lowest = 1.0e9f;
+        for (float z = 101.0f; z < 200.0f; z += 1.0f) {
+            for (float x = 301.0f; x < 400.0f; x += 1.0f) {
+                lowest = std::min(lowest, ground.GetHeight(x, z));
+            }
+        }
+        std::printf("  lake's lowest %.3f, its middle %.3f\n", static_cast<double>(lowest), static_cast<double>(ground.GetHeight(350.0f, 150.0f)));
+        float rises = 0.0f;  // going from the edge to the middle the bed never rises: no step where the bank ends
+        for (float x = 401.0f; x > 350.0f; x -= 0.5f) {
+            rises = std::max(rises, ground.GetHeight(x - 0.5f, 150.0f) - ground.GetHeight(x, 150.0f));
+        }
+        std::printf("  lake's bed rises at most %.4f toward the middle\n", static_cast<double>(rises));
+        Expect(lowest >= 9.7f - 3.0f - 0.01f && ground.GetHeight(350.0f, 150.0f) < 9.7f - 2.9f && rises < 0.005f,
+               "under the water the bank's slope fades into the bed: no pit or step, the middle is the deepest");
         Expect(banks.rivers[0].raised > 0.15f && banks.rivers[0].raised < 0.25f, "the lake stands higher than the river's banks would have it: the river is lifted about 0.2 m, and says so");
         // Its axis bows through its middle point, and its bed goes on into the lake: no sill of the lake's shallows at its mouth.
         float nearest = 1.0e9f;
@@ -491,8 +652,9 @@ int main(int argc, char** argv) {
                "dry land has no depth; the distance to water is 0 in it and about 96 m north of the lake");
     }
     {
-        // Old water, to the bit: the hashes this land and a flat one with a lake of the land's depth and shore had
-        // before lakes had depths, shores and beds of their own (written down from the code of commit d52c3c9).
+        // Old water files are still read; the land they give is pinned by its hash, so that a change of it is seen and
+        // made on purpose (last on 2026-12-04: banks cut back up slopes, dams, no walls; before it, to the bit since
+        // commit d52c3c9).
         std::ofstream(folder / "old_lake.txt", std::ios::binary)
             << "poligon-water 1\nwater\npoint 300 340\npoint 360 310\npoint 440 325\npoint 470 380\npoint 450 440\npoint 390 470\npoint 320 450\npoint 285 400\n";
         poligon::Level old_flat;
@@ -503,8 +665,9 @@ int main(int argc, char** argv) {
         old_flat.folder = folder.string();
         poligon::TerrainMaps old_maps;
         Expect(poligon::LoadLevelLandHeights(old_flat, old_maps, error), "its land is read");
-        Expect(poligon::HashTerrainMaps(maps) == 0xcd0134846de30274ull && poligon::HashTerrainMaps(old_maps) == 0xc4129244944a4b3dull,
-               "old water files give the same land to the bit (a mask, a shape with its level, a shape on flat land)");
+        std::printf("  old water: %016llx %016llx\n", static_cast<unsigned long long>(poligon::HashTerrainMaps(maps)), static_cast<unsigned long long>(poligon::HashTerrainMaps(old_maps)));
+        Expect(poligon::HashTerrainMaps(maps) == 0xed99e0d19dd84b04ull && poligon::HashTerrainMaps(old_maps) == 0x825bc3fb00dd9237ull,
+               "old water files give the land they gave (a mask, a shape with its level, a shape on flat land)");
     }
 
     // --- Lakes of their own: the file, depth and shore per lake, the natural bed ---
@@ -554,10 +717,11 @@ int main(int argc, char** argv) {
     for (int r = 1; r < 59; ++r) {
         const float inner = depth_at(300.0f + static_cast<float>(r - 1), 300.0f);
         const float outer = depth_at(300.0f + static_cast<float>(r), 300.0f);
-        smooth = smooth && std::fabs(inner - outer) < 0.3f;
+        // The last 4 m: its bank's slope (1 in 2) goes on under the water, so its edge lies on its outline.
+        smooth = smooth && std::fabs(inner - outer) < (r < 56 ? 0.3f : 0.55f);
         deepening = deepening && outer <= inner + 0.02f;
     }
-    Expect(smooth && deepening, "from the middle to the shore it gets shallower, never by more than 0.3 m a meter");
+    Expect(smooth && deepening, "from the middle to the shore it gets shallower, never by more than 0.3 m a meter (by its bank's slope at the edge)");
     Expect(depth_at(440.0f, 80.0f) < 2.2f && depth_at(440.0f, 80.0f) > 1.0f, "a pond 20 m across is shallower than its 6 m: at most a fifth of the way to its middle");
     // Reeds by the depth there is now: only on the natural lake's shelf.
     poligon::PlantRule reeds;
@@ -706,6 +870,7 @@ int main(int argc, char** argv) {
            "without a cooker, land out of date is an error that says how to cook it");
 
     CheckRivers(folder);
+    CheckSlopes(folder);
 
     // --- Old levels read and write back as they were ---
     const fs::path source = fs::path(__FILE__).parent_path().parent_path().parent_path();

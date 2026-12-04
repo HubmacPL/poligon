@@ -132,6 +132,13 @@ try {
         Expect (Send 'window.input', ('steps=' + ($steps -join '; '))).ok 'three clicks on the land and Enter'
         Wait-Input
         Expect (Wait-Land) 'a window builds the land with the new river by itself'
+        # What the window built is the land's now: its patches too, not only its world file (the next opening and Play read them).
+        $landFolder = Join-Path $Folder 'land'
+        $quick = Get-ChildItem $landFolder -Directory -Force | Where-Object { $_.Name -like '.quick_*' } | Sort-Object LastWriteTime | Select-Object -Last 1
+        $differ = @(Get-ChildItem $quick.FullName -Recurse -File | Where-Object {
+            $other = Join-Path $landFolder $_.FullName.Substring($quick.FullName.Length + 1)
+            -not (Test-Path $other) -or (Get-FileHash $_.FullName).Hash -ne (Get-FileHash $other).Hash })
+        Expect ($null -ne $quick -and $differ.Count -eq 0) "the land's folder holds what the window built, patches too: $($differ.Count) files differ"
         # Its middle point's square, on its left edge (half its width out), dragged out to 5 m.
         $dx = $axis[2][0] - $axis[0][0]; $dz = $axis[2][1] - $axis[0][1]; $length = [math]::Sqrt($dx * $dx + $dz * $dz)
         $left = @((-$dz / $length), ($dx / $length))
@@ -161,7 +168,7 @@ try {
 
     Expect (Send 'level.save').ok 'saved'
     $file = Join-Path $Folder 'levels\start.water'
-    Expect ((Test-Path $file) -and ((Get-Content $file -Raw) -match 'depth 5\s+shore 8\s+bank 0.3\s+bank_slope 8\s+bed natural') -and ((Get-Content $level -Raw) -match 'land.water start.water') -and ((Get-Content $file -Raw) -match 'river\s+depth 1.5\s+bank 0.5\s+bank_slope 2\s+bed channel')) 'the lakes and the river are saved beside the level, which names them'
+    Expect ((Test-Path $file) -and ((Get-Content $file -Raw) -match 'depth 5\s+shore 8\s+bank 0.3\s+bank_slope 8\s+bed natural\s+outline curved') -and ((Get-Content $level -Raw) -match 'land.water start.water') -and ((Get-Content $file -Raw) -match 'river\s+depth 1.5\s+bank 0.5\s+bank_slope 2\s+bed channel')) 'the lakes and the river are saved beside the level, which names them'
     Expect ((Send 'history.undo', 'steps=1').ok -and ((Send 'water.rivers').data.rivers[0].levels -split ' ')[2] -eq '-' -and (Send 'water.lakes').data.lakes[0].depth -eq '5') 'one step back takes the mouth''s level back, the lake stays'
     Expect ((Send 'editor.info').data.unsaved) 'which is unsaved again'
 } finally {
