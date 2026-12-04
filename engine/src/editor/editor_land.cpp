@@ -1027,6 +1027,14 @@ void EditorLand::RiversInTab(const std::vector<WaterShape>& shapes, const std::v
         if (TextField(("shore (empty: " + number(true, level.land.water_shore) + ")").c_str(), text)) {
             ui_.Run("water.set_river", {{"river", index}, {"shore", text}});
         }
+        text = number(shape.has_bank, shape.bank);
+        if (TextField(("bank above the water (empty: " + number(true, level.land.water_bank) + ")").c_str(), text)) {
+            ui_.Run("water.set_river", {{"river", index}, {"bank", text}});
+        }
+        text = number(shape.has_bank_slope, shape.bank_slope);
+        if (TextField(("bank slope, across per down (empty: " + number(true, level.land.water_bank_slope) + ")").c_str(), text)) {
+            ui_.Run("water.set_river", {{"river", index}, {"bank_slope", text}});
+        }
         if (ImGui::BeginCombo("bed", GetWaterBedName(shape.bed))) {
             for (const char* bed : {"default", "dish", "natural"}) {
                 ui_.Selectable("water.set_river", {{"river", index}, {"bed", bed}}, bed, std::string(bed) == GetWaterBedName(shape.bed));
@@ -1094,6 +1102,9 @@ void EditorLand::RiversInTab(const std::vector<WaterShape>& shapes, const std::v
             if (fall > 0.05f) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "falls up to %.0f%%: more than 5%% (rapids and falls are not made)", static_cast<double>(fall * 100.0f));
             }
+            if (made.raised > 0.05f) {
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "the water it ends in stands higher: lifted up to %.2f m (it would flow uphill)", static_cast<double>(made.raised));
+            }
             if (made.area > 2.0f * GetWaterShapeArea(shape)) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "its water spread past its banks: a level above them fills the ground lower than it");
             }
@@ -1149,6 +1160,14 @@ void EditorLand::WaterTab() {
                 text = number(shape.has_shore, shape.shore);
                 if (TextField(("shore (empty: " + number(true, level.land.water_shore) + ")").c_str(), text)) {
                     ui_.Run("water.set_lake", {{"lake", index}, {"shore", text}});
+                }
+                text = number(shape.has_bank, shape.bank);
+                if (TextField(("bank above the water (empty: " + number(true, level.land.water_bank) + ")").c_str(), text)) {
+                    ui_.Run("water.set_lake", {{"lake", index}, {"bank", text}});
+                }
+                text = number(shape.has_bank_slope, shape.bank_slope);
+                if (TextField(("bank slope, across per down (empty: " + number(true, level.land.water_bank_slope) + ")").c_str(), text)) {
+                    ui_.Run("water.set_lake", {{"lake", index}, {"bank_slope", text}});
                 }
                 if (ImGui::BeginCombo("bed", GetWaterBedName(shape.bed))) {
                     for (const char* bed : {"default", "dish", "natural"}) {

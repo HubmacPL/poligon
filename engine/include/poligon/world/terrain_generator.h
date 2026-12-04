@@ -116,6 +116,7 @@ struct River {
     float end_left = 0.0f;
     float end_right = 0.0f;
     float area = 0.0f;  // square meters of its water
+    float raised = 0.0f;  // meters the water it ends in lifted it most (that water stands higher than its banks would have it)
 };
 // Its length along the axis, meters.
 float GetRiverLength(const River& river);

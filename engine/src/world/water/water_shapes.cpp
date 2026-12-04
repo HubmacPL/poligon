@@ -106,6 +106,17 @@ bool ParseWaterShapes(const std::string& text, std::vector<WaterShape>& shapes, 
                 return fail("\"level\" takes meters");
             }
             parsed.back().levels.back() = value;
+        } else if (key == "bank" || key == "bank_slope") {
+            if (parsed.empty()) {
+                return fail("\"" + key + "\" before any \"water\" or \"river\"");
+            }
+            const std::string& given = values.size() == 1 ? values[0] : key;
+            const float value = std::strtof(given.c_str(), &end);
+            if (values.size() != 1 || end == nullptr || *end != '\0' || !std::isfinite(value) || value < 0.0f || (key == "bank_slope" && !(value > 0.0f))) {
+                return fail("\"" + key + "\" takes " + (key == "bank" ? std::string("meters, 0 or more") : std::string("meters across per meter down, above zero")));
+            }
+            (key == "bank" ? parsed.back().has_bank : parsed.back().has_bank_slope) = true;
+            (key == "bank" ? parsed.back().bank : parsed.back().bank_slope) = value;
         } else if (key == "depth" || key == "shore") {
             if (parsed.empty()) {
                 return fail("\"" + key + "\" before any \"water\"");
@@ -185,6 +196,12 @@ std::string WriteWaterShapes(const std::vector<WaterShape>& shapes) {
         if (shape.has_shore) {
             text += "shore " + FormatNumber(shape.shore) + "\n";
         }
+        if (shape.has_bank) {
+            text += "bank " + FormatNumber(shape.bank) + "\n";
+        }
+        if (shape.has_bank_slope) {
+            text += "bank_slope " + FormatNumber(shape.bank_slope) + "\n";
+        }
         if (shape.bed != WaterBed::Default) {
             text += std::string("bed ") + GetWaterBedName(shape.bed) + "\n";
         }
@@ -229,6 +246,34 @@ bool LoadWaterShapes(const std::string& path, std::vector<WaterShape>& shapes, s
         return false;
     }
     return true;
+}
+
+glm::vec2 RiverCurvePoint(const std::vector<glm::vec2>& points, size_t segment, float t) {
+    const size_t count = points.size();
+    if (count == 0) {
+        return glm::vec2(0.0f);
+    }
+    if (count == 1 || segment + 1 >= count) {
+        return points[std::min(segment, count - 1)];
+    }
+    const glm::vec2 p1 = points[segment];
+    const glm::vec2 p2 = points[segment + 1];
+    // Past the ends, the curve goes on straight: the point mirrored.
+    const glm::vec2 p0 = segment > 0 ? points[segment - 1] : 2.0f * p1 - p2;
+    const glm::vec2 p3 = segment + 2 < count ? points[segment + 2] : 2.0f * p2 - p1;
+    // Centripetal: knots by the square root of the distance (Barry and Goldman's pyramid).
+    const auto knot = [](glm::vec2 a, glm::vec2 b) { return std::max(std::sqrt(glm::length(b - a)), 1e-4f); };
+    const float t0 = 0.0f;
+    const float t1 = t0 + knot(p0, p1);
+    const float t2 = t1 + knot(p1, p2);
+    const float t3 = t2 + knot(p2, p3);
+    const float u = glm::mix(t1, t2, std::clamp(t, 0.0f, 1.0f));
+    const glm::vec2 a1 = (t1 - u) / (t1 - t0) * p0 + (u - t0) / (t1 - t0) * p1;
+    const glm::vec2 a2 = (t2 - u) / (t2 - t1) * p1 + (u - t1) / (t2 - t1) * p2;
+    const glm::vec2 a3 = (t3 - u) / (t3 - t2) * p2 + (u - t2) / (t3 - t2) * p3;
+    const glm::vec2 b1 = (t2 - u) / (t2 - t0) * a1 + (u - t0) / (t2 - t0) * a2;
+    const glm::vec2 b2 = (t3 - u) / (t3 - t1) * a2 + (u - t1) / (t3 - t1) * a3;
+    return (t2 - u) / (t2 - t1) * b1 + (u - t1) / (t2 - t1) * b2;
 }
 
 LandStrokes FindWaterStrokes(const std::vector<WaterShape>& shapes, bool has_mask, const LandStrokes& strokes, float margin) {

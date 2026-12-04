@@ -190,8 +190,30 @@ bool FindPoint(const CommandCall& call, const char* argument, const WaterShape& 
     return true;
 }
 
-// level, depth, shore and bed of a call; an empty value takes one away (the land's, or the level from the shore).
+// level, depth, shore, bank, bank_slope and bed of a call; an empty value takes one away (the land's, or the level from
+// the shore).
 bool SetLakeSettings(const CommandCall& call, WaterShape& shape, R& result) {
+    for (const char* name : {"bank", "bank_slope"}) {
+        if (!call.Has(name)) {
+            continue;
+        }
+        const bool slope = std::string(name) == "bank_slope";
+        bool& has = slope ? shape.has_bank_slope : shape.has_bank;
+        float& value = slope ? shape.bank_slope : shape.bank;
+        if (call.Get(name).empty()) {
+            has = false;
+            continue;
+        }
+        char* end = nullptr;
+        const float number = std::strtof(call.Get(name).c_str(), &end);
+        if (*end != '\0' || !std::isfinite(number) || number < 0.0f || (slope && !(number > 0.0f))) {
+            result.Fail(slope ? "bank_slope is meters across per meter down, above zero" : "bank is meters, 0 or more");
+            result.error.argument = name;
+            return false;
+        }
+        has = true;
+        value = number;
+    }
     for (const char* name : {"level", "depth", "shore"}) {
         if (!call.Has(name)) {
             continue;
@@ -232,6 +254,8 @@ void EditorApp::AddWaterCommands() {
                                             "as it is");
     CommandParameter bed = Argument("bed", "text", "dish, natural, or default (the land's, land.water_bed)", false, "as it is");
     bed.choices = {"default", "dish", "natural"};
+    const CommandParameter bank = Argument("bank", "number", "meters its banks stand above its water; empty: the land's (land.water_bank)", false, "as it is");
+    const CommandParameter bank_slope = Argument("bank_slope", "number", "meters across per meter down from its banks to the water; empty: the land's", false, "as it is");
     commands_.Add({"water.lakes", "Lakes", "The lakes drawn on the land, as their file's text, and the water the land has now (after land.build).", CommandKind::Query, {}, "",
                    [this](CommandCall&, R& result) {
                        std::vector<WaterShape> shapes;
@@ -249,6 +273,7 @@ void EditorApp::AddWaterCommands() {
                            json.BeginObject().Key("index").Integer(static_cast<long long>(i)).Key("points").Text(FormatPoints(shape.points));
                            json.Key("level").Text(shape.has_level ? FormatNumber(shape.level) : "");
                            json.Key("depth").Text(shape.has_depth ? FormatNumber(shape.depth) : "").Key("shore").Text(shape.has_shore ? FormatNumber(shape.shore) : "");
+                           json.Key("bank").Text(shape.has_bank ? FormatNumber(shape.bank) : "").Key("bank_slope").Text(shape.has_bank_slope ? FormatNumber(shape.bank_slope) : "");
                            json.Key("bed").Text(GetWaterBedName(shape.bed)).Key("area").Number(static_cast<double>(area)).EndObject();
                            result.message += (i > 0 ? "\n" : "") + std::string("lake ") + std::to_string(i) + ": " + std::to_string(shape.points.size()) + " points, " +
                                              FormatNumber(area / 10000.0f) + " ha drawn, bed " + GetWaterBedName(shape.bed);
@@ -274,15 +299,21 @@ void EditorApp::AddWaterCommands() {
                    }});
     commands_.Add({"water.add_lake", "Add a lake", "A lake from its outline on the land (map meters, as land.stroke's points); built by land.build (a small land in a window by itself). "
                    "The level gets its file of lakes (LEVEL.water) if it has none.",
-                   CommandKind::Change, {Argument("points", "text", "x and z in turn, at least three points", true), level, depth, shore, [&bed]() {
-                                            CommandParameter natural = bed;
-                                            natural.initial = "natural";
-                                            return natural;
-                                        }()},
+                   CommandKind::Change,
+                   {Argument("points", "text", "x and z in turn, at least three points", true), level, depth, shore, [&bed]() {
+                        CommandParameter natural = bed;
+                        natural.initial = "natural";
+                        return natural;
+                    }(),
+                    Argument("bank", "number", "meters its banks stand above its water", false, "0.3"), Argument("bank_slope", "number", "meters across per meter down", false, "8")},
                    "", [this](CommandCall& call, R& result) {
                        std::vector<WaterShape> shapes;
                        WaterShape shape;
                        shape.bed = WaterBed::Natural;
+                       // A gentle way down to a lake drawn here, its water a little under the land.
+                       shape.has_bank = shape.has_bank_slope = true;
+                       shape.bank = 0.3f;
+                       shape.bank_slope = 8.0f;
                        if (!ReadLakes(document_, shapes, result) || !ReadPoints(call.Get("points"), shape.points, result) || !SetLakeSettings(call, shape, result)) {
                            return;
                        }
@@ -303,7 +334,7 @@ void EditorApp::AddWaterCommands() {
                        result.data = JsonWriter().BeginObject().Key("index").Integer(index).EndObject().GetText();
                    }});
     commands_.Add({"water.set_lake", "Lake's settings", "A lake's level, depth, shore and bed; an empty value gives it back to the land's (the level: from its shore).",
-                   CommandKind::Change, {lake, level, depth, shore, bed}, "", [this](CommandCall& call, R& result) {
+                   CommandKind::Change, {lake, level, depth, shore, bed, bank, bank_slope}, "", [this](CommandCall& call, R& result) {
                        std::vector<WaterShape> shapes;
                        size_t index = 0;
                        if (!ReadLakes(document_, shapes, result) || !FindLake(call, shapes, index, result) || !SetLakeSettings(call, shapes[index], result)) {
@@ -424,6 +455,8 @@ void EditorApp::AddRiverCommands() {
     CommandParameter bed = Argument("bed", "text", "dish, natural, or default (the land's, land.water_bed)", false, "as it is");
     bed.choices = {"default", "dish", "natural"};
     const CommandParameter point = Argument("point", "integer", "its number from the source, from 0", true);
+    const CommandParameter bank = Argument("bank", "number", "meters its banks stand above its water; empty: the land's (land.water_bank)", false, "as it is");
+    const CommandParameter bank_slope = Argument("bank_slope", "number", "meters across per meter down from its banks to the water; empty: the land's", false, "as it is");
     commands_.Add({"water.rivers", "Rivers", "The rivers drawn on the land, and what the land made of them (after land.build): the level from the source to the mouth, "
                    "its profile with the ground under its axis, its steepest fall, its water; warnings for a fall over 5% and water spread past twice its width.",
                    CommandKind::Query, {}, "", [this](CommandCall&, R& result) {
@@ -445,6 +478,7 @@ void EditorApp::AddRiverCommands() {
                            const float drawn = GetWaterShapeArea(shape);
                            json.BeginObject().Key("index").Integer(static_cast<long long>(i)).Key("points").Text(FormatAxis(shape)).Key("levels").Text(levels);
                            json.Key("depth").Text(shape.has_depth ? FormatNumber(shape.depth) : "").Key("shore").Text(shape.has_shore ? FormatNumber(shape.shore) : "");
+                           json.Key("bank").Text(shape.has_bank ? FormatNumber(shape.bank) : "").Key("bank_slope").Text(shape.has_bank_slope ? FormatNumber(shape.bank_slope) : "");
                            json.Key("bed").Text(GetWaterBedName(shape.bed)).Key("area").Number(static_cast<double>(drawn));
                            result.message += (i > 0 ? "\n" : "") + std::string("river ") + std::to_string(i) + ": " + std::to_string(shape.points.size()) + " points";
                            if (laid != nullptr && i < laid->size() && !(*laid)[i].stations.empty()) {
@@ -453,6 +487,7 @@ void EditorApp::AddRiverCommands() {
                                const float length = GetRiverLength(made);
                                json.Key("source_level").Number(static_cast<double>(made.stations.front().level)).Key("mouth_level").Number(static_cast<double>(made.stations.back().level));
                                json.Key("length").Number(static_cast<double>(length)).Key("steepest_fall").Number(static_cast<double>(fall)).Key("water").Number(static_cast<double>(made.area));
+                               json.Key("raised").Number(static_cast<double>(made.raised));
                                json.Key("profile").BeginArray();
                                float along = 0.0f;
                                const size_t step = std::max<size_t>(1, made.stations.size() / 64);
@@ -475,6 +510,10 @@ void EditorApp::AddRiverCommands() {
                                if (fall > 0.05f) {
                                    result.message += "\n  falls more than 5% (rapids and falls are not made: give it levels, or more points)";
                                }
+                               if (made.raised > 0.05f) {
+                                   result.message += "\n  the water it ends in stands higher than its banks would have it: lifted up to " + FormatNumber(made.raised) +
+                                                     " m (it would flow uphill; give it levels, or lower that water)";
+                               }
                                if (drawn > 0.0f && made.area > 2.0f * drawn) {
                                    result.message += "\n  its water spread past its banks: " + FormatNumber(made.area / 10000.0f) + " ha in place of " + FormatNumber(drawn / 10000.0f) +
                                                      " ha (a level above its banks fills the ground lower than it, joined to it)";
@@ -486,16 +525,22 @@ void EditorApp::AddRiverCommands() {
                    }});
     commands_.Add({"water.add_river", "Add a river", "A river from its axis on the land, its source first (map meters, as land.stroke's points), with the width of its water at each "
                    "point; its level comes from its banks until levels are given (water.set_river_point). Built by land.build (a small land in a window by itself).",
-                   CommandKind::Change, {Argument("points", "text", "x, z and width in turn, at least two points, the source first", true), depth, shore, [&bed]() {
-                                            CommandParameter natural = bed;
-                                            natural.initial = "natural";
-                                            return natural;
-                                        }()},
+                   CommandKind::Change,
+                   {Argument("points", "text", "x, z and width in turn, at least two points, the source first", true), depth, shore, [&bed]() {
+                        CommandParameter natural = bed;
+                        natural.initial = "natural";
+                        return natural;
+                    }(),
+                    Argument("bank", "number", "meters its banks stand above its water", false, "0.5"), Argument("bank_slope", "number", "meters across per meter down", false, "2")},
                    "", [this](CommandCall& call, R& result) {
                        std::vector<WaterShape> shapes;
                        WaterShape shape;
                        shape.kind = WaterKind::River;
                        shape.bed = WaterBed::Natural;
+                       // Its water a little under the land, its banks 1 in 2.
+                       shape.has_bank = shape.has_bank_slope = true;
+                       shape.bank = 0.5f;
+                       shape.bank_slope = 2.0f;
                        if (!ReadLakes(document_, shapes, result) || !ReadAxis(call.Get("points"), shape, result) || !SetLakeSettings(call, shape, result)) {
                            return;
                        }
@@ -510,7 +555,7 @@ void EditorApp::AddRiverCommands() {
                        result.data = JsonWriter().BeginObject().Key("index").Integer(index).EndObject().GetText();
                    }});
     commands_.Add({"water.set_river", "River's settings", "A river's depth, shore and bed; an empty value gives it back to the land's.", CommandKind::Change,
-                   {river, depth, shore, bed}, "", [this](CommandCall& call, R& result) {
+                   {river, depth, shore, bed, bank, bank_slope}, "", [this](CommandCall& call, R& result) {
                        std::vector<WaterShape> shapes;
                        size_t index = 0;
                        if (call.Has("level")) {
@@ -671,13 +716,39 @@ bool EditorApp::WaterInScene(const Camera& camera, const ImVec2& corner, const I
         }
         return left;
     };
+    // A river's axis as the land lays it: the smooth curve through its points (RiverCurvePoint), sampled, with the width
+    // and the point it comes after at each sample.
+    const auto curve = [](const std::vector<glm::vec2>& points, const std::vector<float>& widths, std::vector<glm::vec2>& at, std::vector<float>& width,
+                          std::vector<int>& segment) {
+        at.clear();
+        width.clear();
+        segment.clear();
+        for (size_t a = 0; a + 1 < points.size(); ++a) {
+            const int steps = std::clamp(static_cast<int>(glm::length(points[a + 1] - points[a]) / 3.0f), 4, 48);
+            for (int k = 0; k < steps; ++k) {
+                const float t = static_cast<float>(k) / static_cast<float>(steps);
+                at.push_back(RiverCurvePoint(points, a, t));
+                width.push_back(glm::mix(widths[a], widths[a + 1], t));
+                segment.push_back(static_cast<int>(a));
+            }
+        }
+        if (!points.empty()) {
+            at.push_back(points.back());
+            width.push_back(widths.back());
+            segment.push_back(static_cast<int>(points.size()) - 2);
+        }
+    };
     // A river: its axis, and its edges at half its width.
     const auto river_lines = [&](const std::vector<glm::vec2>& points, const std::vector<float>& widths, ImU32 axis_color, ImU32 edge_color, float thickness) {
-        const std::vector<glm::vec2> left = lefts(points);
-        for (size_t a = 0; a + 1 < points.size(); ++a) {
-            line(points[a], points[a + 1], axis_color, thickness);
+        std::vector<glm::vec2> at;
+        std::vector<float> width;
+        std::vector<int> segment;
+        curve(points, widths, at, width, segment);
+        const std::vector<glm::vec2> left = lefts(at);
+        for (size_t a = 0; a + 1 < at.size(); ++a) {
+            line(at[a], at[a + 1], axis_color, thickness);
             for (const float side : {1.0f, -1.0f}) {
-                line(points[a] + left[a] * (side * 0.5f * widths[a]), points[a + 1] + left[a + 1] * (side * 0.5f * widths[a + 1]), edge_color, 1.0f);
+                line(at[a] + left[a] * (side * 0.5f * width[a]), at[a + 1] + left[a + 1] * (side * 0.5f * width[a + 1]), edge_color, 1.0f);
             }
         }
     };
@@ -768,7 +839,14 @@ bool EditorApp::WaterInScene(const Camera& camera, const ImVec2& corner, const I
         const WaterShape& shape = shapes[static_cast<size_t>(selected_shape)];
         const bool river = shape.kind == WaterKind::River;
         const std::vector<glm::vec2>& points = shape.points;
-        const std::vector<glm::vec2> left = river ? lefts(points) : std::vector<glm::vec2>();
+        // The way to a river's left bank at each of its points, by the curve's direction there.
+        std::vector<glm::vec2> left;
+        for (size_t a = 0; river && a < points.size(); ++a) {
+            const glm::vec2 before = a > 0 ? RiverCurvePoint(points, a - 1, 0.95f) : points[a];
+            const glm::vec2 after = a + 1 < points.size() ? RiverCurvePoint(points, a, 0.05f) : points[a];
+            const glm::vec2 d = after - before;
+            left.push_back(glm::length(d) > 1e-6f ? glm::vec2(-d.y, d.x) / glm::length(d) : glm::vec2(0.0f, 1.0f));
+        }
         const std::string number = std::to_string(river ? selected_river : selected_lake);
         const char* argument = river ? "river" : "lake";
         int hovered_point = -1;
@@ -813,19 +891,29 @@ bool EditorApp::WaterInScene(const Camera& camera, const ImVec2& corner, const I
             }
         }
         if (hovered_point < 0 && hovered_width < 0 && over) {
-            // The nearest line within a few pixels: a click adds a point there.
-            const size_t lines = river ? points.size() - 1 : points.size();
-            for (size_t a = 0; a < lines && hovered_line < 0; ++a) {
+            // The nearest line within a few pixels: a click adds a point there (a river's: on its curve).
+            std::vector<glm::vec2> path = points;
+            std::vector<int> segment_of;
+            if (river) {
+                std::vector<float> widths;
+                curve(points, shape.widths, path, widths, segment_of);
+            } else {
+                path.push_back(points.front());
+                for (size_t a = 0; a < points.size(); ++a) {
+                    segment_of.push_back(static_cast<int>(a));
+                }
+            }
+            for (size_t a = 0; a + 1 < path.size() && hovered_line < 0; ++a) {
                 ImVec2 p;
                 ImVec2 q;
-                if (!to_screen(points[a], p) || !to_screen(points[(a + 1) % points.size()], q)) {
+                if (!to_screen(path[a], p) || !to_screen(path[a + 1], q)) {
                     continue;
                 }
                 const glm::vec2 d(q.x - p.x, q.y - p.y);
                 const float t = std::clamp(glm::dot(glm::vec2(mouse.x - p.x, mouse.y - p.y), d) / std::max(glm::dot(d, d), 1e-6f), 0.0f, 1.0f);
                 const ImVec2 closest(p.x + d.x * t, p.y + d.y * t);
                 if (t > 0.0f && t < 1.0f && close_to(closest, 6.0f)) {
-                    hovered_line = static_cast<int>(a);
+                    hovered_line = segment_of[a];
                     hovered_at = closest;
                 }
             }

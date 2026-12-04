@@ -188,8 +188,8 @@ std::uint64_t HashTerrainMaps(const TerrainMaps& maps) {
             const float values[4] = {station.position.x, station.position.y, station.width, station.level};
             HashBytes(hash, values, 4);
         }
-        const float cuts[5] = {river.start_left, river.start_right, river.end_left, river.end_right, river.area};
-        HashBytes(hash, cuts, 5);
+        const float cuts[6] = {river.start_left, river.start_right, river.end_left, river.end_right, river.area, river.raised};
+        HashBytes(hash, cuts, 6);
     }
     for (const TerrainNamedMap& map : maps.named_maps) {
         HashBytes(hash, map.name.data(), map.name.size());

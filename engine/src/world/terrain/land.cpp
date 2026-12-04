@@ -181,8 +181,9 @@ std::shared_ptr<const LandPatch> LandFromHeightMap::GetPatch(PatchCoord patch) {
 
 namespace {
 
-// 2: the occlusion floor; 3: the names of the land's maps; 4: rivers.
-constexpr const char* kWorldFileHeader = "poligon-world 4\n";
+// 2: the occlusion floor; 3: the names of the land's maps; 4: rivers; 5: how far a river was lifted.
+constexpr const char* kWorldFileHeader = "poligon-world 5\n";
+constexpr const char* kWorldFileHeaderVersion4 = "poligon-world 4\n";
 constexpr const char* kWorldFileHeaderVersion3 = "poligon-world 3\n";
 constexpr const char* kWorldFileHeaderVersion2 = "poligon-world 2\n";
 // 2: a flag byte and the layer indices with their weights after the weights; 3: named maps after
@@ -350,7 +351,7 @@ std::vector<std::uint8_t> WriteInfo(const LandInfo& info, std::uint64_t settings
     writer.Raw(static_cast<std::int32_t>(info.rivers.size()));
     for (const River& river : info.rivers) {
         writer.Array(river.stations);
-        const float cuts[5] = {river.start_left, river.start_right, river.end_left, river.end_right, river.area};
+        const float cuts[6] = {river.start_left, river.start_right, river.end_left, river.end_right, river.area, river.raised};
         writer.Raw(cuts);
     }
     return writer.data;
@@ -362,7 +363,8 @@ bool ReadInfo(const std::vector<std::uint8_t>& bytes, LandInfo& info, std::uint6
     std::int32_t count_z = 0;
     const bool version2 = StartsWith(bytes, kWorldFileHeaderVersion2);
     const bool version3 = StartsWith(bytes, kWorldFileHeaderVersion3);
-    if (!reader.Header(version2 ? kWorldFileHeaderVersion2 : version3 ? kWorldFileHeaderVersion3 : kWorldFileHeader) || !reader.Raw(settings_hash) || !reader.Raw(info.grid.patch_size) || !reader.Raw(count_x) ||
+    const bool version4 = StartsWith(bytes, kWorldFileHeaderVersion4);
+    if (!reader.Header(version2 ? kWorldFileHeaderVersion2 : version3 ? kWorldFileHeaderVersion3 : version4 ? kWorldFileHeaderVersion4 : kWorldFileHeader) || !reader.Raw(settings_hash) || !reader.Raw(info.grid.patch_size) || !reader.Raw(count_x) ||
         !reader.Raw(count_z) || !reader.Raw(info.spacing) || !reader.Raw(info.map_spacing) || !reader.Raw(info.size_x) ||
         !reader.Raw(info.size_z) || !reader.Array(info.lakes) || !ReadHeightMap(reader, info.background) ||
         !ReadHeightMap(reader, info.occlusion_floor) || !ReadImages(reader, info.background_weights)) {
@@ -391,15 +393,21 @@ bool ReadInfo(const std::vector<std::uint8_t>& bytes, LandInfo& info, std::uint6
         }
         info.rivers.resize(static_cast<size_t>(count));
         for (River& river : info.rivers) {
-            float cuts[5] = {};
-            if (!reader.Array(river.stations) || !reader.Raw(cuts)) {
+            float cuts[6] = {};
+            if (!reader.Array(river.stations)) {
                 return false;
+            }
+            for (int i = 0; i < (version4 ? 5 : 6); ++i) {
+                if (!reader.Raw(cuts[i])) {
+                    return false;
+                }
             }
             river.start_left = cuts[0];
             river.start_right = cuts[1];
             river.end_left = cuts[2];
             river.end_right = cuts[3];
             river.area = cuts[4];
+            river.raised = cuts[5];
         }
     }
     info.has_lake_viewpoint = has_viewpoint != 0;
@@ -483,7 +491,7 @@ std::uint64_t HashLevelWorld(const Level& level, const std::vector<GroundLayer>&
         // The settings, and every file they name by its size and time (the files may be large).
         const LevelLandHeights& land = level.land;
         const float numbers[] = {land.size_x, land.size_z, land.height, land.spacing, land.map_spacing, land.scale, land.offset, land.water_depth,
-                                 land.water_shore};
+                                 land.water_shore, land.water_bank, land.water_bank_slope};
         hash = HashBytes(hash, numbers, sizeof(numbers));
         const int raw[2] = {land.raw_width, land.raw_depth};
         hash = HashBytes(hash, raw, sizeof(raw));

@@ -161,7 +161,7 @@ try {
 
     Expect (Send 'level.save').ok 'saved'
     $file = Join-Path $Folder 'levels\start.water'
-    Expect ((Test-Path $file) -and ((Get-Content $file -Raw) -match 'depth 5\s+shore 8\s+bed natural') -and ((Get-Content $level -Raw) -match 'land.water start.water') -and ((Get-Content $file -Raw) -match 'river\s+depth|river\s+bed')) 'the lakes and the river are saved beside the level, which names them'
+    Expect ((Test-Path $file) -and ((Get-Content $file -Raw) -match 'depth 5\s+shore 8\s+bank 0.3\s+bank_slope 8\s+bed natural') -and ((Get-Content $level -Raw) -match 'land.water start.water') -and ((Get-Content $file -Raw) -match 'river\s+bank 0.5\s+bank_slope 2\s+bed natural')) 'the lakes and the river are saved beside the level, which names them'
     Expect ((Send 'history.undo', 'steps=1').ok -and ((Send 'water.rivers').data.rivers[0].levels -split ' ')[2] -eq '-' -and (Send 'water.lakes').data.lakes[0].depth -eq '5') 'one step back takes the mouth''s level back, the lake stays'
     Expect ((Send 'editor.info').data.unsaved) 'which is unsaved again'
 } finally {

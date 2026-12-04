@@ -49,6 +49,8 @@ struct WaterSettings {
     float depth = 2.0f;  // meters the ground is dug under the water, in the middle
     float shore = 6.0f;  // meters from the shore over which it deepens to that (Dish), or its shallow shelf (Natural)
     WaterBed bed = WaterBed::Dish;
+    float bank = 0.0f;         // meters its banks stand above its water: its level that much under its shore or banks
+    float bank_slope = 2.0f;   // meters across per meter down from its banks to its water
 };
 
 // A river as AddWater takes it: its axis from the source, the width of its water and its level where given (NaN where

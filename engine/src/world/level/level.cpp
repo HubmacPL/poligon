@@ -63,6 +63,18 @@ bool SetLevelLandSetting(LevelLandHeights& land, const std::string& name, const 
     if (name == "height" || name == "offset" || name == "scale") {
         return one_number(name == "height" ? land.height : name == "offset" ? land.offset : land.scale, false);
     }
+    if (name == "water_bank") {
+        float bank = 0.0f;
+        if (!one_number(bank, false) || bank < 0.0f) {
+            error = "\"land.water_bank\" takes meters, 0 or more";
+            return false;
+        }
+        land.water_bank = bank;
+        return true;
+    }
+    if (name == "water_bank_slope") {
+        return one_number(land.water_bank_slope, true);
+    }
     if (name == "spacing" || name == "map_spacing" || name == "water_depth" || name == "water_shore") {
         return one_number(name == "spacing" ? land.spacing : name == "map_spacing" ? land.map_spacing : name == "water_depth" ? land.water_depth : land.water_shore,
                           true);
@@ -149,7 +161,9 @@ std::vector<std::pair<std::string, std::string>> GetLevelLandSettings(const Leve
         {"water", land.water},
         {"water_depth", number(land.water_depth)},
         {"water_shore", number(land.water_shore)},
-        {"water_bed", land.water_bed}};
+        {"water_bed", land.water_bed},
+        {"water_bank", number(land.water_bank)},
+        {"water_bank_slope", number(land.water_bank_slope)}};
     for (const LevelLandMask& mask : land.maps) {
         settings.push_back({"map " + mask.name, mask.file});
     }
@@ -356,6 +370,8 @@ std::string WriteLevel(const Level& level) {
         }
         number("water_depth", land.water_depth, plain.water_depth);
         number("water_shore", land.water_shore, plain.water_shore);
+        number("water_bank", land.water_bank, plain.water_bank);
+        number("water_bank_slope", land.water_bank_slope, plain.water_bank_slope);
         if (land.water_bed != plain.water_bed) {
             file << "land.water_bed " << land.water_bed << '\n';
         }

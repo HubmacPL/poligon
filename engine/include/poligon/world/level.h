@@ -90,6 +90,8 @@ struct LevelLandMask {
 //     land.water_shore 6            # meters from the shore over which it deepens
 //     land.water_bed natural        # the bed of lakes that say nothing of it: dish (the default, a flat
 //                                   #   bottom water_shore from the shore) or natural (deepest in the middle)
+//     land.water_bank 0.3           # meters the banks of water that says nothing of it stand above it (0)
+//     land.water_bank_slope 2       # meters across per meter down from its banks to the water (2)
 //
 // A picture is stretched over the whole land, its first row along the land's first edge (the north,
 // z = 0).
@@ -111,6 +113,8 @@ struct LevelLandHeights {
     float water_depth = 2.0f;
     float water_shore = 6.0f;
     std::string water_bed = "dish";  // "dish" or "natural" (WaterBed, land_import.h)
+    float water_bank = 0.0f;
+    float water_bank_slope = 2.0f;
 };
 
 struct LevelObject {
