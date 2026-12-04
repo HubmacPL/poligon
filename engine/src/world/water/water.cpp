@@ -21,27 +21,185 @@ struct LakeMesh {
     std::vector<std::uint32_t> indices;
 };
 
+// The points of the map grid around water as the meshes see them: a lake's (its level, not a river's), dry, or other
+// water (a river's, and the points just past its shore), under a river's ribbon or out of its reach.
+class WaterPoints {
+public:
+    enum class Kind { Dry, Lake, Ribbon, Spill };
+
+    WaterPoints(const TerrainMaps& maps, const std::vector<River>& rivers) : maps_(maps), rivers_(rivers) {
+        river_ = maps.FindMap("river");
+        last_x_ = maps.map_first_x + maps.map_width - 1;
+        last_z_ = maps.map_first_z + maps.map_depth - 1;
+        for (const River& one : rivers) {
+            glm::vec2 low(1.0e30f);
+            glm::vec2 high(-1.0e30f);
+            for (const RiverStation& station : one.stations) {
+                low = glm::min(low, station.position - glm::vec2(0.5f * station.width + 1.0f));
+                high = glm::max(high, station.position + glm::vec2(0.5f * station.width + 1.0f));
+            }
+            boxes_.push_back({low, high});
+        }
+    }
+
+    bool Inside(int x, int z) const { return x >= maps_.map_first_x && z >= maps_.map_first_z && x <= last_x_ && z <= last_z_; }
+
+    // The water's level at a point, kNoWater where there is none.
+    float Level(int x, int z) const {
+        return Inside(x, z) ? maps_.water_level[Index(x, z)] : TerrainMaps::kNoWater;
+    }
+
+    // A point of a lake at `level`: its water or just past its shore, not a river's.
+    bool Holds(int x, int z, float level) const {
+        if (!Inside(x, z)) {
+            return false;
+        }
+        const size_t m = Index(x, z);
+        const float there = maps_.water_level[m];
+        return there != TerrainMaps::kNoWater && std::fabs(there - level) < 0.001f && (river_ == nullptr || (*river_)[m] < 0.5f);
+    }
+
+    Kind KindOf(int x, int z) const {
+        const float level = Level(x, z);
+        if (level == TerrainMaps::kNoWater) {
+            return Kind::Dry;
+        }
+        for (const Lake& lake : maps_.lakes) {
+            if (Holds(x, z, lake.level)) {
+                return Kind::Lake;
+            }
+        }
+        return Outside(x, z) > 0.0f ? Kind::Spill : Kind::Ribbon;
+    }
+
+    // Meters a point lies out of the nearest river's ribbon (its half width and 1 m from its axis, where it is drawn
+    // along it); below zero under one.
+    float Outside(int x, int z) const {
+        const glm::vec2 point(static_cast<float>(x) * maps_.map_spacing, static_cast<float>(z) * maps_.map_spacing);
+        float outside = 1.0e30f;
+        for (size_t r = 0; r < rivers_.size(); ++r) {
+            const River& one = rivers_[r];
+            if (point.x < boxes_[r].first.x || point.y < boxes_[r].first.y || point.x > boxes_[r].second.x || point.y > boxes_[r].second.y) {
+                continue;
+            }
+            const float from = std::min(one.start_left, one.start_right);
+            const float to = std::max(one.end_left, one.end_right);
+            float along = 0.0f;
+            for (size_t i = 0; i + 1 < one.stations.size(); ++i) {
+                const glm::vec2 a = one.stations[i].position;
+                const glm::vec2 d = one.stations[i + 1].position - a;
+                const float length = glm::length(d);
+                const float next = along + length;
+                if (length > 1e-6f && next > from && along < to) {
+                    const float t = std::clamp(glm::dot(point - a, d) / (length * length), 0.0f, 1.0f);
+                    const float reach = 0.5f * glm::mix(one.stations[i].width, one.stations[i + 1].width, t) + 1.0f;
+                    outside = std::min(outside, glm::length(point - (a + d * t)) - reach);
+                }
+                along = next;
+            }
+        }
+        return outside;
+    }
+
+private:
+    size_t Index(int x, int z) const {
+        return static_cast<size_t>(z - maps_.map_first_z) * static_cast<size_t>(maps_.map_width) + static_cast<size_t>(x - maps_.map_first_x);
+    }
+
+    const TerrainMaps& maps_;
+    const std::vector<River>& rivers_;
+    const std::vector<float>* river_ = nullptr;
+    int last_x_ = 0;
+    int last_z_ = 0;
+    std::vector<std::pair<glm::vec2, glm::vec2>> boxes_;
+};
+
+// The part of map cell (x, z) whose corners `mine` says are its own, as a fan: those corners and, on each side to a
+// corner not its own, the point `cut` gives (0 at the own corner, 1 at the other). Positions in map points, levels per
+// vertex (an own corner's, a cut point that of the own corner it comes from). Gives the vertices' count (at most 8).
+template <typename Mine, typename Cut, typename LevelOf>
+int CellPart(int x, int z, Mine mine, Cut cut, LevelOf level_of, glm::vec3 (&polygon)[8]) {
+    const int offsets[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};  // around the cell
+    int count = 0;
+    for (int c = 0; c < 4; ++c) {
+        const int n = (c + 1) % 4;
+        const int cx = x + offsets[c][0];
+        const int cz = z + offsets[c][1];
+        const int nx = x + offsets[n][0];
+        const int nz = z + offsets[n][1];
+        const bool here_mine = mine(cx, cz);
+        const bool next_mine = mine(nx, nz);
+        if (here_mine) {
+            polygon[count++] = glm::vec3(static_cast<float>(cx), level_of(cx, cz), static_cast<float>(cz));
+        }
+        if (here_mine != next_mine) {
+            const int ox = here_mine ? cx : nx;  // the own corner
+            const int oz = here_mine ? cz : nz;
+            const int fx = here_mine ? nx : cx;  // the other
+            const int fz = here_mine ? nz : cz;
+            const float t = std::clamp(cut(ox, oz, fx, fz), 0.0f, 1.0f);
+            polygon[count++] = glm::vec3(glm::mix(static_cast<float>(ox), static_cast<float>(fx), t), level_of(ox, oz),
+                                         glm::mix(static_cast<float>(oz), static_cast<float>(fz), t));
+        }
+    }
+    return count;
+}
+
+// Adds a fan from CellPart to `mesh`, relative to map point (corner_x, corner_z), the levels taken as they are or not.
+void AddCellPart(LakeMesh& mesh, const glm::vec3 (&polygon)[8], int count, float spacing, int corner_x, int corner_z, bool with_level) {
+    if (count < 3) {
+        return;
+    }
+    const std::uint32_t first = static_cast<std::uint32_t>(mesh.vertices.size());
+    for (int k = 0; k < count; ++k) {
+        MeshVertex vertex;
+        vertex.position = {(polygon[k].x - static_cast<float>(corner_x)) * spacing, with_level ? polygon[k].y : 0.0f,
+                           (polygon[k].z - static_cast<float>(corner_z)) * spacing};
+        vertex.normal = {0.0f, 1.0f, 0.0f};  // a river's mesh: not widened far away (water.material.hlsl)
+        vertex.uv = {vertex.position.x, vertex.position.z};
+        vertex.uv1 = with_level ? glm::vec2(0.0f) : vertex.uv;
+        mesh.vertices.push_back(vertex);
+    }
+    // Counter-clockwise seen from above (+Y): around the cell in this order is clockwise, so backwards.
+    for (int k = 1; k + 1 < count; ++k) {
+        for (const int corner : {0, k + 1, k}) {
+            mesh.indices.push_back(first + static_cast<std::uint32_t>(corner));
+        }
+    }
+}
+
+// Where a cell's side from an own corner meets a river's ribbon: where Outside crosses `under` (meters under the
+// ribbon's edge; 0 at it), the whole side when the other does not reach that far under, or halfway when the own corner
+// lies under a ribbon too (where a river ends in a lake).
+float RibbonCut(const WaterPoints& points, int ox, int oz, int fx, int fz, float under) {
+    const float own = points.Outside(ox, oz) + under;
+    const float other = points.Outside(fx, fz) + under;
+    if (own <= 0.0f) {
+        return 0.5f;
+    }
+    return other > 0.0f ? 1.0f : own / (own - other);
+}
+
 // The water of the lakes in the squares (`square_points` map points on a side) with indices [first_column, end_column)
 // x [first_row, end_row) of the whole map's squares, one mesh per lake. Vertices are relative to map point (corner_x,
 // corner_z). `maps` may be a window that covers the squares. A lake's water is drawn over each cell of the map whose
 // four points hold its level (its water and the points just past its shore, where the ground stands over it): it
 // reaches one point past the shore, under the bank, and never farther, so it does not hang over lower ground beyond
-// (2026-12-04; it was drawn by whole squares). The cells of a row are joined into strips.
-std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column, int first_row, int end_column, int end_row,
-                                      int square_points, int corner_x, int corner_z) {
+// (2026-12-04; it was drawn by whole squares). The cells of a row are joined into strips. Where a cell's points are
+// the lake's and other water's, its lake part is cut (marching squares): at a river's ribbon's edge, or halfway to
+// the other water's own cells (BuildRiverSpill), so no gap shows where they meet (2026-12-04; such a cell was left
+// out, and its whole 2 m left dry ground between the two). Where the other water stands higher, the lake's part goes
+// on under it to the cell's far side, and so does a river's lower water under a lake: the higher, drawn over it,
+// hides it, and no crack shows through the step between their levels when seen from the side.
+std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, const std::vector<River>& rivers, int first_column, int first_row, int end_column,
+                                      int end_row, int square_points, int corner_x, int corner_z) {
     std::vector<LakeMesh> meshes;
+    const WaterPoints points(maps, rivers);
     const int last_x = maps.map_first_x + maps.map_width - 1;
     const int last_z = maps.map_first_z + maps.map_depth - 1;
     // A river's water is drawn by its ribbon (BuildRiverMesh), not by the lakes' cells.
-    const std::vector<float>* river = maps.FindMap("river");
-    const auto holds = [&](int x, int z, float level) {
-        if (x < maps.map_first_x || z < maps.map_first_z || x > last_x || z > last_z) {
-            return false;
-        }
-        const size_t m = static_cast<size_t>(z - maps.map_first_z) * static_cast<size_t>(maps.map_width) + static_cast<size_t>(x - maps.map_first_x);
-        const float there = maps.water_level[m];
-        return there != TerrainMaps::kNoWater && std::fabs(there - level) < 0.001f && (river == nullptr || (*river)[m] < 0.5f);
-    };
+    const bool cut = maps.FindMap("river") != nullptr && !rivers.empty();
+    const auto holds = [&](int x, int z, float level) { return points.Holds(x, z, level); };
     const int x_begin = first_column * square_points;
     const int x_end = std::min(end_column * square_points, last_x);  // cells [x, x + 1)
     const int z_begin = first_row * square_points;
@@ -77,6 +235,30 @@ std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column,
                 mesh.indices.push_back(first + corner);
             }
         };
+        // A cell whose points are the lake's and other water's (no dry ground): the lake's part.
+        const auto part = [&](int x, int z) {
+            int lakes = 0;
+            for (const auto& [dx, dz] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}}) {
+                if (points.Level(x + dx, z + dz) == TerrainMaps::kNoWater) {
+                    return;  // dry ground beside it: as before
+                }
+                lakes += holds(x + dx, z + dz, lake.level) ? 1 : 0;
+            }
+            if (lakes == 0 || lakes == 4) {
+                return;
+            }
+            glm::vec3 polygon[8];
+            const int count = CellPart(
+                x, z, [&](int px, int pz) { return holds(px, pz, lake.level); },
+                [&](int ox, int oz, int fx, int fz) {
+                    if (points.KindOf(fx, fz) == WaterPoints::Kind::Ribbon) {
+                        return RibbonCut(points, ox, oz, fx, fz, 0.0f);
+                    }
+                    return points.Level(fx, fz) > lake.level + 0.001f ? 1.0f : 0.5f;  // the lower water goes on under the higher
+                },
+                [](int, int) { return 0.0f; }, polygon);
+            AddCellPart(mesh, polygon, count, maps.map_spacing, corner_x, corner_z, false);
+        };
         for (int z = z_begin; z < z_end; ++z) {
             int run = -1;
             for (int x = x_begin; x <= x_end; ++x) {
@@ -88,6 +270,9 @@ std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column,
                     strip(run, x, z);
                     run = -1;
                 }
+                if (!wet && x < x_end && cut) {
+                    part(x, z);
+                }
             }
         }
         if (!mesh.vertices.empty()) {
@@ -95,6 +280,61 @@ std::vector<LakeMesh> BuildLakeMeshes(const TerrainMaps& maps, int first_column,
         }
     }
     return meshes;
+}
+
+// A river's water out of the reach of its ribbon, added to `mesh` (the rivers', levels as they are) in the same squares
+// as BuildLakeMeshes: where the land beside a river lies lower than it within its banks (strokes dug it, or the river
+// stands over the ground, as where it leaves a lake held by a dam), its water lies there at its level, cell by cell,
+// and halfway to a lake's cells (2026-12-04; it was not drawn, and the ground showed through). It reaches half a meter
+// under the ribbon, 3 cm lower: the ribbon, drawn before it and writing its depth, hides it there, and no crack shows
+// where the ribbon's straight edges and the cut by distance from its axis part.
+void BuildRiverSpill(const TerrainMaps& maps, const std::vector<River>& rivers, int first_column, int first_row, int end_column, int end_row,
+                     int square_points, int corner_x, int corner_z, LakeMesh& mesh) {
+    if (rivers.empty() || maps.FindMap("river") == nullptr || maps.water_level.empty()) {
+        return;
+    }
+    constexpr float kUnder = 0.5f;
+    const WaterPoints points(maps, rivers);
+    const int last_x = maps.map_first_x + maps.map_width - 1;
+    const int last_z = maps.map_first_z + maps.map_depth - 1;
+    const int x_begin = first_column * square_points;
+    const int x_end = std::min(end_column * square_points, last_x);
+    const int z_begin = first_row * square_points;
+    const int z_end = std::min(end_row * square_points, last_z);
+    const int width = x_end - x_begin + 1;
+    // Each point's kind once (Outside is the costly part).
+    std::vector<WaterPoints::Kind> kinds(static_cast<size_t>(width) * static_cast<size_t>(z_end - z_begin + 1));
+    for (int z = z_begin; z <= z_end; ++z) {
+        for (int x = x_begin; x <= x_end; ++x) {
+            kinds[static_cast<size_t>(z - z_begin) * static_cast<size_t>(width) + static_cast<size_t>(x - x_begin)] = points.KindOf(x, z);
+        }
+    }
+    const auto kind = [&](int x, int z) { return kinds[static_cast<size_t>(z - z_begin) * static_cast<size_t>(width) + static_cast<size_t>(x - x_begin)]; };
+    for (int z = z_begin; z < z_end; ++z) {
+        for (int x = x_begin; x < x_end; ++x) {
+            int spills = 0;
+            bool dry = false;
+            for (const auto& [dx, dz] : {std::pair{0, 0}, std::pair{1, 0}, std::pair{0, 1}, std::pair{1, 1}}) {
+                const WaterPoints::Kind here = kind(x + dx, z + dz);
+                spills += here == WaterPoints::Kind::Spill ? 1 : 0;
+                dry = dry || here == WaterPoints::Kind::Dry;
+            }
+            if (spills == 0 || dry) {
+                continue;
+            }
+            glm::vec3 polygon[8];
+            const int count = CellPart(
+                x, z, [&](int px, int pz) { return kind(px, pz) == WaterPoints::Kind::Spill; },
+                [&](int ox, int oz, int fx, int fz) {
+                    if (kind(fx, fz) == WaterPoints::Kind::Ribbon) {
+                        return RibbonCut(points, ox, oz, fx, fz, kUnder);
+                    }
+                    return points.Level(fx, fz) > points.Level(ox, oz) + 0.001f ? 1.0f : 0.5f;  // the lower water goes on under the higher
+                },
+                [&](int px, int pz) { return points.Level(px, pz) - 0.03f; }, polygon);
+            AddCellPart(mesh, polygon, count, maps.map_spacing, corner_x, corner_z, true);
+        }
+    }
 }
 
 // A point of a river's ribbon while it is cut: map meters, the level, -1 (right edge) to 1 (left edge) across, the
@@ -289,7 +529,7 @@ std::vector<WaterSurface> CreateLakeSurfaces(Renderer& renderer, const TerrainMa
     }
     const int columns = (maps.map_width - 1 + square_points - 1) / square_points;
     const int rows = (maps.map_depth - 1 + square_points - 1) / square_points;
-    for (const LakeMesh& mesh : BuildLakeMeshes(maps, 0, 0, columns, rows, square_points, 0, 0)) {
+    for (const LakeMesh& mesh : BuildLakeMeshes(maps, maps.rivers, 0, 0, columns, rows, square_points, 0, 0)) {
         const double level = static_cast<double>(maps.lakes[static_cast<size_t>(mesh.lake)].level) + terrain_origin.y;
         surfaces.push_back(UploadLakeMesh(renderer, mesh, level, terrain_origin));
     }
@@ -347,9 +587,13 @@ std::unique_ptr<PatchData> WaterPatchSource::Load(PatchCoord patch) {
         const glm::vec2 corner(static_cast<float>(static_cast<double>(patch.x) * info.grid.patch_size), static_cast<float>(static_cast<double>(patch.z) * info.grid.patch_size));
         data->rivers = BuildRiverMesh(info.rivers, corner, corner + glm::vec2(static_cast<float>(info.grid.patch_size)), corner);
     }
-    data->meshes = BuildLakeMeshes(land->maps, first_column, first_row, std::min(first_column + squares, land_columns),
-                                   std::min(first_row + squares, land_rows), impl_->square_points, first_column * impl_->square_points,
-                                   first_row * impl_->square_points);
+    const int end_column = std::min(first_column + squares, land_columns);
+    const int end_row = std::min(first_row + squares, land_rows);
+    data->meshes = BuildLakeMeshes(land->maps, info.rivers, first_column, first_row, end_column, end_row, impl_->square_points,
+                                   first_column * impl_->square_points, first_row * impl_->square_points);
+    // The rivers' mesh is relative to the patch's corner in meters, as the squares' corner point is.
+    BuildRiverSpill(land->maps, info.rivers, first_column, first_row, end_column, end_row, impl_->square_points,
+                    first_column * impl_->square_points, first_row * impl_->square_points, data->rivers);
     return data;
 }
 

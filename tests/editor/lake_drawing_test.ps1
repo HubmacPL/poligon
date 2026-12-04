@@ -166,6 +166,38 @@ try {
     $middle = $made.profile[[int]($made.profile.Count / 2)]
     Expect ($middle[2] -lt $middle[1] - 0.2) "its bed is under its water in the middle: $($middle -join ' ')"
 
+    # A bay dug from the river's edge out past its ribbon (within its banks) fills with its water, and that water is drawn
+    # (seen from above it is not the ground's color, as the flat ground farther out is).
+    $dx = $axis[2][0] - $axis[0][0]; $dz = $axis[2][1] - $axis[0][1]; $length = [math]::Sqrt($dx * $dx + $dz * $dz)
+    $out = @((-$dz / $length), ($dx / $length))
+    $pit = @(($axis[1][0] + 9 * $out[0]), ($axis[1][1] + 9 * $out[1]))
+    $mouth = @(($axis[1][0] + 4 * $out[0]), ($axis[1][1] + 4 * $out[1]))
+    Expect ((Send 'land.stroke', 'kind=raise', "points=$($mouth[0] + 512) $($mouth[1] + 512) $($pit[0] + 512) $($pit[1] + 512)", 'radius=3', 'strength=-4').ok) 'a bay dug from the river'
+    if (-not $Window) { Expect (Send 'land.build').ok 'built again' }
+    Expect (Wait-Land) 'the land is built with the bay'
+    $filled = (Send 'water.rivers').data.rivers[0].water
+    Expect ($filled -gt $made.water + 10) "the river's water fills the bay: $($made.water) -> $filled m2"
+    Add-Type -AssemblyName System.Drawing
+    $blueness = {
+        param([double]$x, [double]$z, [string]$name)
+        $path = Join-Path $Folder "$name.png"
+        $null = Send 'view.picture', "path=$path", "position=$x +25 $z", 'turn=0', 'tilt=-89.9'
+        $picture = [System.Drawing.Bitmap]::new($path)
+        $sum = 0
+        for ($v = -2; $v -le 2; $v++) { for ($u = -2; $u -le 2; $u++) {
+            $pixel = $picture.GetPixel([int]($picture.Width / 2) + $u, [int]($picture.Height / 2) + $v)
+            $sum += [int]$pixel.B - [int]$pixel.R
+        } }
+        $picture.Dispose()
+        return $sum / 25
+    }
+    $inPit = & $blueness $pit[0] $pit[1] 'pit'
+    $onGround = & $blueness ($axis[1][0] + 30 * $out[0]) ($axis[1][1] + 30 * $out[1]) 'ground'
+    Expect ($inPit -gt $onGround + 15) "the water in the bay is drawn: blue less red $inPit there, $onGround on the ground"
+    Expect ((Send 'history.undo', 'steps=1').ok) 'the bay taken back'
+    if (-not $Window) { Expect (Send 'land.build').ok 'built again' }
+    Expect (Wait-Land) 'and built'
+
     Expect (Send 'level.save').ok 'saved'
     $file = Join-Path $Folder 'levels\start.water'
     Expect ((Test-Path $file) -and ((Get-Content $file -Raw) -match 'depth 5\s+shore 8\s+bank 0.3\s+bank_slope 8\s+bed natural\s+outline curved') -and ((Get-Content $level -Raw) -match 'land.water start.water') -and ((Get-Content $file -Raw) -match 'river\s+depth 1.5\s+bank 0.5\s+bank_slope 2\s+bed channel')) 'the lakes and the river are saved beside the level, which names them'
